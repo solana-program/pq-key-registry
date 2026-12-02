@@ -37,6 +37,8 @@ jobs:
         run: cargo build-sbf --manifest-path program/Cargo.toml
       - name: Test (includes the known-answer tests)
         run: cargo test --workspace --release
+      - name: Known-answer tests through the CLI
+        run: cargo run --release -p solana-pq-key-registry -- kat
 
   audit:
     runs-on: ubuntu-latest
