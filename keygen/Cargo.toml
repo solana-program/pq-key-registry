@@ -1,0 +1,19 @@
+[package]
+name = "pq-key-registry-keygen"
+description = "Off-chain derivation of post-quantum keys from a master secret and construction of the registry Merkle tree"
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[dependencies]
+# Exact pins and the reason for them: see the root Cargo.toml.
+fn-dsa = { workspace = true }
+ml-dsa = { workspace = true }
+pq-key-registry-interface = { workspace = true, features = ["std"] }
+rand_core = { workspace = true, features = ["getrandom"] }
+slh-dsa = { workspace = true }
+zeroize = { workspace = true }
+
+[lints]
+workspace = true
