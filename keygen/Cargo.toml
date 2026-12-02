@@ -7,9 +7,12 @@ repository = { workspace = true }
 version = { workspace = true }
 
 [dependencies]
+bip39 = { workspace = true }
 # Exact pins and the reason for them: see the root Cargo.toml.
 fn-dsa = { workspace = true }
 hex = { workspace = true }
+hkdf = { workspace = true }
+hmac = { workspace = true }
 ml-dsa = { workspace = true }
 pq-key-registry-interface = { workspace = true, features = ["std"] }
 rand_core = { workspace = true, features = ["getrandom"] }
