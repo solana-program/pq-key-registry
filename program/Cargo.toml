@@ -1,0 +1,23 @@
+[package]
+name = "pq-key-registry-program"
+description = "On-chain registry binding a wallet address to a post-quantum key commitment"
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pinocchio = { workspace = true }
+pinocchio-system = { workspace = true }
+pq-key-registry-interface = { workspace = true }
+
+# Off-chain builds (tests, IDE) need a software curve check for
+# `find_program_address`; on SBF it is a syscall.
+[target.'cfg(not(any(target_os = "solana", target_arch = "bpf")))'.dependencies]
+solana-address = { workspace = true, features = ["curve25519"] }
+
+[lints]
+workspace = true
