@@ -24,6 +24,11 @@ pinocchio-system = "0.6.1"
 solana-address = "2"
 
 # Solana SDK
+solana-account = "5"
 solana-instruction = "4"
+solana-program-error = "3"
 solana-pubkey = "4"
 solana-sha256-hasher = { version = "3.1.0", features = ["sha2"] }
+
+# Testing
+mollusk-svm = "0.18"
