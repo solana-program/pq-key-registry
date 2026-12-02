@@ -1,0 +1,21 @@
+[package]
+name = "pq-key-registry-interface"
+description = "Types, Merkle commitment format and instruction encoding for the PQ key registry"
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[features]
+default = ["std"]
+# Off-chain helpers: instruction packing and builders, PDA derivation. The
+# on-chain program only unpacks, so it builds without this.
+std = ["dep:solana-instruction", "dep:solana-pubkey"]
+
+[dependencies]
+solana-instruction = { workspace = true, optional = true }
+solana-pubkey = { workspace = true, optional = true, features = ["curve25519"] }
+solana-sha256-hasher = { workspace = true }
+
+[lints]
+workspace = true

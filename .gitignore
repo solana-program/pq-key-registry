@@ -22,3 +22,21 @@ rustc-ice-*.txt
 #  and can be added to the global gitignore or merged into this file.  For a more nuclear
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
+
+# Solana: keypairs (program deploy keys, wallets) and local validator state.
+# `cargo build-sbf` writes the program keypair to target/deploy/, which
+# `target` already covers; this catches copies kept elsewhere.
+*-keypair.json
+id.json
+test-ledger/
+.anchor/
+
+# Secrets used with the demo CLI. Key files written with --key-file hold no
+# secrets and may be committed.
+.env
+.env.*
+*.mnemonic
+*.secret
+
+# macOS
+.DS_Store
