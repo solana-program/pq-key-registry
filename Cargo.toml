@@ -1,5 +1,5 @@
 [workspace]
-members = ["interface", "program"]
+members = ["interface", "keygen", "program"]
 resolver = "2"
 
 [workspace.package]
@@ -17,6 +17,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 [workspace.dependencies]
 # Workspace crates
 pq-key-registry-interface = { path = "interface", version = "0.1.0", default-features = false }
+pq-key-registry-keygen = { path = "keygen", version = "0.1.0" }
 
 # On-chain program
 pinocchio = "0.11.2"
@@ -29,6 +30,18 @@ solana-instruction = "4"
 solana-program-error = "3"
 solana-pubkey = "4"
 solana-sha256-hasher = { version = "3.1.0", features = ["sha2"] }
+
+# Post-quantum signature backends. Pinned exactly: keygen output must never
+# change, since registered roots commit to it. EXPERIMENTAL: pre-1.0 /
+# pre-release and unaudited. TODO: replace with our own implementations
+# (Falcon first); a replacement must pass `kat::check_all` unchanged.
+fn-dsa = "=0.4.0"
+ml-dsa = "=0.1.2"
+slh-dsa = "=0.2.0-rc.5"
+
+# Other cryptography
+rand_core = "0.6"
+zeroize = { version = "1.8", features = ["derive"] }
 
 # Testing
 mollusk-svm = "0.18"
