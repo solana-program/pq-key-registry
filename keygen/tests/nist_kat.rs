@@ -1,0 +1,25 @@
+//! Known-answer tests: the backend must reproduce NIST's ACVP keyGen vectors
+//! for ML-DSA and SLH-DSA, and the pinned `fn-dsa` 0.4.0 keygen and
+//! verification vectors for FN-DSA-R3. Registered roots commit to keygen
+//! output, so a dependency upgrade that changes it must fail here. The
+//! vectors live in `keygen/kat/` and are checked by [`kat::check`], which
+//! clients can also call at run time.
+
+use {
+    pq_key_registry_interface::scheme::SchemeId,
+    pq_key_registry_keygen::{backend::RustCryptoBackend, kat},
+};
+
+#[test]
+fn every_scheme_matches_its_known_answers() {
+    kat::check_all(&RustCryptoBackend).unwrap();
+}
+
+#[test]
+fn check_can_be_limited_to_a_key_set() {
+    kat::check(
+        &RustCryptoBackend,
+        &[SchemeId::MlDsa44, SchemeId::FnDsaR3_512],
+    )
+    .unwrap();
+}

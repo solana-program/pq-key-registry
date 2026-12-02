@@ -9,9 +9,13 @@ version = { workspace = true }
 [dependencies]
 # Exact pins and the reason for them: see the root Cargo.toml.
 fn-dsa = { workspace = true }
+hex = { workspace = true }
 ml-dsa = { workspace = true }
 pq-key-registry-interface = { workspace = true, features = ["std"] }
 rand_core = { workspace = true, features = ["getrandom"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 slh-dsa = { workspace = true }
 zeroize = { workspace = true }
 

@@ -11,6 +11,7 @@
 //! may replace it only if it reproduces the same keys from the same seeds.
 
 pub mod backend;
+pub mod kat;
 
 use pq_key_registry_interface::scheme::SchemeId;
 
