@@ -40,6 +40,9 @@ ml-dsa = "=0.1.2"
 slh-dsa = "=0.2.0-rc.5"
 
 # Other cryptography
+bip39 = "2.2"
+hkdf = "0.13.0"
+hmac = "0.13"
 rand_core = "0.6"
 sha2 = "0.11"
 zeroize = { version = "1.8", features = ["derive"] }
