@@ -35,7 +35,7 @@ jobs:
       # The program tests run the compiled .so under Mollusk.
       - name: Build program (SBF)
         run: cargo build-sbf --manifest-path program/Cargo.toml
-      - name: Test
+      - name: Test (includes the known-answer tests)
         run: cargo test --workspace --release
 
   audit:
