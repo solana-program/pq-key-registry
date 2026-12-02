@@ -1,0 +1,24 @@
+[workspace]
+members = ["interface"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/solana-program/pq-key-registry"
+version = "0.1.0"
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+    'cfg(target_os, values("solana"))',
+    'cfg(target_arch, values("bpf"))',
+] }
+
+[workspace.dependencies]
+# Workspace crates
+pq-key-registry-interface = { path = "interface", version = "0.1.0", default-features = false }
+
+# Solana SDK
+solana-instruction = "4"
+solana-pubkey = "4"
+solana-sha256-hasher = { version = "3.1.0", features = ["sha2"] }
