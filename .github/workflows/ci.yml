@@ -7,6 +7,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Matches the local toolchain this repo was developed with.
+  SOLANA_VERSION: v3.1.10
 
 jobs:
   lint:
@@ -26,6 +28,13 @@ jobs:
       - name: Install Rust (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+      - name: Install Solana CLI
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/${SOLANA_VERSION}/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      # The program tests run the compiled .so under Mollusk.
+      - name: Build program (SBF)
+        run: cargo build-sbf --manifest-path program/Cargo.toml
       - name: Test
         run: cargo test --workspace --release
 
@@ -36,4 +45,5 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
+      # Ignores are listed, with reasons, in .cargo/audit.toml.
       - run: cargo audit
