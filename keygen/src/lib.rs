@@ -13,6 +13,7 @@
 pub mod backend;
 pub mod derive;
 pub mod kat;
+pub mod keyset;
 
 use pq_key_registry_interface::scheme::SchemeId;
 
