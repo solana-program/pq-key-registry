@@ -8,11 +8,13 @@
 //!
 //! - [`scheme`]: signature scheme identifiers and tree dimensions.
 //! - [`merkle`]: leaf/node hashing and proof verification.
+//! - [`state`]: the registry account layout.
 //!
 //! See `docs/PROTOCOL.md` in the repository for the full protocol.
 
 pub mod merkle;
 pub mod scheme;
+pub mod state;
 
 /// Program ID. Placeholder until a keypair is generated for deployment.
 pub const PROGRAM_ID: [u8; 32] = [0u8; 32];
