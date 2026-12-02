@@ -12,6 +12,7 @@
 //!
 //! See `docs/PROTOCOL.md` in the repository for the full protocol.
 
+pub mod error;
 pub mod merkle;
 pub mod scheme;
 pub mod state;
