@@ -6,9 +6,11 @@
 //! for everything that must agree between the on-chain program, the off-chain
 //! key derivation tooling and, eventually, the validator runtime:
 //!
+//! - [`scheme`]: signature scheme identifiers and tree dimensions.
 //!
 //! See `docs/PROTOCOL.md` in the repository for the full protocol.
 
+pub mod scheme;
 
 /// Program ID. Placeholder until a keypair is generated for deployment.
 pub const PROGRAM_ID: [u8; 32] = [0u8; 32];
