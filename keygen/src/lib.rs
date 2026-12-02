@@ -13,6 +13,7 @@
 pub mod backend;
 pub mod derive;
 pub mod kat;
+pub mod keyfile;
 pub mod keyset;
 pub mod tree;
 
