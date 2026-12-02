@@ -1,5 +1,5 @@
 [workspace]
-members = ["interface"]
+members = ["interface", "program"]
 resolver = "2"
 
 [workspace.package]
@@ -17,6 +17,11 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 [workspace.dependencies]
 # Workspace crates
 pq-key-registry-interface = { path = "interface", version = "0.1.0", default-features = false }
+
+# On-chain program
+pinocchio = "0.11.2"
+pinocchio-system = "0.6.1"
+solana-address = "2"
 
 # Solana SDK
 solana-instruction = "4"
