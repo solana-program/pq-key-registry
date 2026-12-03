@@ -315,18 +315,18 @@ program. It exists only while the wallet has a registered root. Because the
 address is derived from the wallet, the runtime finds a wallet's registry
 without an index.
 
-72 bytes:
+66 bytes:
 
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 1 | `account_version` (= 1; 0 = uninitialized) |
 | 1 | 1 | `bump` |
-| 2 | 6 | reserved (zero) |
-| 8 | 32 | `wallet` |
-| 40 | 32 | `root` |
+| 2 | 32 | `wallet` |
+| 34 | 32 | `root` |
 
-The account holds the rent-exempt minimum for 72 bytes: currently
-`(128 + 72) × 6960 = 1,392,000` lamports (about 0.0014 SOL). This is a
+Fields are bytes and byte arrays, so there is no alignment padding. The
+account holds the rent-exempt minimum for 66 bytes: currently
+`(128 + 66) × 6960 = 1,350,240` lamports (about 0.00135 SOL). This is a
 one-time deposit, not a recurring fee, and `Close` refunds all of it.
 
 ## Instructions
