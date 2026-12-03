@@ -302,11 +302,11 @@ order, and every public key has the right length, hashes to its `leaf`, and
 its proof leads to `root`. `scheme` is informational; `schemeId` is
 authoritative. Field names are camelCase. Unknown fields are rejected.
 
-`wallet` is the address the root is registered for. It is optional: the CLI
-records it when it knows the signing wallet (`register`, `update`) and leaves
-it out otherwise (`root`, `self-check`). It is not covered by the root, so it
-says which registry to compare against, and the comparison with the chain is
-what checks it.
+`wallet` is required: the address the root is registered for. The PQ master
+secret is kept apart from the wallet's ed25519 secret, so the key file is
+what ties the PQ keys back to their wallet. It is not covered by the root, so
+it says which registry to compare against, and the comparison with the chain
+is what checks it.
 
 ## Registry account
 
