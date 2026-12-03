@@ -276,24 +276,6 @@ verify per key):
 | Default key set (3 keys) | ~90 ms |
 | 10 keys each of the three default schemes | ~0.9 s |
 
-> **TODO / open question: should we provide a service that checks keys?**
-> The self-check above needs the master secret, so it can only run on the
-> wallet's side. A service can still check everything that needs no secret,
-> from an uploaded [key file](#key-file) alone: the file holds no secrets and
-> names its wallet, so the service can verify every key and proof in it and
-> compare its root with the wallet's registered root (what
-> `check-key-file` and `status --key-file` do locally).
->
-> - **What a pass proves:** the root on chain is the one in the file, and
->   the file is internally consistent. It does not prove that the user can
->   sign with those keys or that they come from the user's mnemonic; only
->   the local self-check does.
-> - **Privacy:** revealing PQ public keys early is not a security risk, but
->   the service learns which wallet holds which PQ keys, and its
->   `account_index`.
-> - **Open points:** who runs it, whether wallets would trust it, and whether
->   a library or wallet integration is enough.
-
 ## Key file
 
 A JSON record of every committed public key and its Merkle proof. It holds no
