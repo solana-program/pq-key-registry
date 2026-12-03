@@ -336,14 +336,24 @@ The first byte is the discriminator; the remaining fields are fixed-layout.
 
 | # | Instruction | Data | Accounts |
 |---|---|---|---|
-| 0 | `Create` | `root:[32]` | `[s] wallet`, `[sw] payer`, `[w] registry`, `system_program` |
+| 0 | `Create` | `root:[32]` | `[s] wallet`, `[w] registry` |
 | 1 | `Update` | `new_root:[32]` | `[s] wallet`, `[w] registry` |
 | 2 | `Close` | — | `[s] wallet`, `[w] registry`, `[w] destination` |
 
-- **`Create`** creates the PDA, funded by `payer`, and stores a non-zero
-  root. If someone already sent lamports to the PDA, it is topped up to
-  rent-exempt and allocated and assigned instead, so pre-funding cannot block
-  registration. Fails if the wallet already has a registry.
+- **`Create`** stores a non-zero root in a new registry. It moves no
+  lamports: the PDA must already hold at least the rent-exempt minimum,
+  which the client funds with a System Program `Transfer` earlier in the
+  same transaction (any account can pay). `Create` then allocates the PDA
+  and assigns it to the program through the System Program, signing with
+  the PDA seeds. Lamports already at the PDA count toward the deposit, so
+  pre-funding cannot block registration. Fails with `AccountNotRentExempt`
+  if the PDA holds less than the minimum, and with `AlreadyInitialized` if
+  the wallet already has a registry.
+
+  ```text
+  1. System Program Transfer   payer → registry PDA, rent-exempt minimum
+  2. Registry Create           [s] wallet, [w] registry; root
+  ```
 - **`Update`** replaces the root immediately. The new root must be non-zero.
 - **`Close`** deletes the registry and sends its lamports to `destination`,
   which must not be the registry itself.
@@ -365,7 +375,7 @@ Errors are `ProgramError::Custom(code)`:
 | 6 | `InvalidDestination` | `Close` into the registry itself. |
 
 Compute units, measured under Mollusk: `Create` about 6,000 (most of it the
-PDA bump search and the System Program call), `Update` about 560, `Close`
+PDA bump search and the System Program calls), `Update` about 560, `Close`
 about 500.
 
 ## Lifecycle and Q-day
