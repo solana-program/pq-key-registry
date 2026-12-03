@@ -287,20 +287,20 @@ key set needs no separate backup.
 {
   "format": "pq-key-registry/v1/keys",
   "wallet": "<base58 address>",
-  "account_index": 0,
-  "key_set": "0x0101=1,0x0201=1,0x0301=1",
+  "accountIndex": 0,
+  "keySet": "0x0101=1,0x0201=1,0x0301=1",
   "root": "<hex>",
   "keys": [
-    { "scheme_id": "0x0101", "scheme": "MlDsa44", "key_index": 0, "leaf_index": 0,
-      "public_key": "<hex>", "leaf": "<hex>", "proof": ["<hex>", "... 5 hashes"] }
+    { "schemeId": "0x0101", "scheme": "MlDsa44", "keyIndex": 0, "leafIndex": 0,
+      "publicKey": "<hex>", "leaf": "<hex>", "proof": ["<hex>", "... 5 hashes"] }
   ]
 }
 ```
 
 A key file is valid when its keys are exactly the key set in canonical
 order, and every public key has the right length, hashes to its `leaf`, and
-its proof leads to `root`. `scheme` is informational; `scheme_id` is
-authoritative. Unknown fields are rejected.
+its proof leads to `root`. `scheme` is informational; `schemeId` is
+authoritative. Field names are camelCase. Unknown fields are rejected.
 
 `wallet` is the address the root is registered for. It is optional: the CLI
 records it when it knows the signing wallet (`register`, `update`) and leaves
