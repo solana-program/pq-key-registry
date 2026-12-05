@@ -377,10 +377,14 @@ and lock. `Close` reveals the current `unlock`.
   wallet that stores a lock it cannot open loses `Update` and `Close`, and
   the root it registered stays. A client derives the lock exactly as above,
   and only from the wallet seed.
-- If a transaction that revealed an unlock does not land (expired or
-  dropped), that unlock stays valid until it is used. Today only the wallet's
-  signature protects it, so the wallet should send an `Update` with a fresh
-  lock (it may keep the same root).
+- The lock protects a root only while its unlock is secret, and an unlock is
+  public from the moment its transaction is broadcast, whether or not it
+  lands. From then until a transaction that sets a new lock is finalized,
+  the registry is protected by the wallet's ed25519 signature alone. If the
+  transaction does not land (expired or dropped), its unlock stays valid, so
+  the wallet must send an `Update` with a fresh lock (it may keep the same
+  root) and retry until one is finalized. A wallet must not treat itself as
+  protected while the replacing transaction is unconfirmed.
 - Cost: 48 bytes in the account and one SHA-256 per `Update` or `Close`. The
   chain verifies no PQ signature.
 
@@ -537,5 +541,6 @@ A wallet or SDK that registers roots must:
 3. [Self-check](#self-check) every key and register only the root built from
    that check, never a root received from elsewhere.
 4. Set every [update lock](#update-lock) from a fresh random nonce, and
-   rotate the lock if a transaction that revealed an unlock fails to land.
+   rotate the lock if a transaction that revealed an unlock fails to land,
+   treating the registry as unprotected until the rotation is finalized.
 5. Keep the key file, or at least the key set if it is not the default.
