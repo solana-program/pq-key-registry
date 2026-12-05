@@ -184,7 +184,10 @@ root      = H(tag("pq-key-registry/v1/root") ‖ key_set ‖ tree_root)
 
 Which keys a tree holds is given by a *key set*: a list of
 `(scheme_id, count)` entries, committing keys `0..count` of each scheme.
-Schemes are unique, counts are non-zero, and the counts add up to at most 32.
+A key set has at least one entry, schemes are unique, counts are non-zero,
+and the counts add up to at most 32, so it commits between 1 and 32 keys. A
+client rejects an empty key set: its root would be valid but no key could
+spend with it.
 Leaves are packed from index 0 in canonical order (by `scheme_id`, then
 `key_index`); the remaining leaves are empty. The text form is
 `0x0101=1,0x0201=4,...`.
