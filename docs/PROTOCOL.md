@@ -149,6 +149,14 @@ HKDF uses SHA-256.
   the seed, and everything derived from it here, stays secret.
 - All derivation is hardened. There is no PQ equivalent of a BIP32 xpub, so
   every key needs the wallet seed.
+- v1 supports only signers that can run this derivation. A hardware wallet
+  or remote signer that exposes just an ed25519 signing interface can
+  register only if it runs key derivation, the [self-check](#self-check) and
+  the [update lock](#update-lock) derivation internally and returns the
+  public keys, root, lock and, later, each unlock. A signer that can neither
+  do that nor export the seed cannot register in v1. This is deliberate: the
+  seed is the only wallet secret a quantum attacker cannot recover from the
+  address, and v1 defines no derivation from any other input.
 
 ## Key tree
 
