@@ -48,7 +48,7 @@ All domain tags of v1:
 | `pq-key-registry/v1/lock` | `H` | Lock from its unlock secret |
 | `pq-key-registry/v1/leaf` | `H` | Tree leaf |
 | `pq-key-registry/v1/node` | `H` | Inner tree node |
-| `pq-key-registry/v1/root` | `H` | Registered root from key set and tree root |
+| `pq-key-registry/v1/root` | `H` | Registered root from wallet, key set and tree root |
 
 Two more strings are fixed but are not tags and are never hashed with
 `tag()`: `pq-key-registry/v1/self-check`, the message signed in the
@@ -167,14 +167,17 @@ leaf      = H(tag("pq-key-registry/v1/leaf") ‖ scheme_id:u16 ‖ key_index:u16
 node      = H(tag("pq-key-registry/v1/node") ‖ left ‖ right)
 empty     = [0; 32]                                         (unused leaves)
 tree_root = the node at level 5
-root      = H(tag("pq-key-registry/v1/root") ‖ key_set ‖ tree_root)
+root      = H(tag("pq-key-registry/v1/root") ‖ wallet:[32] ‖ key_set ‖ tree_root)
 ```
 
-`root` is the value registered on chain; `key_set` is the encoded
-[key set](#key-sets).
+`root` is the value registered on chain; `wallet` is the 32-byte address
+it is registered for, and `key_set` is the encoded [key set](#key-sets).
 
 - The leaf and node tags differ, so a leaf can never be passed off as an
   inner node.
+- The root binds the wallet, so a root is valid for one wallet only. Copying
+  a root to another wallet's registry, or reusing one tree for several
+  wallets, gives a root that no spend from the other wallet can match.
 - The leaf takes `H(pk)`, not `pk`. Its input then has a fixed size whatever
   the scheme (public keys run from 32 to 2592 bytes), and the tree can be
   rebuilt and checked against a root from the 32-byte hashes alone, without
@@ -214,9 +217,9 @@ tree cannot hide an extra key in an unused leaf: a spend carries the key set,
 and the runtime accepts a key only at the leaf the key set assigns to its
 scheme and key index.
 
-The root is a function of `(wallet_seed, key_set)`. The chain stores only the
-root; the key set is needed off-chain, to rebuild the tree and produce
-proofs.
+The root is a function of `(wallet_seed, key_set)`; the wallet address it
+binds follows from the seed. The chain stores only the root; the key set is
+needed off-chain, to rebuild the tree and produce proofs.
 
 The default key set is one key per family:
 
@@ -264,11 +267,12 @@ How the root of the default key set (`0x0101=1,0x0201=1,0x0301=1`) is built.
   leaf₂ = H(tag(".../leaf") ‖ 0x0301 ‖ 0 ‖ H(pk₂))
 ```
 
-**2. Place the leaves, hash up 5 levels, and bind the key set.** The leaves
-are packed from index 0 in canonical order; the other 29 leaves are empty.
+**2. Place the leaves, hash up 5 levels, and bind the wallet and key set.**
+The leaves are packed from index 0 in canonical order; the other 29 leaves
+are empty.
 
 ```text
-                     ROOT = H(tag(".../root") ‖ key_set ‖ tree_root)  ◀── stored on chain
+           ROOT = H(tag(".../root") ‖ wallet ‖ key_set ‖ tree_root)  ◀── stored on chain
                                           │
 level 5                               tree_root
                                      ┌──────┴──────┐
@@ -297,7 +301,7 @@ bit 1 = 0 → n₁,₀ is a left child; sibling n₁,₁ is on its right:    n�
 bit 2 = 0 → n₂,₀ is a left child; sibling n₂,₁ is on its right:    n₃,₀ = H(tag ‖ n₂,₀ ‖ n₂,₁)
 bit 3 = 0 → n₃,₀ is a left child; sibling n₃,₁ is on its right:    n₄,₀ = H(tag ‖ n₃,₀ ‖ n₃,₁)
 bit 4 = 0 →                                                        tree_root = H(tag ‖ n₄,₀ ‖ n₄,₁)
-                                                                   ROOT = H(root_tag ‖ key_set ‖ tree_root)
+                                                                   ROOT = H(root_tag ‖ wallet ‖ key_set ‖ tree_root)
 
 proof = 5 sibling hashes: [leaf₀, n₁,₁, n₂,₁, n₃,₁, n₄,₁]
 ```
@@ -313,7 +317,8 @@ must self-check every key before registering a root:
 2. Derive every key in the key set.
 3. Check each public key's length against the table above.
 4. Sign `"pq-key-registry/v1/self-check"` with each key and verify it.
-5. Build the tree and the root from those keys and the key set.
+5. Build the tree from those keys, and the root from the wallet, the key set
+   and the tree root.
 
 Only a root obtained this way may be registered.
 
@@ -353,14 +358,14 @@ spend needs one.
 
 A key file is valid when its keys are exactly the key set in canonical
 order, every public key has the right length, and `root` equals the root
-built from `keySet` and those public keys, with every other leaf empty.
-Proofs are not stored: they follow from the listed keys. `scheme` is
+built from `wallet`, `keySet` and those public keys, with every other leaf
+empty. Proofs are not stored: they follow from the listed keys. `scheme` is
 informational; `schemeId` is authoritative. Field names are camelCase.
 Unknown fields are rejected.
 
-`wallet` is required: the address the root is registered for. The root does
-not cover it, so it says which registry to compare against, and the
-comparison with the chain is what checks it.
+`wallet` is required: the address the root is registered for. The root
+covers it, so a key file cannot be relabeled for another wallet, and it
+says which registry to compare against.
 
 ## Update lock
 
@@ -528,8 +533,9 @@ is expected to work as follows:
   committed key. The runtime loads `registry(wallet)`, checks that it still
   accepts `scheme`, finds the key's leaf index from `key_set` (rejecting a
   key the key set does not list), rebuilds `tree_root` from the leaf and the
-  proof, checks `H(tag(root) ‖ key_set ‖ tree_root)` against the registered
-  root, verifies the signature with `pk`, and treats `wallet` as a signer.
+  proof, checks `H(tag(root) ‖ wallet ‖ key_set ‖ tree_root)` against the
+  registered root, verifies the signature with `pk`, and treats `wallet` as
+  a signer.
   That covers SOL, token accounts, stake and every other authority at once.
   No proof of possession is needed beforehand: inclusion in the root the
   owner committed already shows the key is theirs.
