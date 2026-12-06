@@ -36,7 +36,7 @@ account version, never an edit in place.
   even if a later tag is a prefix of an existing one.
 - In instruction tables, `[s]` marks a signer account and `[w]` a writable
   one.
-- Byte strings in JSON are lowercase hex, without a `0x` prefix.
+- Byte strings in JSON are standard base64 with padding (RFC 4648, section 4).
 
 All domain tags of v1:
 
@@ -344,9 +344,9 @@ spend needs one.
   "format": "pq-key-registry/v1/keys",
   "wallet": "<base58 address>",
   "keySet": "0x0101=1,0x0201=1,0x0301=1",
-  "root": "<hex>",
+  "root": "<base64>",
   "keys": [
-    { "schemeId": "0x0101", "scheme": "MlDsa44", "keyIndex": 0, "publicKey": "<hex>" }
+    { "schemeId": "0x0101", "scheme": "MlDsa44", "keyIndex": 0, "publicKey": "<base64>" }
   ]
 }
 ```
