@@ -1,13 +1,10 @@
-//! Runs the compiled program (`target/deploy/solana_pq_key_registry_program.so`)
-//! under Mollusk. Build it first: `cargo build-sbf --manifest-path
+//! Runs the compiled program under Mollusk, which finds
+//! `solana_pq_key_registry_program.so` in `SBF_OUT_DIR` (`target/deploy`, set
+//! in `.cargo/config.toml`). Build it first: `cargo build-sbf --manifest-path
 //! program/Cargo.toml`.
 
 use {
-    mollusk_svm::{
-        program::{keyed_account_for_system_program, loader_keys::LOADER_V3},
-        result::ProgramResult,
-        Mollusk,
-    },
+    mollusk_svm::{program::keyed_account_for_system_program, result::ProgramResult, Mollusk},
     solana_account::Account,
     solana_instruction::Instruction,
     solana_pq_key_registry_interface::{
@@ -39,16 +36,8 @@ struct Env {
 }
 
 fn setup() -> Env {
-    let elf_path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../target/deploy/solana_pq_key_registry_program.so"
-    );
-    let elf = std::fs::read(elf_path).unwrap_or_else(|e| {
-        panic!("{elf_path}: {e}. Run `cargo build-sbf --manifest-path program/Cargo.toml` first.")
-    });
     let program_id = Pubkey::new_unique();
-    let mut mollusk = Mollusk::default();
-    mollusk.add_program_with_loader_and_elf(&program_id, &LOADER_V3, &elf);
+    let mollusk = Mollusk::new(&program_id, "solana_pq_key_registry_program");
     let wallet = Pubkey::new_unique();
     let (registry, bump) = find_registry_address(&program_id, &wallet);
     Env {
