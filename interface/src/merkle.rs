@@ -204,18 +204,17 @@ mod tests {
     #[cfg(feature = "std")]
     #[test]
     fn hashes_use_length_prefixed_tags() {
-        let hex = |h: Hash32| h.iter().map(|b| format!("{b:02x}")).collect::<String>();
         assert_eq!(
-            hex(node_hash(&[0; 32], &[0; 32])),
+            hex::encode(node_hash(&[0; 32], &[0; 32])),
             "18eec22946d429680b2888948213af05560bfbd60004f0f9e64f4d78e3baa7dc"
         );
         assert_eq!(
-            hex(leaf_hash(SchemeId::FnDsaR3_512, 3, &[9; 32])),
+            hex::encode(leaf_hash(SchemeId::FnDsaR3_512, 3, &[9; 32])),
             "a2d5a546a6517510ee45ba4fe7cd62d3e06f970c40e7cfa87110f1a29136e0a1"
         );
         let set = [3, 1, 1, 1, 1, 2, 1, 1, 3, 1];
         assert_eq!(
-            hex(registered_root(
+            hex::encode(registered_root(
                 &[1; 32],
                 &EncodedKeySet::parse(&set).unwrap(),
                 &[2; 32]

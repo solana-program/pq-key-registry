@@ -116,35 +116,31 @@ pub fn new_lock_nonce() -> LockNonce {
 mod tests {
     use super::*;
 
-    fn hex(b: &[u8]) -> String {
-        b.iter().map(|x| format!("{x:02x}")).collect()
-    }
-
     /// Expected values computed independently with Python's `hmac`,
     /// `hashlib` and `cryptography` (for the ed25519 public key).
     #[test]
     fn vectors() {
         let w = WalletSeed::new([7; 32]);
         assert_eq!(
-            hex(&w.address()),
+            hex::encode(w.address()),
             "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c"
         );
         assert_eq!(
-            hex(&w.keygen_seed(SchemeId::MlDsa44, 0)),
+            hex::encode(w.keygen_seed(SchemeId::MlDsa44, 0)),
             "7581ba9ff3fc0791b0f53b2ea30c649d445fd05d8897026811f0c653fb76b7db"
         );
         assert_eq!(
-            hex(&w.keygen_seed(SchemeId::SlhDsaSha2_128s, 2)),
+            hex::encode(w.keygen_seed(SchemeId::SlhDsaSha2_128s, 2)),
             "b78da648659bec6ba1c83a1a2d4dd12367bb9cb4c161ebfa4faba4060e1d25af\
              31be92b6dbe4dadd637a8faa481b7a03"
         );
         let nonce: LockNonce = core::array::from_fn(|i| i as u8);
         assert_eq!(
-            hex(&*w.unlock(&nonce)),
+            hex::encode(*w.unlock(&nonce)),
             "619cbffa15038e72694654973437a7a7c70a428bcf0da992e1b81b8db4c5563b"
         );
         assert_eq!(
-            hex(&w.lock(&nonce)),
+            hex::encode(w.lock(&nonce)),
             "9a08104f66c8bfdc4b2ef92710cdcaa9ceaeb68ecaf6e0bdb402f21cf4df69ae"
         );
     }
