@@ -3,7 +3,6 @@
 use {
     crate::{backend::SignatureBackend, derive::WalletSeed, keyset::KeySet, Error},
     solana_pq_key_registry_interface::{
-        key_set::EncodedKeySet,
         merkle::{
             leaf_hash, node_hash, public_key_hash, registered_root, Hash32, MerkleProof, EMPTY_LEAF,
         },
@@ -84,9 +83,7 @@ impl Commitment {
 
 /// The registered root of `tree` for `wallet` and `key_set`.
 pub fn root_of(wallet: &[u8; 32], key_set: &KeySet, tree: &KeyTree) -> Hash32 {
-    let encoded = key_set.encode();
-    let encoded = EncodedKeySet::parse(&encoded).expect("a KeySet encodes canonically");
-    registered_root(wallet, &encoded, &tree.tree_root())
+    registered_root(wallet, &key_set.encoded(), &tree.tree_root())
 }
 
 /// Re-derives every key in `key_set`, checks its public-key length, signs
@@ -179,12 +176,10 @@ mod tests {
         let root = c.root();
 
         let idx = set.leaf_index(SchemeId::FnDsaR3_512, 1).unwrap();
-        let encoded = set.encode();
-        let encoded = EncodedKeySet::parse(&encoded).unwrap();
         assert!(verify_key(
             &root,
             &wallet.address(),
-            &encoded,
+            &set.encoded(),
             SchemeId::FnDsaR3_512,
             1,
             &public_key_hash(&c.keys[idx].public_key),
@@ -212,8 +207,7 @@ mod tests {
         let more = KeySet::uniform(&SchemeId::ALL, 2)
             .unwrap()
             .entries()
-            .iter()
-            .map(|(s, n)| (*s, *n + u16::from(*s == SchemeId::MlDsa44)))
+            .map(|(s, n)| (s, n + u8::from(s == SchemeId::MlDsa44)))
             .collect::<Vec<_>>();
         let more = KeySet::new(more).unwrap();
         assert_ne!(root_of(&wallet.address(), &more, &c.tree), root);
@@ -227,8 +221,6 @@ mod tests {
         let full = KeySet::uniform(&SchemeId::ALL, 2).unwrap();
         let without_falcon = KeySet::new(
             full.entries()
-                .iter()
-                .copied()
                 .filter(|(s, _)| !matches!(s, SchemeId::FnDsaR3_512 | SchemeId::FnDsaR3_1024)),
         )
         .unwrap();
@@ -241,11 +233,10 @@ mod tests {
             .unwrap();
         assert_ne!(ia, ib);
         assert_eq!(a.tree.leaf(ia), b.tree.leaf(ib));
-        let encoded = without_falcon.encode();
         assert!(verify_key(
             &b.root(),
             &wallet.address(),
-            &EncodedKeySet::parse(&encoded).unwrap(),
+            &without_falcon.encoded(),
             SchemeId::SlhDsaSha2_128s,
             1,
             &public_key_hash(&b.keys[ib].public_key),

@@ -105,7 +105,7 @@ impl KeyArgs {
     /// key of `wallet`. Also writes the key file if one was requested.
     fn checked_root(&self, wallet: &Keypair) -> Result<Hash32, String> {
         let seed = WalletSeed::from_keypair(wallet);
-        let schemes: Vec<SchemeId> = self.keys.entries().iter().map(|(s, _)| *s).collect();
+        let schemes: Vec<SchemeId> = self.keys.entries().map(|(s, _)| s).collect();
         kat::check(&RustCryptoBackend, &schemes).map_err(|e| e.to_string())?;
         eprintln!("self-checking {} keys ({})...", self.keys.len(), self.keys);
         let start = Instant::now();

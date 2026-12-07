@@ -5,7 +5,7 @@
 //! (by scheme ID, then key index), and the rest of the tree is padded with
 //! empty leaves.
 //!
-//! The registered root commits to the key set's [encoding](KeySet::encode),
+//! The registered root commits to the key set's [encoding](KeySet::encoded),
 //! so it fixes which key sits at each leaf and that the rest are empty.
 //! Adding a new scheme or dropping a broken one is just a different key set
 //! (and a new root), not a protocol change.
@@ -17,8 +17,8 @@
 use {
     crate::Error,
     solana_pq_key_registry_interface::{
-        key_set::EncodedKeySet,
-        scheme::{SchemeId, NUM_LEAVES},
+        key_set::{EncodedKeySet, ENTRY_LEN},
+        scheme::SchemeId,
     },
     std::{fmt, str::FromStr},
 };
@@ -26,95 +26,77 @@ use {
 /// The default key set: one key from each family, at NIST level 1-2.
 /// Falcon gives the smallest signatures, ML-DSA is the main FIPS lattice
 /// scheme, and SLH-DSA is the hash-based fallback if lattices fall.
-pub const DEFAULT_KEY_SET: [(SchemeId, u16); 3] = [
+pub const DEFAULT_KEY_SET: [(SchemeId, u8); 3] = [
     (SchemeId::MlDsa44, 1),
     (SchemeId::FnDsaR3_512, 1),
     (SchemeId::SlhDsaSha2_128s, 1),
 ];
 
+/// A key set, held in its canonical encoding. Its rules, lookups and key
+/// count are those of [`EncodedKeySet`], which the registered root commits
+/// to and the runtime will check.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeySet {
-    /// Sorted by scheme ID, schemes unique, counts non-zero.
-    entries: Vec<(SchemeId, u16)>,
+    encoded: Vec<u8>,
 }
 
 impl KeySet {
     /// Builds a key set. Input order does not matter; the result is canonical.
     /// Rejects duplicate schemes, zero counts, an empty set, and sets larger
     /// than the tree.
-    pub fn new(entries: impl IntoIterator<Item = (SchemeId, u16)>) -> Result<Self, Error> {
+    pub fn new(entries: impl IntoIterator<Item = (SchemeId, u8)>) -> Result<Self, Error> {
         let mut entries: Vec<_> = entries.into_iter().collect();
         entries.sort_by_key(|(s, _)| s.to_u16());
-        if entries.is_empty() {
-            return Err(Error::InvalidKeySet("key set is empty".into()));
+        let n = u8::try_from(entries.len())
+            .map_err(|_| Error::InvalidKeySet(format!("{} entries", entries.len())))?;
+        let mut encoded = Vec::with_capacity(1 + ENTRY_LEN * entries.len());
+        encoded.push(n);
+        for (s, count) in &entries {
+            encoded.extend_from_slice(&s.to_u16().to_le_bytes());
+            encoded.push(*count);
         }
-        if let Some(w) = entries.windows(2).find(|w| w[0].0 == w[1].0) {
-            return Err(Error::InvalidKeySet(format!("{:?} listed twice", w[0].0)));
-        }
-        if let Some((s, _)) = entries.iter().find(|(_, n)| *n == 0) {
-            return Err(Error::InvalidKeySet(format!("{s:?} has zero keys")));
-        }
-        let total: usize = entries.iter().map(|(_, n)| *n as usize).sum();
-        if total > NUM_LEAVES {
-            return Err(Error::InvalidKeySet(format!(
-                "{total} keys exceed the tree's {NUM_LEAVES} leaves"
-            )));
-        }
-        Ok(Self { entries })
+        EncodedKeySet::parse(&encoded).map_err(|e| Error::InvalidKeySet(e.to_string()))?;
+        Ok(Self { encoded })
     }
 
     /// `count` keys for every scheme in `schemes`.
-    pub fn uniform(schemes: &[SchemeId], count: u16) -> Result<Self, Error> {
+    pub fn uniform(schemes: &[SchemeId], count: u8) -> Result<Self, Error> {
         Self::new(schemes.iter().map(|s| (*s, count)))
     }
 
-    pub fn entries(&self) -> &[(SchemeId, u16)] {
-        &self.entries
+    /// The canonical encoding the registered root commits to:
+    /// `n:u8 || n × (scheme_id:u16le || count:u8)`.
+    pub fn encoded(&self) -> EncodedKeySet<'_> {
+        EncodedKeySet::parse(&self.encoded).expect("checked by new")
+    }
+
+    /// `(scheme, count)` for every entry, sorted by scheme ID.
+    pub fn entries(&self) -> impl Iterator<Item = (SchemeId, u8)> + '_ {
+        self.encoded().entries()
     }
 
     /// Total number of committed keys.
     pub fn len(&self) -> usize {
-        self.entries.iter().map(|(_, n)| *n as usize).sum()
+        self.encoded().len()
     }
 
+    /// Never true: a key set has at least one key.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.encoded().is_empty()
     }
 
     /// `(leaf_index, scheme, key_index)` for every committed key, in leaf
     /// order.
     pub fn leaves(&self) -> impl Iterator<Item = (usize, SchemeId, u16)> + '_ {
-        self.entries
-            .iter()
-            .flat_map(|(s, n)| (0..*n).map(move |k| (*s, k)))
+        self.entries()
+            .flat_map(|(s, n)| (0..u16::from(n)).map(move |k| (s, k)))
             .enumerate()
             .map(|(i, (s, k))| (i, s, k))
     }
 
-    /// The canonical encoding the registered root commits to:
-    /// `n:u8 || n × (scheme_id:u16le || count:u8)`.
-    pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(1 + 3 * self.entries.len());
-        out.push(self.entries.len() as u8);
-        for (s, n) in &self.entries {
-            out.extend_from_slice(&s.to_u16().to_le_bytes());
-            // `new` caps the total at NUM_LEAVES, so every count fits.
-            out.push(*n as u8);
-        }
-        debug_assert!(EncodedKeySet::parse(&out).is_ok());
-        out
-    }
-
     /// Leaf index of `(scheme, key_index)`, if the set commits to it.
     pub fn leaf_index(&self, scheme: SchemeId, key_index: u16) -> Option<usize> {
-        let mut offset = 0;
-        for (s, n) in &self.entries {
-            if *s == scheme {
-                return (key_index < *n).then_some(offset + key_index as usize);
-            }
-            offset += *n as usize;
-        }
-        None
+        self.encoded().leaf_index(scheme, key_index)
     }
 }
 
@@ -128,7 +110,7 @@ impl Default for KeySet {
 /// `0x0101=4,0x0201=8`: comma-separated `scheme_id=count`, IDs in hex.
 impl fmt::Display for KeySet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (i, (s, n)) in self.entries.iter().enumerate() {
+        for (i, (s, n)) in self.entries().enumerate() {
             if i > 0 {
                 f.write_str(",")?;
             }
@@ -200,17 +182,15 @@ mod tests {
         let d = KeySet::default();
         assert_eq!(d.len(), 3);
         assert_eq!(d.to_string(), "0x0101=1,0x0201=1,0x0301=1");
-        assert_eq!(d.encode(), [3, 1, 1, 1, 1, 2, 1, 1, 3, 1]);
+        assert_eq!(d.encoded().as_bytes(), [3, 1, 1, 1, 1, 2, 1, 1, 3, 1]);
     }
 
     #[test]
-    fn encoding_agrees_with_the_interface() {
+    fn leaves_agree_with_leaf_index() {
         let set = KeySet::uniform(&SchemeId::ALL, 2).unwrap();
-        let bytes = set.encode();
-        let encoded = EncodedKeySet::parse(&bytes).unwrap();
-        assert_eq!(encoded.len(), set.len());
+        assert_eq!(set.leaves().count(), set.len());
         for (i, s, k) in set.leaves() {
-            assert_eq!(encoded.leaf_index(s, k), Some(i));
+            assert_eq!(set.leaf_index(s, k), Some(i));
         }
     }
 }
