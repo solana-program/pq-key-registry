@@ -16,7 +16,7 @@ use {
         sysvars::{rent::Rent, Sysvar},
         AccountView, Address, ProgramResult,
     },
-    pinocchio_system::instructions::{Allocate, Assign, CreateAccount, Transfer},
+    pinocchio_system::instructions::{Allocate, Assign},
     pq_key_registry_interface::{
         error::RegistryError,
         instruction::RegistryInstruction,
@@ -90,21 +90,27 @@ fn load(
     Ok(reg)
 }
 
-/// Accounts: `[s] wallet`, `[sw] payer`, `[w] registry`, `[] system_program`.
+/// Accounts: `[s] wallet`, `[w] registry`, `[] system_program`.
+///
+/// Moves no lamports: the client funds the registry with a System Program
+/// transfer earlier in the transaction (any account can pay). Lamports
+/// already at the PDA count, so pre-funding cannot block registration.
 fn process_create(
     program_id: &Address,
     accounts: &mut [AccountView],
     root: &Hash32,
 ) -> ProgramResult {
-    let [wallet, payer, registry, system_program, ..] = accounts else {
+    let [wallet, registry, system_program, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    if !wallet.is_signer() || !payer.is_signer() {
+    if !wallet.is_signer() {
         return Err(ProgramError::MissingRequiredSignature);
     }
     if *root == ZERO_ROOT {
         return Err(err(RegistryError::ZeroRoot));
     }
+    // The runtime lets a program invoke only programs passed to it, and the
+    // allocation below is a System Program CPI.
     if system_program.address() != &pinocchio_system::ID {
         return Err(ProgramError::IncorrectProgramId);
     }
@@ -126,43 +132,19 @@ fn process_create(
         Seed::from(&bump_seed),
     ];
     let signer = Signer::from(&seeds);
-    let space = ACCOUNT_LEN as u64;
-    let rent = Rent::get()?.try_minimum_balance(ACCOUNT_LEN)?;
-
-    if registry.lamports() == 0 {
-        CreateAccount {
-            from: payer,
-            to: registry,
-            lamports: rent,
-            space,
-            owner: program_id,
-        }
-        .invoke_signed(&[signer])?;
-    } else {
-        // Anyone can send lamports to the PDA before it exists, and
-        // `create_account` refuses an account that holds lamports. Top it up
-        // to the rent-exempt minimum and allocate and assign it instead, so
-        // pre-funding cannot block registration.
-        let shortfall = rent.saturating_sub(registry.lamports());
-        if shortfall > 0 {
-            Transfer {
-                from: payer,
-                to: registry,
-                lamports: shortfall,
-            }
-            .invoke()?;
-        }
-        Allocate {
-            account: registry,
-            space,
-        }
-        .invoke_signed(core::slice::from_ref(&signer))?;
-        Assign {
-            account: registry,
-            owner: program_id,
-        }
-        .invoke_signed(&[signer])?;
+    if registry.lamports() < Rent::get()?.try_minimum_balance(ACCOUNT_LEN)? {
+        return Err(ProgramError::AccountNotRentExempt);
     }
+    Allocate {
+        account: registry,
+        space: ACCOUNT_LEN as u64,
+    }
+    .invoke_signed(core::slice::from_ref(&signer))?;
+    Assign {
+        account: registry,
+        owner: program_id,
+    }
+    .invoke_signed(&[signer])?;
 
     Registry {
         account_version: ACCOUNT_VERSION,

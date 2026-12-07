@@ -26,7 +26,6 @@ struct Env {
     mollusk: Mollusk,
     program_id: Pubkey,
     wallet: Pubkey,
-    payer: Pubkey,
     registry: Pubkey,
     bump: u8,
 }
@@ -48,7 +47,6 @@ fn setup() -> Env {
         mollusk,
         program_id,
         wallet,
-        payer: Pubkey::new_unique(),
         registry,
         bump,
     }
@@ -68,7 +66,7 @@ impl Env {
     }
 
     fn create_ix(&self, wallet: Pubkey, root: [u8; 32]) -> Instruction {
-        instruction::create(&self.program_id, &wallet, &self.payer, root)
+        instruction::create(&self.program_id, &wallet, root)
     }
 
     fn update_ix(&self, wallet: Pubkey, new_root: [u8; 32]) -> Instruction {
@@ -86,7 +84,6 @@ impl Env {
             &self.create_ix(self.wallet, root),
             &[
                 (self.wallet, system_account(SOL)),
-                (self.payer, system_account(SOL)),
                 (self.registry, registry_account),
                 keyed_account_for_system_program(),
             ],
@@ -95,9 +92,15 @@ impl Env {
         (r.program_result, acct)
     }
 
+    /// The registry PDA funded with the rent-exempt minimum, as the client's
+    /// transfer before `Create` leaves it.
+    fn funded(&self) -> Account {
+        system_account(self.rent())
+    }
+
     /// A registry account as `Create` leaves it.
     fn registered(&self, root: [u8; 32]) -> Account {
-        let (r, acct) = self.create(Account::default(), root);
+        let (r, acct) = self.create(self.funded(), root);
         assert_eq!(r, ProgramResult::Success);
         acct
     }
@@ -149,25 +152,28 @@ fn create_update_close() {
 }
 
 #[test]
-fn prefunded_registry_can_still_be_created() {
+fn create_needs_the_deposit_at_the_registry() {
     let env = setup();
-    // Less than rent: topped up to exactly rent.
-    let (r, acct) = env.create(system_account(1), [7; 32]);
-    assert_eq!(r, ProgramResult::Success);
-    assert_eq!(acct.owner, env.program_id);
-    assert_eq!(acct.lamports, env.rent());
-    assert_eq!(Registry::unpack(&acct.data).unwrap().root, [7; 32]);
-    // More than rent: nothing is taken from the payer.
+    // Not funded, or funded below the rent-exempt minimum.
+    for lamports in [0, env.rent() - 1] {
+        assert_eq!(
+            env.create(system_account(lamports), [7; 32]).0,
+            ProgramResult::Failure(ProgramError::AccountNotRentExempt)
+        );
+    }
+    // More than the minimum: everything stays in the registry.
     let (r, acct) = env.create(system_account(env.rent() + 1), [7; 32]);
     assert_eq!(r, ProgramResult::Success);
+    assert_eq!(acct.owner, env.program_id);
     assert_eq!(acct.lamports, env.rent() + 1);
+    assert_eq!(Registry::unpack(&acct.data).unwrap().root, [7; 32]);
 }
 
 #[test]
 fn create_rejects_bad_input() {
     let env = setup();
     assert_eq!(
-        env.create(Account::default(), [0; 32]).0,
+        env.create(env.funded(), [0; 32]).0,
         custom(RegistryError::ZeroRoot)
     );
     assert_eq!(
@@ -178,13 +184,12 @@ fn create_rejects_bad_input() {
     // The registry of another wallet.
     let other = Pubkey::new_unique();
     let mut ix = env.create_ix(other, [7; 32]);
-    ix.accounts[2].pubkey = env.registry;
+    ix.accounts[1].pubkey = env.registry;
     let r = env.mollusk.process_instruction(
         &ix,
         &[
             (other, system_account(SOL)),
-            (env.payer, system_account(SOL)),
-            (env.registry, Account::default()),
+            (env.registry, env.funded()),
             keyed_account_for_system_program(),
         ],
     );
@@ -200,14 +205,30 @@ fn create_rejects_bad_input() {
         &ix,
         &[
             (env.wallet, system_account(SOL)),
-            (env.payer, system_account(SOL)),
-            (env.registry, Account::default()),
+            (env.registry, env.funded()),
             keyed_account_for_system_program(),
         ],
     );
     assert_eq!(
         r.program_result,
         ProgramResult::Failure(ProgramError::MissingRequiredSignature)
+    );
+
+    // Another account in place of the System Program.
+    let not_system = Pubkey::new_unique();
+    let mut ix = env.create_ix(env.wallet, [7; 32]);
+    ix.accounts[2].pubkey = not_system;
+    let r = env.mollusk.process_instruction(
+        &ix,
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, env.funded()),
+            (not_system, system_account(0)),
+        ],
+    );
+    assert_eq!(
+        r.program_result,
+        ProgramResult::Failure(ProgramError::IncorrectProgramId)
     );
 }
 

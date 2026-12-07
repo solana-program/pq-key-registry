@@ -7,7 +7,7 @@ use {
         error::RegistryError,
         find_registry_address, instruction,
         merkle::Hash32,
-        state::{Registry, ACCOUNT_VERSION},
+        state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
         PROGRAM_ID,
     },
     solana_commitment_config::CommitmentConfig,
@@ -21,6 +21,7 @@ use {
     solana_rpc_client::rpc_client::RpcClient,
     solana_rpc_client_api::client_error::Error as ClientError,
     solana_signer::Signer,
+    solana_system_interface::instruction::transfer,
     solana_transaction::Transaction,
     solana_transaction_error::TransactionError,
     std::path::{Path, PathBuf},
@@ -148,7 +149,7 @@ impl Client {
 
     fn send(
         &self,
-        ix: Instruction,
+        ixs: &[Instruction],
         wallet: &Keypair,
         payer: Option<&Keypair>,
     ) -> Result<String, String> {
@@ -159,22 +160,43 @@ impl Client {
         }
         let blockhash = self.rpc.get_latest_blockhash().map_err(describe)?;
         let tx =
-            Transaction::new_signed_with_payer(&[ix], Some(&payer.pubkey()), &signers, blockhash);
+            Transaction::new_signed_with_payer(ixs, Some(&payer.pubkey()), &signers, blockhash);
         self.rpc
             .send_and_confirm_transaction(&tx)
             .map(|sig| sig.to_string())
             .map_err(describe)
     }
 
+    /// Funds the registry up to the rent-exempt minimum (lamports already at
+    /// the PDA count) and runs `Create`, in one transaction. The fee payer
+    /// pays the deposit.
     pub fn create(
         &self,
         wallet: &Keypair,
         payer: Option<&Keypair>,
         root: Hash32,
     ) -> Result<String, String> {
-        let payer_key = payer.unwrap_or(wallet).pubkey();
-        let ix = instruction::create(&self.program_id, &wallet.pubkey(), &payer_key, root);
-        self.send(ix, wallet, payer)
+        let registry = self.registry_address(&wallet.pubkey());
+        let rent = self
+            .rpc
+            .get_minimum_balance_for_rent_exemption(ACCOUNT_LEN)
+            .map_err(describe)?;
+        let held = self
+            .rpc
+            .get_balance_with_commitment(&registry, self.rpc.commitment())
+            .map_err(describe)?
+            .value;
+        let mut ixs = Vec::with_capacity(2);
+        if held < rent {
+            let payer_key = payer.unwrap_or(wallet).pubkey();
+            ixs.push(transfer(&payer_key, &registry, rent - held));
+        }
+        ixs.push(instruction::create(
+            &self.program_id,
+            &wallet.pubkey(),
+            root,
+        ));
+        self.send(&ixs, wallet, payer)
     }
 
     pub fn update(
@@ -184,7 +206,7 @@ impl Client {
         new_root: Hash32,
     ) -> Result<String, String> {
         let ix = instruction::update(&self.program_id, &wallet.pubkey(), new_root);
-        self.send(ix, wallet, payer)
+        self.send(&[ix], wallet, payer)
     }
 
     pub fn close(
@@ -194,6 +216,6 @@ impl Client {
         destination: &Pubkey,
     ) -> Result<String, String> {
         let ix = instruction::close(&self.program_id, &wallet.pubkey(), destination);
-        self.send(ix, wallet, payer)
+        self.send(&[ix], wallet, payer)
     }
 }

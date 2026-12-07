@@ -15,8 +15,10 @@ use {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RegistryInstruction {
     /// `[0, root:[u8;32]]`. Creates the registry and stores a non-zero root.
+    /// Moves no lamports: the registry must already hold the rent-exempt
+    /// minimum, from a System Program transfer earlier in the transaction.
     ///
-    /// Accounts: `[s] wallet`, `[sw] payer`, `[w] registry`, `[] system_program`.
+    /// Accounts: `[s] wallet`, `[w] registry`, `[] system_program`.
     Create { root: Hash32 },
 
     /// `[1, new_root:[u8;32]]`. Replaces the root immediately (non-zero).
@@ -68,15 +70,15 @@ impl RegistryInstruction {
     }
 }
 
-/// `Create`: registers `root` for `wallet`; `payer` funds the registry.
+/// `Create`: registers `root` for `wallet`. The registry must already hold
+/// the rent-exempt minimum when this instruction runs.
 #[cfg(feature = "std")]
-pub fn create(program_id: &Pubkey, wallet: &Pubkey, payer: &Pubkey, root: Hash32) -> Instruction {
+pub fn create(program_id: &Pubkey, wallet: &Pubkey, root: Hash32) -> Instruction {
     Instruction::new_with_bytes(
         *program_id,
         &RegistryInstruction::Create { root }.pack(),
         vec![
             AccountMeta::new_readonly(*wallet, true),
-            AccountMeta::new(*payer, true),
             AccountMeta::new(find_registry_address(program_id, wallet).0, false),
             AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
         ],

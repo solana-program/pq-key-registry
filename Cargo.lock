@@ -4012,6 +4012,7 @@ dependencies = [
  "solana-rpc-client",
  "solana-rpc-client-api",
  "solana-signer",
+ "solana-system-interface",
  "solana-transaction",
  "solana-transaction-error",
  "zeroize",
