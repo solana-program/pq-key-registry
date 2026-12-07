@@ -8,6 +8,11 @@
 //! ```
 //!
 //! `tag(t)` is `len(t):u8 || t` ([`pq_key_registry_interface::tag_len`]).
+//! The same PRK also gives the [update lock](pq_key_registry_interface::lock):
+//!
+//! ```text
+//! unlock = HKDF-Expand(PRK, info = tag(UNLOCK_TAG) || lock_nonce:[16], L = 32)
+//! ```
 //!
 //! `wallet_seed` is the wallet's 32-byte ed25519 secret seed: the value
 //! RFC 8032 hashes to get the signing scalar, and the first 32 bytes of a
@@ -22,7 +27,12 @@
 
 use {
     hkdf::Hkdf,
-    pq_key_registry_interface::{scheme::SchemeId, tag_len},
+    pq_key_registry_interface::{
+        lock::{lock_of, LockNonce, UNLOCK_TAG},
+        merkle::Hash32,
+        scheme::SchemeId,
+        tag_len,
+    },
     sha2::Sha256,
     solana_keypair::Keypair,
     solana_signer::Signer,
@@ -76,6 +86,29 @@ impl WalletSeed {
             .expect("seed lengths are far below the HKDF-SHA256 limit");
         out
     }
+
+    /// The unlock of the lock set with `nonce`.
+    pub fn unlock(&self, nonce: &LockNonce) -> Zeroizing<Hash32> {
+        let info = [&tag_len(UNLOCK_TAG)[..], UNLOCK_TAG, nonce].concat();
+        let mut out = Zeroizing::new([0u8; 32]);
+        self.hkdf()
+            .expand(&info, &mut out[..])
+            .expect("32 bytes is far below the HKDF-SHA256 limit");
+        out
+    }
+
+    /// The lock set with `nonce`: what `Create` and `Update` store.
+    pub fn lock(&self, nonce: &LockNonce) -> Hash32 {
+        lock_of(&self.unlock(nonce))
+    }
+}
+
+/// A fresh random lock nonce, from the operating system's CSPRNG. Every
+/// `Create` and `Update` needs a new one: an unlock is public once sent.
+pub fn new_lock_nonce() -> LockNonce {
+    let mut nonce = [0u8; 16];
+    crate::backend::os_random(&mut nonce);
+    nonce
 }
 
 #[cfg(test)]
@@ -104,6 +137,23 @@ mod tests {
             "b712a3364f6dd5da45092c333c9fe6aed6c004efbbceb81b0df5a50190705bf0\
              14f2d3a04e8bc1f698fd4666b853563d"
         );
+        let nonce: LockNonce = core::array::from_fn(|i| i as u8);
+        assert_eq!(
+            hex(&*w.unlock(&nonce)),
+            "db7a18b706199e26df461c7f7a9042ccc0654bff822a8f528c140278de0c12e1"
+        );
+        assert_eq!(
+            hex(&w.lock(&nonce)),
+            "1364b47b2e0522aef759d9aff1f47286d2d3780e0d9586aac057499bae29529e"
+        );
+    }
+
+    #[test]
+    fn locks_depend_on_the_nonce_and_the_wallet() {
+        let w = WalletSeed::new([7; 32]);
+        assert_ne!(w.lock(&[0; 16]), w.lock(&[1; 16]));
+        assert_ne!(w.lock(&[0; 16]), WalletSeed::new([8; 32]).lock(&[0; 16]));
+        assert_ne!(new_lock_nonce(), new_lock_nonce());
     }
 
     #[test]

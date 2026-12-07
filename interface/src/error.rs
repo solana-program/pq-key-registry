@@ -17,10 +17,12 @@ pub enum RegistryError {
     WalletMismatch = 5,
     /// `Close` was asked to send the lamports to the registry itself.
     InvalidDestination = 6,
+    /// The unlock does not hash to the registry's stored lock.
+    WrongUnlock = 7,
 }
 
 impl RegistryError {
-    pub const ALL: [RegistryError; 7] = [
+    pub const ALL: [RegistryError; 8] = [
         RegistryError::NotImplemented,
         RegistryError::InvalidRegistryAddress,
         RegistryError::AlreadyInitialized,
@@ -28,6 +30,7 @@ impl RegistryError {
         RegistryError::ZeroRoot,
         RegistryError::WalletMismatch,
         RegistryError::InvalidDestination,
+        RegistryError::WrongUnlock,
     ];
 
     /// The error for a `ProgramError::Custom` code, if it is one of ours.

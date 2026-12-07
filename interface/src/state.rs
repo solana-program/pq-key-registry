@@ -10,14 +10,18 @@
 //!   1     1  bump
 //!   2    32  wallet
 //!  34    32  root
+//!  66    16  lock_nonce
+//!  82    32  lock
 //! ```
+//!
+//! `lock_nonce` and `lock` are the [update lock](crate::lock).
 //!
 //! Every field is a byte or byte array, so there is no alignment padding.
 
-use crate::merkle::Hash32;
+use crate::{lock::LockNonce, merkle::Hash32};
 
 pub const ACCOUNT_VERSION: u8 = 1;
-pub const ACCOUNT_LEN: usize = 66;
+pub const ACCOUNT_LEN: usize = 114;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Registry {
@@ -25,6 +29,8 @@ pub struct Registry {
     pub bump: u8,
     pub wallet: [u8; 32],
     pub root: Hash32,
+    pub lock_nonce: LockNonce,
+    pub lock: Hash32,
 }
 
 impl Registry {
@@ -35,6 +41,8 @@ impl Registry {
             bump: d[1],
             wallet: d[2..34].try_into().unwrap(),
             root: d[34..66].try_into().unwrap(),
+            lock_nonce: d[66..82].try_into().unwrap(),
+            lock: d[82..114].try_into().unwrap(),
         })
     }
 
@@ -46,6 +54,8 @@ impl Registry {
         d[1] = self.bump;
         d[2..34].copy_from_slice(&self.wallet);
         d[34..66].copy_from_slice(&self.root);
+        d[66..82].copy_from_slice(&self.lock_nonce);
+        d[82..114].copy_from_slice(&self.lock);
         Some(())
     }
 
@@ -65,6 +75,8 @@ mod tests {
             bump: 254,
             wallet: [1; 32],
             root: [2; 32],
+            lock_nonce: [3; 16],
+            lock: [4; 32],
         };
         let mut buf = [0xffu8; ACCOUNT_LEN];
         r.pack(&mut buf).unwrap();

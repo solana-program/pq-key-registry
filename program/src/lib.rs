@@ -6,7 +6,9 @@
 //! keys. See `docs/PROTOCOL.md` in the repository for the protocol.
 //!
 //! The program never sees public keys or Merkle proofs: it only stores the
-//! root. Proofs are checked by the patched runtime after Q-day.
+//! root. Proofs are checked by the patched runtime after Q-day. `Update` and
+//! `Close` also need the unlock of the stored update lock, so a forged
+//! ed25519 signature alone cannot change or delete a registered root.
 
 use {
     pinocchio::{
@@ -20,6 +22,7 @@ use {
     pq_key_registry_interface::{
         error::RegistryError,
         instruction::RegistryInstruction,
+        lock::{lock_of, LockNonce},
         merkle::{Hash32, ZERO_ROOT},
         state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
         REGISTRY_SEED,
@@ -40,9 +43,25 @@ pub fn process_instruction(
     let ix = RegistryInstruction::unpack(instruction_data)
         .ok_or(ProgramError::InvalidInstructionData)?;
     match ix {
-        RegistryInstruction::Create { root } => process_create(program_id, accounts, &root),
-        RegistryInstruction::Update { new_root } => process_update(program_id, accounts, &new_root),
-        RegistryInstruction::Close => process_close(program_id, accounts),
+        RegistryInstruction::Create {
+            root,
+            lock_nonce,
+            lock,
+        } => process_create(program_id, accounts, &root, &lock_nonce, &lock),
+        RegistryInstruction::Update {
+            new_root,
+            unlock,
+            next_lock_nonce,
+            next_lock,
+        } => process_update(
+            program_id,
+            accounts,
+            &new_root,
+            &unlock,
+            &next_lock_nonce,
+            &next_lock,
+        ),
+        RegistryInstruction::Close { unlock } => process_close(program_id, accounts, &unlock),
     }
 }
 
@@ -50,12 +69,14 @@ fn err(e: RegistryError) -> ProgramError {
     ProgramError::Custom(e.into())
 }
 
-/// Checks that `registry` is `wallet`'s initialized registry and that
-/// `wallet` signed, and returns its contents.
+/// Checks that `registry` is `wallet`'s initialized registry, that `wallet`
+/// signed and that `unlock` opens the registry's lock, and returns its
+/// contents.
 fn load(
     program_id: &Address,
     wallet: &AccountView,
     registry: &AccountView,
+    unlock: &Hash32,
 ) -> Result<Registry, ProgramError> {
     if !wallet.is_signer() {
         return Err(ProgramError::MissingRequiredSignature);
@@ -87,6 +108,9 @@ fn load(
     if *registry.address() != expected {
         return Err(err(RegistryError::InvalidRegistryAddress));
     }
+    if lock_of(unlock) != reg.lock {
+        return Err(err(RegistryError::WrongUnlock));
+    }
     Ok(reg)
 }
 
@@ -99,6 +123,8 @@ fn process_create(
     program_id: &Address,
     accounts: &mut [AccountView],
     root: &Hash32,
+    lock_nonce: &LockNonce,
+    lock: &Hash32,
 ) -> ProgramResult {
     let [wallet, registry, system_program, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -151,6 +177,8 @@ fn process_create(
         bump,
         wallet: wallet.address().to_bytes(),
         root: *root,
+        lock_nonce: *lock_nonce,
+        lock: *lock,
     }
     .pack(&mut registry.try_borrow_mut()?)
     .ok_or(ProgramError::InvalidAccountData)
@@ -161,25 +189,34 @@ fn process_update(
     program_id: &Address,
     accounts: &mut [AccountView],
     new_root: &Hash32,
+    unlock: &Hash32,
+    next_lock_nonce: &LockNonce,
+    next_lock: &Hash32,
 ) -> ProgramResult {
     let [wallet, registry, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    let mut reg = load(program_id, wallet, registry)?;
+    let mut reg = load(program_id, wallet, registry, unlock)?;
     if *new_root == ZERO_ROOT {
         return Err(err(RegistryError::ZeroRoot));
     }
     reg.root = *new_root;
+    reg.lock_nonce = *next_lock_nonce;
+    reg.lock = *next_lock;
     reg.pack(&mut registry.try_borrow_mut()?)
         .ok_or(ProgramError::InvalidAccountData)
 }
 
 /// Accounts: `[s] wallet`, `[w] registry`, `[w] destination`.
-fn process_close(program_id: &Address, accounts: &mut [AccountView]) -> ProgramResult {
+fn process_close(
+    program_id: &Address,
+    accounts: &mut [AccountView],
+    unlock: &Hash32,
+) -> ProgramResult {
     let [wallet, registry, destination, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    load(program_id, wallet, registry)?;
+    load(program_id, wallet, registry, unlock)?;
     if destination.address() == registry.address() {
         return Err(err(RegistryError::InvalidDestination));
     }

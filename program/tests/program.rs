@@ -11,6 +11,7 @@ use {
     pq_key_registry_interface::{
         error::RegistryError,
         find_registry_address, instruction,
+        lock::{lock_of, LockNonce},
         state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
         SYSTEM_PROGRAM_ID,
     },
@@ -21,6 +22,13 @@ use {
 };
 
 const SOL: u64 = 1_000_000_000;
+
+/// The lock `Create` sets in these tests, and the unlock that opens it.
+const NONCE_0: LockNonce = [0x22; 16];
+const UNLOCK_0: [u8; 32] = [0x11; 32];
+/// The lock `Update` sets in these tests, and the unlock that opens it.
+const NONCE_1: LockNonce = [0x44; 16];
+const UNLOCK_1: [u8; 32] = [0x33; 32];
 
 struct Env {
     mollusk: Mollusk,
@@ -65,16 +73,25 @@ impl Env {
         self.mollusk.sysvars().rent.minimum_balance(ACCOUNT_LEN)
     }
 
+    /// `Create` with the lock opened by [`UNLOCK_0`].
     fn create_ix(&self, wallet: Pubkey, root: [u8; 32]) -> Instruction {
-        instruction::create(&self.program_id, &wallet, root)
+        instruction::create(&self.program_id, &wallet, root, NONCE_0, lock_of(&UNLOCK_0))
     }
 
-    fn update_ix(&self, wallet: Pubkey, new_root: [u8; 32]) -> Instruction {
-        instruction::update(&self.program_id, &wallet, new_root)
+    /// `Update` with `unlock`, setting the lock opened by [`UNLOCK_1`].
+    fn update_ix(&self, wallet: Pubkey, new_root: [u8; 32], unlock: [u8; 32]) -> Instruction {
+        instruction::update(
+            &self.program_id,
+            &wallet,
+            new_root,
+            unlock,
+            NONCE_1,
+            lock_of(&UNLOCK_1),
+        )
     }
 
-    fn close_ix(&self, wallet: Pubkey, destination: Pubkey) -> Instruction {
-        instruction::close(&self.program_id, &wallet, &destination)
+    fn close_ix(&self, wallet: Pubkey, destination: Pubkey, unlock: [u8; 32]) -> Instruction {
+        instruction::close(&self.program_id, &wallet, &destination, unlock)
     }
 
     /// Runs `Create` against a registry account in state `registry_account`
@@ -121,22 +138,39 @@ fn create_update_close() {
             bump: env.bump,
             wallet: env.wallet.to_bytes(),
             root: [7; 32],
+            lock_nonce: NONCE_0,
+            lock: lock_of(&UNLOCK_0),
         }
     );
 
-    // Update.
+    // Update: opens the first lock and sets the next.
     let r = env.mollusk.process_instruction(
-        &env.update_ix(env.wallet, [8; 32]),
+        &env.update_ix(env.wallet, [8; 32], UNLOCK_0),
         &[(env.wallet, system_account(SOL)), (env.registry, acct)],
     );
     assert_eq!(r.program_result, ProgramResult::Success);
     let acct = r.get_account(&env.registry).unwrap().clone();
-    assert_eq!(Registry::unpack(&acct.data).unwrap().root, [8; 32]);
+    let reg = Registry::unpack(&acct.data).unwrap();
+    assert_eq!(
+        (reg.root, reg.lock_nonce, reg.lock),
+        ([8; 32], NONCE_1, lock_of(&UNLOCK_1))
+    );
 
-    // Close.
+    // The revealed unlock no longer opens anything.
     let dest = Pubkey::new_unique();
     let r = env.mollusk.process_instruction(
-        &env.close_ix(env.wallet, dest),
+        &env.close_ix(env.wallet, dest, UNLOCK_0),
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, acct.clone()),
+            (dest, system_account(5)),
+        ],
+    );
+    assert_eq!(r.program_result, custom(RegistryError::WrongUnlock));
+
+    // Close.
+    let r = env.mollusk.process_instruction(
+        &env.close_ix(env.wallet, dest, UNLOCK_1),
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, acct),
@@ -239,14 +273,14 @@ fn update_and_close_check_ownership() {
     let other = Pubkey::new_unique();
 
     // Another wallet cannot update or close this registry.
-    let mut ix = env.update_ix(other, [9; 32]);
+    let mut ix = env.update_ix(other, [9; 32], UNLOCK_0);
     ix.accounts[1].pubkey = env.registry;
     let r = env.mollusk.process_instruction(
         &ix,
         &[(other, system_account(SOL)), (env.registry, acct.clone())],
     );
     assert_eq!(r.program_result, custom(RegistryError::WalletMismatch));
-    let mut ix = env.close_ix(other, other);
+    let mut ix = env.close_ix(other, other, UNLOCK_0);
     ix.accounts[1].pubkey = env.registry;
     let r = env.mollusk.process_instruction(
         &ix,
@@ -256,7 +290,7 @@ fn update_and_close_check_ownership() {
 
     // Zero root.
     let r = env.mollusk.process_instruction(
-        &env.update_ix(env.wallet, [0; 32]),
+        &env.update_ix(env.wallet, [0; 32], UNLOCK_0),
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, acct.clone()),
@@ -266,7 +300,7 @@ fn update_and_close_check_ownership() {
 
     // Closing into the registry itself.
     let r = env.mollusk.process_instruction(
-        &env.close_ix(env.wallet, env.registry),
+        &env.close_ix(env.wallet, env.registry, UNLOCK_0),
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, acct.clone()),
@@ -276,7 +310,7 @@ fn update_and_close_check_ownership() {
 
     // No registration.
     let r = env.mollusk.process_instruction(
-        &env.update_ix(env.wallet, [9; 32]),
+        &env.update_ix(env.wallet, [9; 32], UNLOCK_0),
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, Account::default()),
@@ -286,7 +320,7 @@ fn update_and_close_check_ownership() {
 
     // Valid-looking registry data at an address that is not the PDA.
     let fake = Pubkey::new_unique();
-    let mut ix = env.update_ix(env.wallet, [9; 32]);
+    let mut ix = env.update_ix(env.wallet, [9; 32], UNLOCK_0);
     ix.accounts[1].pubkey = fake;
     let r = env.mollusk.process_instruction(
         &ix,
@@ -301,11 +335,36 @@ fn update_and_close_check_ownership() {
     let mut foreign = acct;
     foreign.owner = Pubkey::new_unique();
     let r = env.mollusk.process_instruction(
-        &env.update_ix(env.wallet, [9; 32]),
+        &env.update_ix(env.wallet, [9; 32], UNLOCK_0),
         &[(env.wallet, system_account(SOL)), (env.registry, foreign)],
     );
     assert_eq!(
         r.program_result,
         ProgramResult::Failure(ProgramError::IllegalOwner)
     );
+}
+
+#[test]
+fn update_and_close_need_the_unlock() {
+    let env = setup();
+    let acct = env.registered([7; 32]);
+    let wrong = [0x99; 32];
+    let r = env.mollusk.process_instruction(
+        &env.update_ix(env.wallet, [8; 32], wrong),
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, acct.clone()),
+        ],
+    );
+    assert_eq!(r.program_result, custom(RegistryError::WrongUnlock));
+    let dest = Pubkey::new_unique();
+    let r = env.mollusk.process_instruction(
+        &env.close_ix(env.wallet, dest, wrong),
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, acct),
+            (dest, system_account(5)),
+        ],
+    );
+    assert_eq!(r.program_result, custom(RegistryError::WrongUnlock));
 }

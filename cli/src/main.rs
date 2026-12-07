@@ -10,10 +10,10 @@ mod chain;
 use {
     chain::{read_keypair, Client, NetArgs, SignerArgs},
     clap::{Args, Parser, Subcommand},
-    pq_key_registry_interface::{merkle::Hash32, scheme::SchemeId},
+    pq_key_registry_interface::{lock::lock_of, merkle::Hash32, scheme::SchemeId, state::Registry},
     pq_key_registry_keygen::{
         backend::RustCryptoBackend,
-        derive::WalletSeed,
+        derive::{new_lock_nonce, WalletSeed},
         kat,
         keyfile::{decode_hash, encode_base64, KeyFile},
         keyset::KeySet,
@@ -179,7 +179,8 @@ enum Command {
     /// always the one this command has just rebuilt and self-checked.
     Register(SendArgs),
     /// Self-check every key, then replace the wallet's registered root with
-    /// the resulting one. Takes no root as input, like `register`.
+    /// the resulting one and set a fresh update lock. Takes no root as input,
+    /// like `register`. With the same keys, it only rotates the lock.
     Update(SendArgs),
     /// Delete the wallet's registry and reclaim its rent deposit. The wallet
     /// then has no registered root.
@@ -226,6 +227,23 @@ fn read_key_file(path: &PathBuf) -> Result<KeyFile, String> {
     KeyFile::from_json(&json).map_err(|e| e.to_string())
 }
 
+/// The unlock of `reg`'s current lock, checked before anything is sent.
+fn current_unlock(wallet: &Keypair, reg: &Registry) -> Result<Zeroizing<Hash32>, String> {
+    let unlock = WalletSeed::from_keypair(wallet).unlock(&reg.lock_nonce);
+    if lock_of(&unlock) != reg.lock {
+        return Err("the registered update lock does not open with this wallet's seed".into());
+    }
+    Ok(unlock)
+}
+
+/// Adds what to do to the error of a transaction that revealed an unlock.
+fn unlock_revealed(e: String) -> String {
+    format!(
+        "{e}\nwarning: the transaction revealed the current unlock. If it did not land, \
+         run `update` (the same keys are fine) until a new lock is confirmed"
+    )
+}
+
 fn register(args: SendArgs) -> Result<(), String> {
     let s = Session::open(&args.net, &args.keys.wallet, &args.signer)?;
     if let Some(reg) = s.client.fetch(&s.wallet.pubkey())? {
@@ -237,7 +255,11 @@ fn register(args: SendArgs) -> Result<(), String> {
     let root = args.keys.checked_root(&s.wallet)?;
     println!("root:     {}", encode_base64(&root));
     println!("keys:     {}", args.keys.keys);
-    let sig = s.client.create(&s.wallet, s.payer.as_ref(), root)?;
+    let nonce = new_lock_nonce();
+    let lock = WalletSeed::from_keypair(&s.wallet).lock(&nonce);
+    let sig = s
+        .client
+        .create(&s.wallet, s.payer.as_ref(), root, nonce, lock)?;
     println!("registered: {sig}");
     Ok(())
 }
@@ -248,15 +270,20 @@ fn update(args: SendArgs) -> Result<(), String> {
         .client
         .fetch(&s.wallet.pubkey())?
         .ok_or("not registered; use `register`")?;
+    let unlock = current_unlock(&s.wallet, &current)?;
     let root = args.keys.checked_root(&s.wallet)?;
     println!("old root: {}", encode_base64(&current.root));
     println!("new root: {}", encode_base64(&root));
     println!("keys:     {}", args.keys.keys);
     if root == current.root {
-        println!("already registered; nothing to send");
-        return Ok(());
+        println!("root unchanged; rotating the update lock");
     }
-    let sig = s.client.update(&s.wallet, s.payer.as_ref(), root)?;
+    let nonce = new_lock_nonce();
+    let next_lock = WalletSeed::from_keypair(&s.wallet).lock(&nonce);
+    let sig = s
+        .client
+        .update(&s.wallet, s.payer.as_ref(), root, *unlock, nonce, next_lock)
+        .map_err(unlock_revealed)?;
     println!("updated: {sig}");
     Ok(())
 }
@@ -303,9 +330,13 @@ fn run(cli: Cli) -> Result<(), String> {
         } => {
             let s = Session::open(&net, &wallet, &signer)?;
             let address = s.wallet.pubkey();
-            s.client.fetch(&address)?.ok_or("not registered")?;
+            let current = s.client.fetch(&address)?.ok_or("not registered")?;
+            let unlock = current_unlock(&s.wallet, &current)?;
             let destination = destination.unwrap_or(address);
-            let sig = s.client.close(&s.wallet, s.payer.as_ref(), &destination)?;
+            let sig = s
+                .client
+                .close(&s.wallet, s.payer.as_ref(), &destination, *unlock)
+                .map_err(unlock_revealed)?;
             println!("closed, deposit sent to {destination}: {sig}");
             Ok(())
         }

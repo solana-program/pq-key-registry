@@ -6,6 +6,7 @@ use {
     pq_key_registry_interface::{
         error::RegistryError,
         find_registry_address, instruction,
+        lock::LockNonce,
         merkle::Hash32,
         state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
         PROGRAM_ID,
@@ -153,6 +154,8 @@ impl Client {
         wallet: &Keypair,
         payer: Option<&Keypair>,
         root: Hash32,
+        lock_nonce: LockNonce,
+        lock: Hash32,
     ) -> Result<String, String> {
         let registry = self.registry_address(&wallet.pubkey());
         let rent = self
@@ -173,6 +176,8 @@ impl Client {
             &self.program_id,
             &wallet.pubkey(),
             root,
+            lock_nonce,
+            lock,
         ));
         self.send(&ixs, wallet, payer)
     }
@@ -182,8 +187,18 @@ impl Client {
         wallet: &Keypair,
         payer: Option<&Keypair>,
         new_root: Hash32,
+        unlock: Hash32,
+        next_lock_nonce: LockNonce,
+        next_lock: Hash32,
     ) -> Result<String, String> {
-        let ix = instruction::update(&self.program_id, &wallet.pubkey(), new_root);
+        let ix = instruction::update(
+            &self.program_id,
+            &wallet.pubkey(),
+            new_root,
+            unlock,
+            next_lock_nonce,
+            next_lock,
+        );
         self.send(&[ix], wallet, payer)
     }
 
@@ -192,8 +207,9 @@ impl Client {
         wallet: &Keypair,
         payer: Option<&Keypair>,
         destination: &Pubkey,
+        unlock: Hash32,
     ) -> Result<String, String> {
-        let ix = instruction::close(&self.program_id, &wallet.pubkey(), destination);
+        let ix = instruction::close(&self.program_id, &wallet.pubkey(), destination, unlock);
         self.send(&[ix], wallet, payer)
     }
 }
