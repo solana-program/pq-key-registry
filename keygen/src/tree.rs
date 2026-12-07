@@ -229,38 +229,52 @@ mod tests {
 
     #[test]
     fn key_file_roundtrip_and_tamper_detection() {
-        use crate::keyfile::KeyFile;
+        use crate::keyfile::{encode_base64, KeyFile};
         let wallet = WalletSeed::new([3; 32]);
         let set: KeySet = "0x0101=2,0x0201=1,0x0301=3".parse().unwrap();
         let c = checked_commitment(&MockBackend, &wallet, &set).unwrap();
-        let file = KeyFile::from_commitment(&c, Some("Wallet1111".into()));
-        let parsed = KeyFile::from_json(&file.to_json()).unwrap();
+        let file = KeyFile::from_commitment(&c);
+        let json = file.to_json();
+        assert!(json.contains("\"keySet\"") && json.contains("\"publicKey\""));
+        let parsed = KeyFile::from_json(&json).unwrap();
         assert_eq!(parsed, file);
-        assert_eq!(parsed.wallet.as_deref(), Some("Wallet1111"));
-        // Without a wallet, the field is left out, and such files still parse.
-        let anonymous = KeyFile::from_commitment(&c, None);
-        assert!(!anonymous.to_json().contains("\"wallet\""));
-        assert_eq!(KeyFile::from_json(&anonymous.to_json()).unwrap(), anonymous);
+        assert_eq!(parsed.wallet().unwrap().to_bytes(), wallet.address());
         assert_eq!(parsed.root().unwrap(), c.root());
-        let e = parsed.entry(SchemeId::SlhDsaSha2_128s, 2).unwrap();
-        assert_eq!(e.leaf_index, 5);
+        assert!(parsed.entry(SchemeId::SlhDsaSha2_128s, 2).is_some());
 
+        // A changed public key, order, count, root or wallet is rejected.
         let mut t = file.clone();
-        let flipped = if t.keys[1].public_key.starts_with("00") {
-            "01"
-        } else {
-            "00"
-        };
-        t.keys[1].public_key.replace_range(0..2, flipped);
-        assert!(t.verify().is_err());
-        let mut t = file.clone();
-        t.keys[0].proof[3] = hex::encode([0u8; 32]);
+        let mut pk = c.keys[1].public_key.clone();
+        pk[0] ^= 1;
+        t.keys[1].public_key = encode_base64(&pk);
         assert!(t.verify().is_err());
         let mut t = file.clone();
         t.keys.swap(0, 1);
         assert!(t.verify().is_err());
-        let mut t = file;
+        let mut t = file.clone();
         t.keys.pop();
         assert!(t.verify().is_err());
+        let mut t = file.clone();
+        t.root = encode_base64(&[1; 32]);
+        assert!(t.verify().is_err());
+        let mut t = file.clone();
+        t.wallet = "not base58".into();
+        assert!(t.verify().is_err());
+
+        // A root that commits to an extra key in an unused leaf.
+        let mut leaves = vec![EMPTY_LEAF; NUM_LEAVES];
+        for k in &c.keys {
+            leaves[k.leaf_index] = c.tree.leaf(k.leaf_index);
+        }
+        leaves[set.len()] = [9; 32];
+        let mut t = file.clone();
+        t.root = encode_base64(&KeyTree::from_leaves(leaves).root());
+        assert!(t.verify().is_err());
+
+        // Unknown fields and the wallet are checked when parsing.
+        let extra = json.replacen('{', "{\"extra\": 1,", 1);
+        assert!(KeyFile::from_json(&extra).is_err());
+        let no_wallet = json.replace(&format!("\"wallet\": \"{}\",", file.wallet), "");
+        assert!(KeyFile::from_json(&no_wallet).is_err());
     }
 }

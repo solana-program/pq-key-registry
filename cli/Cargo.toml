@@ -7,9 +7,9 @@ repository = { workspace = true }
 version = { workspace = true }
 
 [dependencies]
+base64 = { workspace = true }
 bip39 = { workspace = true }
 clap = { workspace = true }
-hex = { workspace = true }
 pq-key-registry-interface = { workspace = true, features = ["std"] }
 pq-key-registry-keygen = { workspace = true }
 solana-commitment-config = { workspace = true }

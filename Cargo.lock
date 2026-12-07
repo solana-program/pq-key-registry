@@ -2434,6 +2434,7 @@ dependencies = [
 name = "pq-key-registry-keygen"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "fn-dsa",
  "hex",
  "hkdf",
@@ -2446,6 +2447,7 @@ dependencies = [
  "sha2 0.11.3",
  "slh-dsa",
  "solana-keypair",
+ "solana-pubkey 4.4.0",
  "solana-signer",
  "zeroize",
 ]
@@ -3999,9 +4001,9 @@ dependencies = [
 name = "solana-pq-key-registry"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bip39",
  "clap",
- "hex",
  "pq-key-registry-interface",
  "pq-key-registry-keygen",
  "solana-commitment-config",
