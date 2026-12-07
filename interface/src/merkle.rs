@@ -27,9 +27,9 @@ use {
 
 pub type Hash32 = [u8; 32];
 
-pub const LEAF_TAG: &[u8] = b"pq-key-registry/v1/leaf";
-pub const NODE_TAG: &[u8] = b"pq-key-registry/v1/node";
-pub const ROOT_TAG: &[u8] = b"pq-key-registry/v1/root";
+pub const LEAF_TAG: &[u8] = b"solana-pq-key-registry/v1/leaf";
+pub const NODE_TAG: &[u8] = b"solana-pq-key-registry/v1/node";
+pub const ROOT_TAG: &[u8] = b"solana-pq-key-registry/v1/root";
 
 /// Value of an unused leaf.
 pub const EMPTY_LEAF: Hash32 = [0u8; 32];
@@ -207,11 +207,11 @@ mod tests {
         let hex = |h: Hash32| h.iter().map(|b| format!("{b:02x}")).collect::<String>();
         assert_eq!(
             hex(node_hash(&[0; 32], &[0; 32])),
-            "017e5dde44a4396b84db91dbbcdb424cc45e52fcab84ee20dccf47516bd838fc"
+            "18eec22946d429680b2888948213af05560bfbd60004f0f9e64f4d78e3baa7dc"
         );
         assert_eq!(
             hex(leaf_hash(SchemeId::FnDsaR3_512, 3, &[9; 32])),
-            "7601d644a3a4748fbd7b42a22355fba4bb82804f19169e124bb1e730c7367cd7"
+            "a2d5a546a6517510ee45ba4fe7cd62d3e06f970c40e7cfa87110f1a29136e0a1"
         );
         let set = [3, 1, 1, 1, 1, 2, 1, 1, 3, 1];
         assert_eq!(
@@ -220,7 +220,7 @@ mod tests {
                 &EncodedKeySet::parse(&set).unwrap(),
                 &[2; 32]
             )),
-            "d7b55281f542dbf74afd0816ef6055e75578878376c067af4f9fc335ffdcc1df"
+            "848849b829c231da29a4560875afeadbca472549e5319b5bc55a86f03ff4c536"
         );
     }
 

@@ -39,8 +39,8 @@ use {
     zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing},
 };
 
-pub const SALT: &[u8] = b"pq-key-registry/v1/master";
-pub const INFO_PREFIX: &[u8] = b"pq-key-registry/v1/keygen";
+pub const SALT: &[u8] = b"solana-pq-key-registry/v1/master";
+pub const INFO_PREFIX: &[u8] = b"solana-pq-key-registry/v1/keygen";
 
 /// A wallet's ed25519 seed and the address it controls. Zeroized on drop.
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -130,21 +130,21 @@ mod tests {
         );
         assert_eq!(
             hex(&w.keygen_seed(SchemeId::MlDsa44, 0)),
-            "21c42d4ed34cd31d1b651f321e59c27c4b96eee3373d738342b62ea0b2fd8f0a"
+            "7581ba9ff3fc0791b0f53b2ea30c649d445fd05d8897026811f0c653fb76b7db"
         );
         assert_eq!(
             hex(&w.keygen_seed(SchemeId::SlhDsaSha2_128s, 2)),
-            "b712a3364f6dd5da45092c333c9fe6aed6c004efbbceb81b0df5a50190705bf0\
-             14f2d3a04e8bc1f698fd4666b853563d"
+            "b78da648659bec6ba1c83a1a2d4dd12367bb9cb4c161ebfa4faba4060e1d25af\
+             31be92b6dbe4dadd637a8faa481b7a03"
         );
         let nonce: LockNonce = core::array::from_fn(|i| i as u8);
         assert_eq!(
             hex(&*w.unlock(&nonce)),
-            "db7a18b706199e26df461c7f7a9042ccc0654bff822a8f528c140278de0c12e1"
+            "619cbffa15038e72694654973437a7a7c70a428bcf0da992e1b81b8db4c5563b"
         );
         assert_eq!(
             hex(&w.lock(&nonce)),
-            "1364b47b2e0522aef759d9aff1f47286d2d3780e0d9586aac057499bae29529e"
+            "9a08104f66c8bfdc4b2ef92710cdcaa9ceaeb68ecaf6e0bdb402f21cf4df69ae"
         );
     }
 

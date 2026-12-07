@@ -12,7 +12,7 @@ use {
 };
 
 /// Message signed during the self-check.
-pub const SELF_CHECK_MESSAGE: &[u8] = b"pq-key-registry/v1/self-check";
+pub const SELF_CHECK_MESSAGE: &[u8] = b"solana-pq-key-registry/v1/self-check";
 
 /// A full binary Merkle tree over [`NUM_LEAVES`] leaves.
 pub struct KeyTree {

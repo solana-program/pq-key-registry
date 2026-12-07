@@ -19,8 +19,8 @@ use {
     solana_sha256_hasher::hashv,
 };
 
-pub const UNLOCK_TAG: &[u8] = b"pq-key-registry/v1/unlock";
-pub const LOCK_TAG: &[u8] = b"pq-key-registry/v1/lock";
+pub const UNLOCK_TAG: &[u8] = b"solana-pq-key-registry/v1/unlock";
+pub const LOCK_TAG: &[u8] = b"solana-pq-key-registry/v1/lock";
 
 /// The nonce an unlock is derived from.
 pub type LockNonce = [u8; 16];
@@ -38,9 +38,9 @@ mod tests {
     #[test]
     fn vector() {
         let unlock: Hash32 = [
-            0xdb, 0x7a, 0x18, 0xb7, 0x06, 0x19, 0x9e, 0x26, 0xdf, 0x46, 0x1c, 0x7f, 0x7a, 0x90,
-            0x42, 0xcc, 0xc0, 0x65, 0x4b, 0xff, 0x82, 0x2a, 0x8f, 0x52, 0x8c, 0x14, 0x02, 0x78,
-            0xde, 0x0c, 0x12, 0xe1,
+            0x61, 0x9c, 0xbf, 0xfa, 0x15, 0x03, 0x8e, 0x72, 0x69, 0x46, 0x54, 0x97, 0x34, 0x37,
+            0xa7, 0xa7, 0xc7, 0x0a, 0x42, 0x8b, 0xcf, 0x0d, 0xa9, 0x92, 0xe1, 0xb8, 0x1b, 0x8d,
+            0xb4, 0xc5, 0x56, 0x3b,
         ];
         let hex: String = lock_of(&unlock)
             .iter()
@@ -48,7 +48,7 @@ mod tests {
             .collect();
         assert_eq!(
             hex,
-            "1364b47b2e0522aef759d9aff1f47286d2d3780e0d9586aac057499bae29529e"
+            "9a08104f66c8bfdc4b2ef92710cdcaa9ceaeb68ecaf6e0bdb402f21cf4df69ae"
         );
     }
 }

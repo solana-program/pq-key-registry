@@ -42,18 +42,18 @@ All domain tags of v1:
 
 | Tag | Input to | Used for |
 |---|---|---|
-| `pq-key-registry/v1/master` | HKDF-Extract salt | PRK from the wallet seed |
-| `pq-key-registry/v1/keygen` | HKDF-Expand info | Keygen seed of each key |
-| `pq-key-registry/v1/unlock` | HKDF-Expand info | Unlock secret of the update lock |
-| `pq-key-registry/v1/lock` | `H` | Lock from its unlock secret |
-| `pq-key-registry/v1/leaf` | `H` | Tree leaf |
-| `pq-key-registry/v1/node` | `H` | Inner tree node |
-| `pq-key-registry/v1/root` | `H` | Registered root from wallet, key set and tree root |
+| `solana-pq-key-registry/v1/master` | HKDF-Extract salt | PRK from the wallet seed |
+| `solana-pq-key-registry/v1/keygen` | HKDF-Expand info | Keygen seed of each key |
+| `solana-pq-key-registry/v1/unlock` | HKDF-Expand info | Unlock secret of the update lock |
+| `solana-pq-key-registry/v1/lock` | `H` | Lock from its unlock secret |
+| `solana-pq-key-registry/v1/leaf` | `H` | Tree leaf |
+| `solana-pq-key-registry/v1/node` | `H` | Inner tree node |
+| `solana-pq-key-registry/v1/root` | `H` | Registered root from wallet, key set and tree root |
 
 Two more strings are fixed but are not tags and are never hashed with
-`tag()`: `pq-key-registry/v1/self-check`, the message signed in the
-[self-check](#self-check), and `pq-key-registry/v1/keys`, the `format` of
-the [key file](#key-file).
+`tag()`: `solana-pq-key-registry/v1/self-check`, the message signed in
+the [self-check](#self-check), and `solana-pq-key-registry/v1/keys`, the
+`format` of the [key file](#key-file).
 
 ## Signature schemes
 
@@ -126,9 +126,9 @@ unchanged:
 ## Key derivation
 
 ```text
-PRK  = HKDF-Extract(salt = tag("pq-key-registry/v1/master"), IKM = wallet_seed)
+PRK  = HKDF-Extract(salt = tag("solana-pq-key-registry/v1/master"), IKM = wallet_seed)
 seed = HKDF-Expand(PRK,
-                   info = tag("pq-key-registry/v1/keygen") ‖ scheme_id:u16 ‖ key_index:u16,
+                   info = tag("solana-pq-key-registry/v1/keygen") ‖ scheme_id:u16 ‖ key_index:u16,
                    L    = keygen_seed_len(scheme))
 (pk, sk) = Scheme.KeyGen(seed)
 ```
@@ -165,11 +165,11 @@ HKDF uses SHA-256.
 A binary Merkle tree of fixed height 5, so it holds up to 32 keys.
 
 ```text
-leaf      = H(tag("pq-key-registry/v1/leaf") ‖ scheme_id:u16 ‖ key_index:u16 ‖ H(pk))
-node      = H(tag("pq-key-registry/v1/node") ‖ left ‖ right)
+leaf      = H(tag("solana-pq-key-registry/v1/leaf") ‖ scheme_id:u16 ‖ key_index:u16 ‖ H(pk))
+node      = H(tag("solana-pq-key-registry/v1/node") ‖ left ‖ right)
 empty     = [0; 32]                                         (unused leaves)
 tree_root = the node at level 5
-root      = H(tag("pq-key-registry/v1/root") ‖ wallet:[32] ‖ key_set ‖ tree_root)
+root      = H(tag("solana-pq-key-registry/v1/root") ‖ wallet:[32] ‖ key_set ‖ tree_root)
 ```
 
 `root` is the value registered on chain; `wallet` is the 32-byte address
@@ -318,7 +318,7 @@ must self-check every key before registering a root:
 1. Run the known-answer tests for every scheme in the key set.
 2. Derive every key in the key set.
 3. Check each public key's length against the table above.
-4. Sign `"pq-key-registry/v1/self-check"` with each key and verify it.
+4. Sign `"solana-pq-key-registry/v1/self-check"` with each key and verify it.
 5. Build the tree from those keys, and the root from the wallet, the key set
    and the tree root.
 
@@ -348,7 +348,7 @@ spend needs one.
 
 ```json
 {
-  "format": "pq-key-registry/v1/keys",
+  "format": "solana-pq-key-registry/v1/keys",
   "wallet": "<base58 address>",
   "keySet": "0x0101=1,0x0201=1,0x0301=1",
   "root": "<base64>",
@@ -376,8 +376,8 @@ that only the holder of the wallet seed can derive. A forged ed25519
 signature alone cannot change or delete a registered root.
 
 ```text
-unlock = HKDF-Expand(PRK, info = tag("pq-key-registry/v1/unlock") ‖ lock_nonce:[16], L = 32)
-lock   = H(tag("pq-key-registry/v1/lock") ‖ unlock)
+unlock = HKDF-Expand(PRK, info = tag("solana-pq-key-registry/v1/unlock") ‖ lock_nonce:[16], L = 32)
+lock   = H(tag("solana-pq-key-registry/v1/lock") ‖ unlock)
 ```
 
 `PRK` is the one from [Key derivation](#key-derivation). The registry stores

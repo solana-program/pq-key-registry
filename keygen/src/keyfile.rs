@@ -7,7 +7,7 @@
 //!
 //! ```json
 //! {
-//!   "format": "pq-key-registry/v1/keys",
+//!   "format": "solana-pq-key-registry/v1/keys",
 //!   "wallet": "<base58 address>",
 //!   "keySet": "0x0101=1,0x0201=1,0x0301=1",
 //!   "root": "<base64>",
@@ -38,7 +38,7 @@ use {
     solana_pubkey::Pubkey,
 };
 
-pub const KEY_FILE_FORMAT: &str = "pq-key-registry/v1/keys";
+pub const KEY_FILE_FORMAT: &str = "solana-pq-key-registry/v1/keys";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
