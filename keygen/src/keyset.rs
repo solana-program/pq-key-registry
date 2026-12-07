@@ -5,10 +5,10 @@
 //! (by scheme ID, then key index), and the rest of the tree is padded with
 //! empty leaves.
 //!
-//! Positions carry no meaning on chain: every leaf hash binds its own scheme
-//! and key index, and a proof states its leaf index. Adding a new scheme or
-//! dropping a broken one is therefore just a different key set (and a new
-//! root), not a protocol change.
+//! The registered root commits to the key set's [encoding](KeySet::encode),
+//! so it fixes which key sits at each leaf and that the rest are empty.
+//! Adding a new scheme or dropping a broken one is just a different key set
+//! (and a new root), not a protocol change.
 //!
 //! The root is a function of `(wallet_seed, key_set)`, so the
 //! key set is needed to rebuild it. [`KeySet::default`] is the recommended
@@ -16,7 +16,10 @@
 
 use {
     crate::Error,
-    pq_key_registry_interface::scheme::{SchemeId, NUM_LEAVES},
+    pq_key_registry_interface::{
+        key_set::EncodedKeySet,
+        scheme::{SchemeId, NUM_LEAVES},
+    },
     std::{fmt, str::FromStr},
 };
 
@@ -86,6 +89,20 @@ impl KeySet {
             .flat_map(|(s, n)| (0..*n).map(move |k| (*s, k)))
             .enumerate()
             .map(|(i, (s, k))| (i, s, k))
+    }
+
+    /// The canonical encoding the registered root commits to:
+    /// `n:u8 || n × (scheme_id:u16le || count:u8)`.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(1 + 3 * self.entries.len());
+        out.push(self.entries.len() as u8);
+        for (s, n) in &self.entries {
+            out.extend_from_slice(&s.to_u16().to_le_bytes());
+            // `new` caps the total at NUM_LEAVES, so every count fits.
+            out.push(*n as u8);
+        }
+        debug_assert!(EncodedKeySet::parse(&out).is_some());
+        out
     }
 
     /// Leaf index of `(scheme, key_index)`, if the set commits to it.
@@ -183,5 +200,17 @@ mod tests {
         let d = KeySet::default();
         assert_eq!(d.len(), 3);
         assert_eq!(d.to_string(), "0x0101=1,0x0201=1,0x0301=1");
+        assert_eq!(d.encode(), [3, 1, 1, 1, 1, 2, 1, 1, 3, 1]);
+    }
+
+    #[test]
+    fn encoding_agrees_with_the_interface() {
+        let set = KeySet::uniform(&SchemeId::ALL, 2).unwrap();
+        let bytes = set.encode();
+        let encoded = EncodedKeySet::parse(&bytes).unwrap();
+        assert_eq!(encoded.len(), set.len());
+        for (i, s, k) in set.leaves() {
+            assert_eq!(encoded.leaf_index(s, k), Some(i));
+        }
     }
 }

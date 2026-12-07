@@ -7,7 +7,8 @@
 //! key derivation tooling and, eventually, the validator runtime:
 //!
 //! - [`scheme`]: signature scheme identifiers and tree dimensions.
-//! - [`merkle`]: leaf/node hashing and proof verification.
+//! - [`key_set`]: the encoded key set the registered root commits to.
+//! - [`merkle`]: leaf/node/root hashing and key verification.
 //! - [`state`]: the registry account layout.
 //! - [`instruction`]: instruction encoding and, with `std`, builders.
 //!
@@ -15,6 +16,7 @@
 
 pub mod error;
 pub mod instruction;
+pub mod key_set;
 pub mod merkle;
 pub mod scheme;
 pub mod state;

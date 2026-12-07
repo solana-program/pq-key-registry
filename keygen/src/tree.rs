@@ -3,7 +3,10 @@
 use {
     crate::{backend::SignatureBackend, derive::WalletSeed, keyset::KeySet, Error},
     pq_key_registry_interface::{
-        merkle::{leaf_hash, node_hash, public_key_hash, Hash32, MerkleProof, EMPTY_LEAF},
+        key_set::EncodedKeySet,
+        merkle::{
+            leaf_hash, node_hash, public_key_hash, registered_root, Hash32, MerkleProof, EMPTY_LEAF,
+        },
         scheme::{SchemeId, NUM_LEAVES, TREE_HEIGHT},
     },
 };
@@ -13,7 +16,7 @@ pub const SELF_CHECK_MESSAGE: &[u8] = b"pq-key-registry/v1/self-check";
 
 /// A full binary Merkle tree over [`NUM_LEAVES`] leaves.
 pub struct KeyTree {
-    /// `layers[0]` are the leaves, `layers[TREE_HEIGHT]` is `[root]`.
+    /// `layers[0]` are the leaves, `layers[TREE_HEIGHT]` is `[tree_root]`.
     layers: Vec<Vec<Hash32>>,
 }
 
@@ -35,7 +38,8 @@ impl KeyTree {
         Self { layers }
     }
 
-    pub fn root(&self) -> Hash32 {
+    /// The tree root; the registered root also binds the wallet and key set.
+    pub fn tree_root(&self) -> Hash32 {
         self.layers[TREE_HEIGHT][0]
     }
 
@@ -72,9 +76,17 @@ pub struct Commitment {
 }
 
 impl Commitment {
+    /// The root to register: binds the wallet, the key set and the tree.
     pub fn root(&self) -> Hash32 {
-        self.tree.root()
+        root_of(&self.wallet, &self.key_set, &self.tree)
     }
+}
+
+/// The registered root of `tree` for `wallet` and `key_set`.
+pub fn root_of(wallet: &[u8; 32], key_set: &KeySet, tree: &KeyTree) -> Hash32 {
+    let encoded = key_set.encode();
+    let encoded = EncodedKeySet::parse(&encoded).expect("a KeySet encodes canonically");
+    registered_root(wallet, &encoded, &tree.tree_root())
 }
 
 /// Re-derives every key in `key_set`, checks its public-key length, signs
@@ -124,7 +136,7 @@ mod tests {
     use {
         super::*,
         crate::backend::KeyPair,
-        pq_key_registry_interface::merkle::verify_proof,
+        pq_key_registry_interface::merkle::verify_key,
         sha2::{Digest, Sha256},
         zeroize::Zeroizing,
     };
@@ -159,11 +171,6 @@ mod tests {
         }
     }
 
-    /// The tree of `checked_commitment` under the mock backend.
-    fn mock_tree(wallet: &WalletSeed, set: &KeySet) -> KeyTree {
-        checked_commitment(&MockBackend, wallet, set).unwrap().tree
-    }
-
     #[test]
     fn proofs_and_wallet_separation() {
         let wallet = WalletSeed::new([42; 32]);
@@ -172,10 +179,15 @@ mod tests {
         let root = c.root();
 
         let idx = set.leaf_index(SchemeId::FnDsaR3_512, 1).unwrap();
-        assert!(verify_proof(
+        let encoded = set.encode();
+        let encoded = EncodedKeySet::parse(&encoded).unwrap();
+        assert!(verify_key(
             &root,
-            &c.tree.leaf(idx),
-            idx,
+            &wallet.address(),
+            &encoded,
+            SchemeId::FnDsaR3_512,
+            1,
+            &public_key_hash(&c.keys[idx].public_key),
             &c.tree.proof(idx)
         ));
         assert_eq!(c.keys[idx].leaf_index, idx);
@@ -183,8 +195,28 @@ mod tests {
         assert_eq!(c.tree.leaf(set.len()), EMPTY_LEAF);
 
         // Deterministic, and each wallet has its own tree.
-        assert_eq!(mock_tree(&wallet, &set).root(), root);
-        assert_ne!(mock_tree(&WalletSeed::new([43; 32]), &set).root(), root);
+        assert_eq!(
+            checked_commitment(&MockBackend, &wallet, &set)
+                .unwrap()
+                .root(),
+            root
+        );
+        assert_ne!(
+            checked_commitment(&MockBackend, &WalletSeed::new([43; 32]), &set)
+                .unwrap()
+                .root(),
+            root
+        );
+        // The root binds the wallet and the key set, not just the tree.
+        assert_ne!(root_of(&[1; 32], &set, &c.tree), root);
+        let more = KeySet::uniform(&SchemeId::ALL, 2)
+            .unwrap()
+            .entries()
+            .iter()
+            .map(|(s, n)| (*s, *n + u16::from(*s == SchemeId::MlDsa44)))
+            .collect::<Vec<_>>();
+        let more = KeySet::new(more).unwrap();
+        assert_ne!(root_of(&wallet.address(), &more, &c.tree), root);
     }
 
     #[test]
@@ -200,16 +232,25 @@ mod tests {
                 .filter(|(s, _)| !matches!(s, SchemeId::FnDsaR3_512 | SchemeId::FnDsaR3_1024)),
         )
         .unwrap();
-        let a = mock_tree(&wallet, &full);
-        let b = mock_tree(&wallet, &without_falcon);
+        let a = checked_commitment(&MockBackend, &wallet, &full).unwrap();
+        let b = checked_commitment(&MockBackend, &wallet, &without_falcon).unwrap();
         assert_ne!(a.root(), b.root());
         let ia = full.leaf_index(SchemeId::SlhDsaSha2_128s, 1).unwrap();
         let ib = without_falcon
             .leaf_index(SchemeId::SlhDsaSha2_128s, 1)
             .unwrap();
         assert_ne!(ia, ib);
-        assert_eq!(a.leaf(ia), b.leaf(ib));
-        assert!(verify_proof(&b.root(), &b.leaf(ib), ib, &b.proof(ib)));
+        assert_eq!(a.tree.leaf(ia), b.tree.leaf(ib));
+        let encoded = without_falcon.encode();
+        assert!(verify_key(
+            &b.root(),
+            &wallet.address(),
+            &EncodedKeySet::parse(&encoded).unwrap(),
+            SchemeId::SlhDsaSha2_128s,
+            1,
+            &public_key_hash(&b.keys[ib].public_key),
+            &b.tree.proof(ib)
+        ));
     }
 
     #[test]
@@ -260,6 +301,9 @@ mod tests {
         let mut t = file.clone();
         t.wallet = "not base58".into();
         assert!(t.verify().is_err());
+        let mut t = file.clone();
+        t.wallet = solana_pubkey::Pubkey::new_from_array([1; 32]).to_string();
+        assert!(t.verify().is_err());
 
         // A root that commits to an extra key in an unused leaf.
         let mut leaves = vec![EMPTY_LEAF; NUM_LEAVES];
@@ -268,7 +312,11 @@ mod tests {
         }
         leaves[set.len()] = [9; 32];
         let mut t = file.clone();
-        t.root = encode_base64(&KeyTree::from_leaves(leaves).root());
+        t.root = encode_base64(&root_of(
+            &wallet.address(),
+            &set,
+            &KeyTree::from_leaves(leaves),
+        ));
         assert!(t.verify().is_err());
 
         // Unknown fields and the wallet are checked when parsing.

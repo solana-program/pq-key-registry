@@ -19,13 +19,14 @@
 //!
 //! Byte strings are standard base64 with padding. [`KeyFile::verify`] checks a
 //! file on its own: the keys are exactly the key set, and `root` is the root
-//! rebuilt from them with every other leaf empty. Proofs are not stored: they
+//! rebuilt from them with every other leaf empty. The root binds `wallet`, so
+//! a key file cannot be relabeled for another wallet. Proofs are not stored: they
 //! follow from the listed keys.
 
 use {
     crate::{
         keyset::KeySet,
-        tree::{Commitment, KeyTree},
+        tree::{root_of, Commitment, KeyTree},
         Error,
     },
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
@@ -125,7 +126,7 @@ impl KeyFile {
         if self.format != KEY_FILE_FORMAT {
             return Err(bad(format!("unknown format {:?}", self.format)));
         }
-        self.wallet()?;
+        let wallet = self.wallet()?;
         let key_set: KeySet = self.key_set.parse()?;
         if self.keys.len() != key_set.len() {
             return Err(bad(format!(
@@ -148,7 +149,8 @@ impl KeyFile {
             }
             leaves[leaf_index] = leaf_hash(scheme, key_index, &public_key_hash(&pk));
         }
-        if KeyTree::from_leaves(leaves).root() != self.root()? {
+        let root = root_of(&wallet.to_bytes(), &key_set, &KeyTree::from_leaves(leaves));
+        if root != self.root()? {
             return Err(bad("root is not the root of the listed keys"));
         }
         Ok(())
