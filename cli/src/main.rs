@@ -99,8 +99,9 @@ struct KeyArgs {
     /// with the wallet: it is needed to rebuild the root.
     #[arg(long, default_value_t = KeySet::default())]
     keys: KeySet,
-    /// Write every public key and its Merkle path to this JSON file (no
-    /// secrets). Refuses to overwrite an existing file.
+    /// Write the wallet, key set, root and every public key to this JSON
+    /// file (no secrets; proofs follow from the keys). Refuses to overwrite
+    /// an existing file.
     #[arg(long)]
     key_file: Option<PathBuf>,
 }
