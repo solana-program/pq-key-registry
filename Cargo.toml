@@ -51,6 +51,7 @@ ml-dsa = "=0.1.2"
 slh-dsa = "=0.2.0-rc.5"
 
 # Other cryptography
+aes = "0.8"
 bip39 = "2.2"
 hkdf = "0.13.0"
 hmac = "0.13"

@@ -25,5 +25,8 @@ solana-signer = { workspace = true }
 tide-fn-dsa = { workspace = true }
 zeroize = { workspace = true }
 
+[dev-dependencies]
+aes = { workspace = true }
+
 [lints]
 workspace = true
