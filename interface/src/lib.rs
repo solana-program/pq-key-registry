@@ -22,6 +22,13 @@ pub mod state;
 /// Program ID. Placeholder until a keypair is generated for deployment.
 pub const PROGRAM_ID: [u8; 32] = [0u8; 32];
 
+/// The length prefix of a domain tag: every tag is input to `H` and HKDF as
+/// `len(tag):u8 ‖ tag`, so no tag can be confused with a prefix of another.
+pub const fn tag_len(tag: &[u8]) -> [u8; 1] {
+    assert!(tag.len() <= u8::MAX as usize, "domain tag too long");
+    [tag.len() as u8]
+}
+
 /// Seed prefix for registry PDAs: `[REGISTRY_SEED, wallet_address]`.
 pub const REGISTRY_SEED: &[u8] = b"registry";
 

@@ -1,12 +1,14 @@
 //! Hardened derivation of per-key seeds from a master secret.
 //!
 //! ```text
-//! PRK  = HKDF-Extract(salt = SALT, IKM = master_secret)
+//! PRK  = HKDF-Extract(salt = tag(SALT), IKM = master_secret)
 //! seed = HKDF-Expand(PRK,
-//!                    info = INFO_PREFIX || account_index:u32le
+//!                    info = tag(INFO_PREFIX) || account_index:u32le
 //!                                       || scheme_id:u16le || key_index:u16le,
 //!                    L    = scheme.keygen_seed_len())
 //! ```
+//!
+//! `tag(t)` is `len(t):u8 || t` ([`pq_key_registry_interface::tag_len`]).
 //!
 //! There is no public (non-hardened) derivation: every key needs the master
 //! secret. `account_index` gives each wallet address its own key tree, so
@@ -29,7 +31,7 @@ use {
     crate::Error,
     hkdf::Hkdf,
     hmac::{Hmac, KeyInit, Mac},
-    pq_key_registry_interface::scheme::SchemeId,
+    pq_key_registry_interface::{scheme::SchemeId, tag_len},
     sha2::{Sha256, Sha512},
     zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing},
 };
@@ -89,8 +91,9 @@ impl MasterSecret {
         scheme: SchemeId,
         key_index: u16,
     ) -> Zeroizing<Vec<u8>> {
-        let hk = Hkdf::<Sha256>::new(Some(SALT), &self.0);
-        let mut info = Vec::with_capacity(INFO_PREFIX.len() + 8);
+        let hk = Hkdf::<Sha256>::new(Some(&[&tag_len(SALT)[..], SALT].concat()), &self.0);
+        let mut info = Vec::with_capacity(1 + INFO_PREFIX.len() + 8);
+        info.extend_from_slice(&tag_len(INFO_PREFIX));
         info.extend_from_slice(INFO_PREFIX);
         info.extend_from_slice(&account_index.to_le_bytes());
         info.extend_from_slice(&scheme.to_u16().to_le_bytes());
