@@ -1,7 +1,7 @@
 //! Off-chain key derivation and key-tree construction.
 //!
 //! ```text
-//! master secret ──HKDF──▶ keygen seed(account, scheme, key_index)
+//! wallet seed ──HKDF──▶ keygen seed(scheme, key_index)
 //!                         ──scheme KeyGen──▶ (pk, sk)
 //!                         ──leaf_hash──▶ leaf ──▶ Merkle root
 //! ```
@@ -31,8 +31,6 @@ pub enum Error {
     SelfCheckFailed { scheme: SchemeId, key_index: u16 },
     /// A key file is malformed or inconsistent.
     InvalidKeyFile(String),
-    /// The BIP39 mnemonic is invalid.
-    InvalidMnemonic(String),
     /// The backend does not reproduce a known answer.
     KnownAnswer(String),
 }
@@ -47,7 +45,6 @@ impl std::fmt::Display for Error {
                 write!(f, "self-check failed for {} key {key_index}", scheme.name())
             }
             Error::InvalidKeyFile(e) => write!(f, "invalid key file: {e}"),
-            Error::InvalidMnemonic(e) => write!(f, "invalid mnemonic: {e}"),
             Error::KnownAnswer(e) => write!(f, "known-answer test failed: {e}"),
         }
     }

@@ -2434,7 +2434,6 @@ dependencies = [
 name = "pq-key-registry-keygen"
 version = "0.1.0"
 dependencies = [
- "bip39",
  "fn-dsa",
  "hex",
  "hkdf",
@@ -2446,6 +2445,8 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "slh-dsa",
+ "solana-keypair",
+ "solana-signer",
  "zeroize",
 ]
 

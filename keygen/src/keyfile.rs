@@ -5,13 +5,12 @@
 //! that checks it against the chain. With it, a wallet can build a post-Q-day spend
 //! (`scheme, key_index, leaf_index, pk, proof`) for any committed key without
 //! re-deriving the tree, and it records the key set, so a custom key set
-//! needs no separate backup. Signing still needs the master secret.
+//! needs no separate backup. Signing still needs the wallet seed.
 //!
 //! ```json
 //! {
 //!   "format": "pq-key-registry/v1/keys",
 //!   "wallet": "<base58 address>",
-//!   "account_index": 0,
 //!   "key_set": "0x0101=1,0x0201=1,0x0301=1",
 //!   "root": "<hex>",
 //!   "keys": [
@@ -48,7 +47,6 @@ pub struct KeyFile {
     /// the chain, not by [`KeyFile::verify`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wallet: Option<String>,
-    pub account_index: u32,
     pub key_set: String,
     pub root: String,
     pub keys: Vec<KeyEntry>,
@@ -84,7 +82,6 @@ impl KeyFile {
         Self {
             format: KEY_FILE_FORMAT.into(),
             wallet,
-            account_index: c.account_index,
             key_set: c.key_set.to_string(),
             root: hex::encode(c.root()),
             keys: c

@@ -1,105 +1,78 @@
-//! Hardened derivation of per-key seeds from a master secret.
+//! Hardened derivation of per-key seeds from the wallet's ed25519 seed.
 //!
 //! ```text
-//! PRK  = HKDF-Extract(salt = tag(SALT), IKM = master_secret)
+//! PRK  = HKDF-Extract(salt = tag(SALT), IKM = wallet_seed)
 //! seed = HKDF-Expand(PRK,
-//!                    info = tag(INFO_PREFIX) || account_index:u32le
-//!                                       || scheme_id:u16le || key_index:u16le,
+//!                    info = tag(INFO_PREFIX) || scheme_id:u16le || key_index:u16le,
 //!                    L    = scheme.keygen_seed_len())
 //! ```
 //!
 //! `tag(t)` is `len(t):u8 || t` ([`pq_key_registry_interface::tag_len`]).
 //!
-//! There is no public (non-hardened) derivation: every key needs the master
-//! secret. `account_index` gives each wallet address its own key tree, so
-//! revealing a key for one address reveals nothing about another.
+//! `wallet_seed` is the wallet's 32-byte ed25519 secret seed: the value
+//! RFC 8032 hashes to get the signing scalar, and the first 32 bytes of a
+//! Solana keypair file. Every wallet has one, whatever its derivation path,
+//! so each address gets its own tree, and whatever backs up the wallet backs
+//! up its PQ keys.
 //!
-//! The master secret normally comes from the wallet's BIP39 mnemonic, so it
-//! needs no separate backup:
-//!
-//! ```text
-//! bip39_seed    = BIP39 seed(mnemonic, passphrase)          (64 bytes)
-//! master_secret = HMAC-SHA512(key = BIP39_KEY, bip39_seed)  (64 bytes)
-//! ```
-//!
-//! It is derived from the BIP39 seed, never from the wallet's ed25519 key: a
-//! quantum attacker recovers the ed25519 scalar from the wallet address, but
-//! not the seed it was derived from. By convention, `account_index` `i` is the
-//! key tree of the wallet at Solana path `m/44'/501'/i'/0'`.
+//! Derivation starts from the seed, never from the scalar: a quantum attacker
+//! recovers the scalar from the wallet address, but the scalar is a one-way
+//! hash of the seed. There is no public (non-hardened) derivation: every key
+//! needs the seed.
 
 use {
-    crate::Error,
     hkdf::Hkdf,
-    hmac::{Hmac, KeyInit, Mac},
     pq_key_registry_interface::{scheme::SchemeId, tag_len},
-    sha2::{Sha256, Sha512},
+    sha2::Sha256,
+    solana_keypair::Keypair,
+    solana_signer::Signer,
     zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing},
 };
 
 pub const SALT: &[u8] = b"pq-key-registry/v1/master";
 pub const INFO_PREFIX: &[u8] = b"pq-key-registry/v1/keygen";
-/// HMAC key that turns a BIP39 seed into a master secret.
-pub const BIP39_KEY: &[u8] = b"pq-key-registry/v1/bip39";
 
-/// Minimum master secret length in bytes.
-pub const MIN_MASTER_SECRET_LEN: usize = 32;
+/// A wallet's ed25519 seed and the address it controls. Zeroized on drop.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct WalletSeed {
+    seed: [u8; 32],
+    address: [u8; 32],
+}
 
-/// The root secret all keys are derived from. Zeroized on drop.
-#[derive(Clone, Zeroize, ZeroizeOnDrop)]
-pub struct MasterSecret(Vec<u8>);
-
-impl MasterSecret {
-    /// The master secret of a BIP39 mnemonic (English word list) and
-    /// optional passphrase (`""` if none). See the module docs.
-    pub fn from_mnemonic(mnemonic: &str, passphrase: &str) -> Result<Self, Error> {
-        let m = bip39::Mnemonic::parse_in(bip39::Language::English, mnemonic)
-            .map_err(|e| Error::InvalidMnemonic(e.to_string()))?;
-        let seed = Zeroizing::new(m.to_seed(passphrase));
-        Ok(Self::from_bip39_seed(&seed))
+impl WalletSeed {
+    /// The wallet of a 32-byte ed25519 seed.
+    pub fn new(seed: [u8; 32]) -> Self {
+        Self::from_keypair(&Keypair::new_from_array(seed))
     }
 
-    /// The master secret of a 64-byte BIP39 seed.
-    pub fn from_bip39_seed(seed: &[u8; 64]) -> Self {
-        let mut mac = Hmac::<Sha512>::new_from_slice(BIP39_KEY).expect("HMAC takes any key");
-        mac.update(seed);
-        Self(mac.finalize().into_bytes().to_vec())
+    /// The seed of a Solana keypair.
+    pub fn from_keypair(keypair: &Keypair) -> Self {
+        Self {
+            seed: *keypair.secret_bytes(),
+            address: keypair.pubkey().to_bytes(),
+        }
     }
 
-    /// A fresh 32-byte master secret from the operating system's CSPRNG, for
-    /// wallets without a BIP39 mnemonic. It must be backed up separately.
-    pub fn generate() -> Self {
-        let mut bytes = Zeroizing::new([0u8; MIN_MASTER_SECRET_LEN]);
-        crate::backend::os_random(&mut bytes[..]);
-        Self(bytes.to_vec())
+    /// The wallet address: the ed25519 public key of the seed.
+    pub fn address(&self) -> [u8; 32] {
+        self.address
     }
 
-    /// The raw secret bytes, e.g. to back them up.
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-
-    /// Wraps raw secret bytes. Must be at least [`MIN_MASTER_SECRET_LEN`]
-    /// bytes.
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        (bytes.len() >= MIN_MASTER_SECRET_LEN).then(|| Self(bytes.to_vec()))
+    fn hkdf(&self) -> Hkdf<Sha256> {
+        let salt = Zeroizing::new([&tag_len(SALT)[..], SALT].concat());
+        Hkdf::<Sha256>::new(Some(&salt), &self.seed)
     }
 
     /// Derives the seed fed to `scheme`'s deterministic key generation.
-    pub fn keygen_seed(
-        &self,
-        account_index: u32,
-        scheme: SchemeId,
-        key_index: u16,
-    ) -> Zeroizing<Vec<u8>> {
-        let hk = Hkdf::<Sha256>::new(Some(&[&tag_len(SALT)[..], SALT].concat()), &self.0);
-        let mut info = Vec::with_capacity(1 + INFO_PREFIX.len() + 8);
+    pub fn keygen_seed(&self, scheme: SchemeId, key_index: u16) -> Zeroizing<Vec<u8>> {
+        let mut info = Vec::with_capacity(1 + INFO_PREFIX.len() + 4);
         info.extend_from_slice(&tag_len(INFO_PREFIX));
         info.extend_from_slice(INFO_PREFIX);
-        info.extend_from_slice(&account_index.to_le_bytes());
         info.extend_from_slice(&scheme.to_u16().to_le_bytes());
         info.extend_from_slice(&key_index.to_le_bytes());
         let mut out = Zeroizing::new(vec![0u8; scheme.keygen_seed_len()]);
-        hk.expand(&info, &mut out)
+        self.hkdf()
+            .expand(&info, &mut out)
             .expect("seed lengths are far below the HKDF-SHA256 limit");
         out
     }
@@ -109,51 +82,42 @@ impl MasterSecret {
 mod tests {
     use super::*;
 
-    #[test]
-    fn rejects_short_secret() {
-        assert!(MasterSecret::from_bytes(&[0u8; 31]).is_none());
-        assert!(MasterSecret::from_bytes(&[0u8; 32]).is_some());
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
     }
 
-    /// BIP39 test vector (mnemonic `abandon ×11 about`, passphrase
-    /// `TREZOR`); the master secret was computed independently with Python's
-    /// `hmac` and `hashlib`.
+    /// Expected values computed independently with Python's `hmac`,
+    /// `hashlib` and `cryptography` (for the ed25519 public key).
     #[test]
-    fn bip39_vector() {
-        let words = "abandon abandon abandon abandon abandon abandon \
-                     abandon abandon abandon abandon abandon about";
-        let m = MasterSecret::from_mnemonic(words, "TREZOR").unwrap();
+    fn vectors() {
+        let w = WalletSeed::new([7; 32]);
         assert_eq!(
-            hex::encode(m.as_bytes()),
-            "71a5f1941be7371d99dcadc447dd1accac2b8eb04b00b79e08dde3953bf8e785\
-             7b97ac10ca340f4206e6e4cf5609ab98acbf9e9896bc7a2eeb384d6605e5bae6"
+            hex(&w.address()),
+            "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c"
         );
-        let seed = hex::decode(
-            "c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e5349553\
-             1f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04",
-        )
-        .unwrap();
         assert_eq!(
-            MasterSecret::from_bip39_seed(&seed.try_into().unwrap()).as_bytes(),
-            m.as_bytes()
+            hex(&w.keygen_seed(SchemeId::MlDsa44, 0)),
+            "21c42d4ed34cd31d1b651f321e59c27c4b96eee3373d738342b62ea0b2fd8f0a"
         );
-        // The passphrase matters, and a bad checksum is rejected.
-        assert_ne!(
-            MasterSecret::from_mnemonic(words, "").unwrap().as_bytes(),
-            m.as_bytes()
+        assert_eq!(
+            hex(&w.keygen_seed(SchemeId::SlhDsaSha2_128s, 2)),
+            "b712a3364f6dd5da45092c333c9fe6aed6c004efbbceb81b0df5a50190705bf0\
+             14f2d3a04e8bc1f698fd4666b853563d"
         );
-        assert!(MasterSecret::from_mnemonic(&words.replace("about", "abandon"), "").is_err());
     }
 
     #[test]
     fn seeds_are_deterministic_and_domain_separated() {
-        let m = MasterSecret::from_bytes(&[7u8; 64]).unwrap();
-        let a = m.keygen_seed(0, SchemeId::MlDsa44, 0);
-        assert_eq!(*a, *m.keygen_seed(0, SchemeId::MlDsa44, 0));
+        let w = WalletSeed::new([7; 32]);
+        let a = w.keygen_seed(SchemeId::MlDsa44, 0);
+        assert_eq!(*a, *w.keygen_seed(SchemeId::MlDsa44, 0));
         assert_eq!(a.len(), 32);
-        assert_ne!(*a, *m.keygen_seed(1, SchemeId::MlDsa44, 0));
-        assert_ne!(*a, *m.keygen_seed(0, SchemeId::MlDsa44, 1));
-        assert_ne!(*a, m.keygen_seed(0, SchemeId::MlDsa65, 0)[..]);
-        assert_eq!(m.keygen_seed(0, SchemeId::SlhDsaShake256s, 0).len(), 96);
+        assert_ne!(
+            *a,
+            *WalletSeed::new([8; 32]).keygen_seed(SchemeId::MlDsa44, 0)
+        );
+        assert_ne!(*a, *w.keygen_seed(SchemeId::MlDsa44, 1));
+        assert_ne!(*a, w.keygen_seed(SchemeId::MlDsa65, 0)[..]);
+        assert_eq!(w.keygen_seed(SchemeId::SlhDsaShake256s, 0).len(), 96);
     }
 }

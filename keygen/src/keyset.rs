@@ -10,7 +10,7 @@
 //! dropping a broken one is therefore just a different key set (and a new
 //! root), not a protocol change.
 //!
-//! The root is a function of `(master_secret, account_index, key_set)`, so the
+//! The root is a function of `(wallet_seed, key_set)`, so the
 //! key set is needed to rebuild it. [`KeySet::default`] is the recommended
 //! choice for that reason.
 

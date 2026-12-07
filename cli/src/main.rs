@@ -1,21 +1,21 @@
 //! `solana-pq-key-registry` command line tool.
 //!
-//! DEMO ONLY: secrets (`--mnemonic`, `--bip39-passphrase`, `--master-secret`)
-//! are passed as command-line arguments, which leak into shell history and the
-//! process list. A production tool must read them from a file, stdin or a
-//! prompt, and zeroize every copy.
+//! DEMO ONLY: secrets (`--mnemonic`, `--bip39-passphrase`) are passed as
+//! command-line arguments, which leak into shell history and the process
+//! list. A production tool must read them from a file, stdin or a prompt, and
+//! zeroize every copy.
 
 mod chain;
 
 use {
-    chain::{Client, NetArgs, SignerArgs},
+    chain::{read_keypair, Client, NetArgs, SignerArgs},
     clap::{Args, Parser, Subcommand},
     pq_key_registry_interface::{merkle::Hash32, scheme::SchemeId},
     pq_key_registry_keygen::{
-        backend::RustCryptoBackend, derive::MasterSecret, kat, keyfile::KeyFile, keyset::KeySet,
-        tree,
+        backend::RustCryptoBackend, derive::WalletSeed, kat, keyfile::KeyFile, keyset::KeySet, tree,
     },
-    solana_keypair::Keypair,
+    solana_derivation_path::DerivationPath,
+    solana_keypair::{seed_derivable::keypair_from_seed_and_derivation_path, Keypair},
     solana_pubkey::Pubkey,
     solana_signer::Signer,
     std::{fs, io::Write, path::PathBuf, process::ExitCode, time::Instant},
@@ -29,59 +29,62 @@ struct Cli {
     command: Command,
 }
 
-/// The wallet's BIP39 mnemonic and which of its accounts to use.
+/// The wallet: a keypair file, or a BIP39 mnemonic and an account index. Its
+/// ed25519 seed is what the PQ keys are derived from (see docs/PROTOCOL.md).
 ///
 /// WARNING (demo only): secrets on the command line leak into shell history
 /// and the process list. Do not use real funds' secrets with this tool.
 #[derive(Args)]
-struct MnemonicArgs {
-    /// The wallet's BIP39 mnemonic (English). Both the wallet keypair and the
-    /// PQ master secret are derived from its BIP39 seed (see docs/PROTOCOL.md). DEMO
-    /// ONLY: leaks via argv.
+struct WalletArgs {
+    /// Wallet keypair file (`solana-keygen` JSON). Use this for wallets
+    /// without a derivation path, such as those from `solana-keygen new`.
+    #[arg(
+        long,
+        required_unless_present = "mnemonic",
+        conflicts_with = "mnemonic"
+    )]
+    keypair: Option<PathBuf>,
+    /// The wallet's BIP39 mnemonic (English); the wallet is derived at Solana
+    /// path `m/44'/501'/<account-index>'/0'`. DEMO ONLY: leaks via argv.
     #[arg(long)]
     mnemonic: Option<String>,
     /// BIP39 passphrase ("25th word"), if the wallet uses one. DEMO ONLY:
     /// leaks via argv.
     #[arg(long, requires = "mnemonic")]
     bip39_passphrase: Option<String>,
-    /// Account index: the wallet at Solana path `m/44'/501'/<index>'/0'`, and
-    /// the PQ key tree registered for it.
+    /// Account index of the derivation path, with `--mnemonic`.
     #[arg(long, default_value_t = 0)]
     account_index: u32,
 }
 
-impl MnemonicArgs {
-    /// The 64-byte BIP39 seed of `--mnemonic`, if given.
-    fn bip39_seed(&self) -> Result<Option<Zeroizing<[u8; 64]>>, String> {
-        let Some(words) = &self.mnemonic else {
-            return Ok(None);
-        };
+impl WalletArgs {
+    /// The wallet keypair: `--keypair`, else derived from `--mnemonic`.
+    fn keypair(&self) -> Result<Keypair, String> {
+        if let Some(path) = &self.keypair {
+            return read_keypair(path);
+        }
+        let words = self
+            .mnemonic
+            .as_deref()
+            .expect("clap requires --keypair or --mnemonic");
         let m = bip39::Mnemonic::parse_in(bip39::Language::English, words)
             .map_err(|e| format!("invalid mnemonic: {e}"))?;
         let passphrase = self.bip39_passphrase.as_deref().unwrap_or("");
-        Ok(Some(Zeroizing::new(m.to_seed(passphrase))))
+        let seed = Zeroizing::new(m.to_seed(passphrase));
+        let path = DerivationPath::new_bip44(Some(self.account_index), Some(0));
+        keypair_from_seed_and_derivation_path(&seed[..], Some(path)).map_err(|e| e.to_string())
     }
 }
 
-/// Which keys to derive: exactly one of `--mnemonic` or `--master-secret`.
+/// Which keys to derive, and for which wallet.
 #[derive(Args)]
 struct KeyArgs {
     #[command(flatten)]
-    mnemonic: MnemonicArgs,
-    /// A raw master secret, hex, from `new-secret`, for wallets without a
-    /// mnemonic. DEMO ONLY: leaks via argv.
-    #[arg(
-        long,
-        required_unless_present = "mnemonic",
-        // `--bip39-passphrase` requires `--mnemonic`, but clap drops that
-        // requirement once `--mnemonic` conflicts with a present argument.
-        conflicts_with_all = ["mnemonic", "bip39_passphrase"]
-    )]
-    master_secret: Option<String>,
+    wallet: WalletArgs,
     /// Keys to commit: comma-separated `scheme_id=count`, IDs in hex
     /// (e.g. `0x0101=1,0x0301=4`). Defaults to one ML-DSA-44, one
     /// FN-DSA-R3-512 and one SLH-DSA-SHA2-128s key. Back up a non-default value
-    /// with the master secret: it is needed to rebuild the root.
+    /// with the wallet: it is needed to rebuild the root.
     #[arg(long, default_value_t = KeySet::default())]
     keys: KeySet,
     /// Write every public key and its Merkle path to this JSON file (no
@@ -91,45 +94,21 @@ struct KeyArgs {
 }
 
 impl KeyArgs {
-    /// The master secret: from the BIP39 seed of `--mnemonic`, else
-    /// `--master-secret`.
-    fn master_secret(&self, bip39_seed: Option<&[u8; 64]>) -> Result<MasterSecret, String> {
-        if let Some(seed) = bip39_seed {
-            return Ok(MasterSecret::from_bip39_seed(seed));
-        }
-        let hex_str = self
-            .master_secret
-            .as_deref()
-            .expect("clap requires --mnemonic or --master-secret");
-        let bytes = hex::decode(hex_str).map_err(|e| format!("master secret: {e}"))?;
-        MasterSecret::from_bytes(&bytes).ok_or_else(|| "master secret must be >= 32 bytes".into())
-    }
-
     /// The only way this tool produces a root: derive and self-check every
-    /// key. Also writes the key file if one was requested, recording
-    /// `wallet` in it if given.
-    fn checked_root(
-        &self,
-        bip39_seed: Option<&[u8; 64]>,
-        wallet: Option<&Pubkey>,
-    ) -> Result<Hash32, String> {
-        let master = self.master_secret(bip39_seed)?;
+    /// key of `wallet`. Also writes the key file if one was requested.
+    fn checked_root(&self, wallet: &Keypair) -> Result<Hash32, String> {
+        let seed = WalletSeed::from_keypair(wallet);
         let schemes: Vec<SchemeId> = self.keys.entries().iter().map(|(s, _)| *s).collect();
         kat::check(&RustCryptoBackend, &schemes).map_err(|e| e.to_string())?;
         eprintln!("self-checking {} keys ({})...", self.keys.len(), self.keys);
         let start = Instant::now();
-        let c = tree::checked_commitment(
-            &RustCryptoBackend,
-            &master,
-            self.mnemonic.account_index,
-            &self.keys,
-        )
-        .map_err(|e| format!("self-check failed: {e}"))?;
+        let c = tree::checked_commitment(&RustCryptoBackend, &seed, &self.keys)
+            .map_err(|e| format!("self-check failed: {e}"))?;
         eprintln!("self-check ok ({:.2?})", start.elapsed());
         if let Some(path) = &self.key_file {
             let mut f =
                 fs::File::create_new(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let file = KeyFile::from_commitment(&c, wallet.map(|w| w.to_string()));
+            let file = KeyFile::from_commitment(&c, Some(wallet.pubkey().to_string()));
             f.write_all(file.to_json().as_bytes())
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             eprintln!("wrote key file {}", path.display());
@@ -147,13 +126,8 @@ struct Session {
 
 impl Session {
     /// Loads the signers, connects, and prints the wallet and its registry.
-    fn open(
-        net: &NetArgs,
-        signer: &SignerArgs,
-        bip39_seed: Option<&[u8; 64]>,
-        account_index: u32,
-    ) -> Result<Self, String> {
-        let wallet = signer.wallet(bip39_seed, account_index)?;
+    fn open(net: &NetArgs, wallet: &WalletArgs, signer: &SignerArgs) -> Result<Self, String> {
+        let wallet = wallet.keypair()?;
         let payer = signer.fee_payer()?;
         let client = Client::new(net)?;
         println!("wallet:   {}", wallet.pubkey());
@@ -181,9 +155,6 @@ struct SendArgs {
 enum Command {
     /// List supported signature schemes and their IDs.
     Schemes,
-    /// Generate a random master secret and print it as hex (for wallets
-    /// without a BIP39 mnemonic; back it up separately).
-    NewSecret,
     /// Check the signature backend against every known-answer vector.
     Kat,
     /// Self-check every key and print the resulting root.
@@ -211,10 +182,9 @@ enum Command {
         #[command(flatten)]
         net: NetArgs,
         #[command(flatten)]
-        signer: SignerArgs,
-        /// Derives the wallet when `--keypair` is not given.
+        wallet: WalletArgs,
         #[command(flatten)]
-        mnemonic: MnemonicArgs,
+        signer: SignerArgs,
         /// Where the rent deposit goes. Default: the wallet.
         #[arg(long)]
         destination: Option<Pubkey>,
@@ -255,21 +225,14 @@ fn read_key_file(path: &PathBuf) -> Result<KeyFile, String> {
 }
 
 fn register(args: SendArgs) -> Result<(), String> {
-    let seed = args.keys.mnemonic.bip39_seed()?;
-    let seed = seed.as_deref();
-    let s = Session::open(
-        &args.net,
-        &args.signer,
-        seed,
-        args.keys.mnemonic.account_index,
-    )?;
+    let s = Session::open(&args.net, &args.keys.wallet, &args.signer)?;
     if let Some(reg) = s.client.fetch(&s.wallet.pubkey())? {
         return Err(format!(
             "already registered (root {}); use `update`",
             hex::encode(reg.root)
         ));
     }
-    let root = args.keys.checked_root(seed, Some(&s.wallet.pubkey()))?;
+    let root = args.keys.checked_root(&s.wallet)?;
     println!("root:     {}", hex::encode(root));
     println!("keys:     {}", args.keys.keys);
     let sig = s.client.create(&s.wallet, s.payer.as_ref(), root)?;
@@ -278,19 +241,12 @@ fn register(args: SendArgs) -> Result<(), String> {
 }
 
 fn update(args: SendArgs) -> Result<(), String> {
-    let seed = args.keys.mnemonic.bip39_seed()?;
-    let seed = seed.as_deref();
-    let s = Session::open(
-        &args.net,
-        &args.signer,
-        seed,
-        args.keys.mnemonic.account_index,
-    )?;
+    let s = Session::open(&args.net, &args.keys.wallet, &args.signer)?;
     let current = s
         .client
         .fetch(&s.wallet.pubkey())?
         .ok_or("not registered; use `register`")?;
-    let root = args.keys.checked_root(seed, Some(&s.wallet.pubkey()))?;
+    let root = args.keys.checked_root(&s.wallet)?;
     println!("old root: {}", hex::encode(current.root));
     println!("new root: {}", hex::encode(root));
     println!("keys:     {}", args.keys.keys);
@@ -316,24 +272,20 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
-        Command::NewSecret => {
-            println!("{}", hex::encode(MasterSecret::generate().as_bytes()));
-            Ok(())
-        }
         Command::Kat => {
             kat::check_all(&RustCryptoBackend).map_err(|e| e.to_string())?;
             println!("ok: every scheme matches its known answers");
             Ok(())
         }
         Command::Root(args) => {
-            let seed = args.mnemonic.bip39_seed()?;
-            println!("{}", hex::encode(args.checked_root(seed.as_deref(), None)?));
+            let wallet = args.wallet.keypair()?;
+            println!("{}", hex::encode(args.checked_root(&wallet)?));
             Ok(())
         }
         Command::SelfCheck { keys, root } => {
             let expected = parse_root(&root)?;
-            let seed = keys.mnemonic.bip39_seed()?;
-            if keys.checked_root(seed.as_deref(), None)? != expected {
+            let wallet = keys.wallet.keypair()?;
+            if keys.checked_root(&wallet)? != expected {
                 return Err("rebuilt root does not match expected root".into());
             }
             println!("ok");
@@ -343,12 +295,11 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Update(args) => update(args),
         Command::Close {
             net,
+            wallet,
             signer,
-            mnemonic,
             destination,
         } => {
-            let seed = mnemonic.bip39_seed()?;
-            let s = Session::open(&net, &signer, seed.as_deref(), mnemonic.account_index)?;
+            let s = Session::open(&net, &wallet, &signer)?;
             let address = s.wallet.pubkey();
             s.client.fetch(&address)?.ok_or("not registered")?;
             let destination = destination.unwrap_or(address);

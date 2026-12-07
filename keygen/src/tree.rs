@@ -1,7 +1,7 @@
 //! Building the key tree and the offline self-check.
 
 use {
-    crate::{backend::SignatureBackend, derive::MasterSecret, keyset::KeySet, Error},
+    crate::{backend::SignatureBackend, derive::WalletSeed, keyset::KeySet, Error},
     pq_key_registry_interface::{
         merkle::{leaf_hash, node_hash, public_key_hash, Hash32, MerkleProof, EMPTY_LEAF},
         scheme::{SchemeId, NUM_LEAVES, TREE_HEIGHT},
@@ -64,7 +64,8 @@ pub struct CommittedKey {
 
 /// The output of [`checked_commitment`]: the tree and every committed key.
 pub struct Commitment {
-    pub account_index: u32,
+    /// The wallet address the keys belong to.
+    pub wallet: [u8; 32],
     pub key_set: KeySet,
     pub tree: KeyTree,
     pub keys: Vec<CommittedKey>,
@@ -81,14 +82,13 @@ impl Commitment {
 /// tree and public keys. Only a root obtained this way may be registered.
 pub fn checked_commitment(
     backend: &impl SignatureBackend,
-    master: &MasterSecret,
-    account_index: u32,
+    wallet: &WalletSeed,
     key_set: &KeySet,
 ) -> Result<Commitment, Error> {
     let mut leaves = vec![EMPTY_LEAF; NUM_LEAVES];
     let mut keys = Vec::with_capacity(key_set.len());
     for (i, scheme, k) in key_set.leaves() {
-        let seed = master.keygen_seed(account_index, scheme, k);
+        let seed = wallet.keygen_seed(scheme, k);
         let kp = backend.keypair_from_seed(scheme, &seed)?;
         if kp.public_key.len() != scheme.public_key_len() {
             return Err(Error::SelfCheckFailed {
@@ -112,7 +112,7 @@ pub fn checked_commitment(
         });
     }
     Ok(Commitment {
-        account_index,
+        wallet: wallet.address(),
         key_set: key_set.clone(),
         tree: KeyTree::from_leaves(leaves),
         keys,
@@ -160,17 +160,15 @@ mod tests {
     }
 
     /// The tree of `checked_commitment` under the mock backend.
-    fn mock_tree(master: &MasterSecret, account_index: u32, set: &KeySet) -> KeyTree {
-        checked_commitment(&MockBackend, master, account_index, set)
-            .unwrap()
-            .tree
+    fn mock_tree(wallet: &WalletSeed, set: &KeySet) -> KeyTree {
+        checked_commitment(&MockBackend, wallet, set).unwrap().tree
     }
 
     #[test]
-    fn proofs_and_account_separation() {
-        let master = MasterSecret::from_bytes(&[42u8; 64]).unwrap();
+    fn proofs_and_wallet_separation() {
+        let wallet = WalletSeed::new([42; 32]);
         let set = KeySet::uniform(&SchemeId::ALL, 2).unwrap();
-        let c = checked_commitment(&MockBackend, &master, 0, &set).unwrap();
+        let c = checked_commitment(&MockBackend, &wallet, &set).unwrap();
         let root = c.root();
 
         let idx = set.leaf_index(SchemeId::FnDsaR3_512, 1).unwrap();
@@ -184,16 +182,16 @@ mod tests {
         // Leaves past the key set stay empty.
         assert_eq!(c.tree.leaf(set.len()), EMPTY_LEAF);
 
-        // Deterministic, and each account index has its own tree.
-        assert_eq!(mock_tree(&master, 0, &set).root(), root);
-        assert_ne!(mock_tree(&master, 1, &set).root(), root);
+        // Deterministic, and each wallet has its own tree.
+        assert_eq!(mock_tree(&wallet, &set).root(), root);
+        assert_ne!(mock_tree(&WalletSeed::new([43; 32]), &set).root(), root);
     }
 
     #[test]
     fn dropping_a_scheme_keeps_other_leaves_valid() {
         // Deprecating Falcon is just a smaller key set: the remaining keys
         // are the same leaves, packed into new positions, under a new root.
-        let master = MasterSecret::from_bytes(&[42u8; 64]).unwrap();
+        let wallet = WalletSeed::new([42; 32]);
         let full = KeySet::uniform(&SchemeId::ALL, 2).unwrap();
         let without_falcon = KeySet::new(
             full.entries()
@@ -202,8 +200,8 @@ mod tests {
                 .filter(|(s, _)| !matches!(s, SchemeId::FnDsaR3_512 | SchemeId::FnDsaR3_1024)),
         )
         .unwrap();
-        let a = mock_tree(&master, 0, &full);
-        let b = mock_tree(&master, 0, &without_falcon);
+        let a = mock_tree(&wallet, &full);
+        let b = mock_tree(&wallet, &without_falcon);
         assert_ne!(a.root(), b.root());
         let ia = full.leaf_index(SchemeId::SlhDsaSha2_128s, 1).unwrap();
         let ib = without_falcon
@@ -217,12 +215,12 @@ mod tests {
     #[test]
     fn default_key_set_self_checks_with_real_backend() {
         use crate::backend::RustCryptoBackend;
-        let master = MasterSecret::from_bytes(&[7u8; 32]).unwrap();
+        let wallet = WalletSeed::new([7; 32]);
         let set = KeySet::default();
-        let c = checked_commitment(&RustCryptoBackend, &master, 0, &set).unwrap();
+        let c = checked_commitment(&RustCryptoBackend, &wallet, &set).unwrap();
         assert_eq!(c.keys.len(), 3);
         assert_ne!(
-            checked_commitment(&RustCryptoBackend, &master, 1, &set)
+            checked_commitment(&RustCryptoBackend, &WalletSeed::new([8; 32]), &set)
                 .unwrap()
                 .root(),
             c.root()
@@ -232,9 +230,9 @@ mod tests {
     #[test]
     fn key_file_roundtrip_and_tamper_detection() {
         use crate::keyfile::KeyFile;
-        let master = MasterSecret::from_bytes(&[3u8; 32]).unwrap();
+        let wallet = WalletSeed::new([3; 32]);
         let set: KeySet = "0x0101=2,0x0201=1,0x0301=3".parse().unwrap();
-        let c = checked_commitment(&MockBackend, &master, 4, &set).unwrap();
+        let c = checked_commitment(&MockBackend, &wallet, &set).unwrap();
         let file = KeyFile::from_commitment(&c, Some("Wallet1111".into()));
         let parsed = KeyFile::from_json(&file.to_json()).unwrap();
         assert_eq!(parsed, file);

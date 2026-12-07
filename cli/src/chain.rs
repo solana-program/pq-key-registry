@@ -11,12 +11,9 @@ use {
         PROGRAM_ID,
     },
     solana_commitment_config::CommitmentConfig,
-    solana_derivation_path::DerivationPath,
     solana_instruction::Instruction,
     solana_instruction_error::InstructionError,
-    solana_keypair::{
-        read_keypair_file, seed_derivable::keypair_from_seed_and_derivation_path, Keypair,
-    },
+    solana_keypair::{read_keypair_file, Keypair},
     solana_pubkey::Pubkey,
     solana_rpc_client::rpc_client::RpcClient,
     solana_rpc_client_api::client_error::Error as ClientError,
@@ -40,39 +37,20 @@ pub struct NetArgs {
     program_id: Option<Pubkey>,
 }
 
-/// Who signs. The wallet is the address whose registry is changed.
+/// Who pays. The wallet itself signs every registry instruction.
 #[derive(Args)]
 pub struct SignerArgs {
-    /// Wallet keypair file (`solana-keygen` JSON). Default: the wallet derived
-    /// from `--mnemonic` at Solana path `m/44'/501'/<account-index>'/0'`.
-    #[arg(long)]
-    keypair: Option<PathBuf>,
     /// Keypair file that pays the fees and, for `register`, the rent deposit.
     /// Default: the wallet.
     #[arg(long)]
     fee_payer: Option<PathBuf>,
 }
 
-fn read_keypair(path: &Path) -> Result<Keypair, String> {
+pub fn read_keypair(path: &Path) -> Result<Keypair, String> {
     read_keypair_file(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 impl SignerArgs {
-    /// The wallet keypair: `--keypair`, else derived from the BIP39 seed.
-    pub fn wallet(
-        &self,
-        bip39_seed: Option<&[u8; 64]>,
-        account_index: u32,
-    ) -> Result<Keypair, String> {
-        if let Some(path) = &self.keypair {
-            return read_keypair(path);
-        }
-        let seed =
-            bip39_seed.ok_or("pass --keypair, or --mnemonic to derive the wallet from it")?;
-        let path = DerivationPath::new_bip44(Some(account_index), Some(0));
-        keypair_from_seed_and_derivation_path(&seed[..], Some(path)).map_err(|e| e.to_string())
-    }
-
     /// The fee payer: `--fee-payer`, else `None` (the wallet pays).
     pub fn fee_payer(&self) -> Result<Option<Keypair>, String> {
         self.fee_payer.as_deref().map(read_keypair).transpose()
