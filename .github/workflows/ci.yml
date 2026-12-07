@@ -7,8 +7,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # Matches the local toolchain this repo was developed with.
-  SOLANA_VERSION: v3.1.10
+  # 4.4 or later: Create needs the System Program's CreateAccountAllowPrefund.
+  SOLANA_VERSION: v4.4.2
 
 jobs:
   lint:

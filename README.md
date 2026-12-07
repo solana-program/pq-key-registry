@@ -63,8 +63,9 @@ instruction layouts, the Q-day model) is in
 
 ## Quickstart
 
-Needs Rust and the Solana CLI (`solana`, `solana-test-validator`,
-`cargo build-sbf`).
+Needs Rust and the Solana CLI 4.4 or later (`solana`,
+`solana-test-validator`, `cargo build-sbf`): `Create` uses the System
+Program's `CreateAccountAllowPrefund`, which older validators reject.
 
 ```sh
 scripts/demo.sh

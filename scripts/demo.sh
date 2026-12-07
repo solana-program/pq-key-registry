@@ -25,8 +25,8 @@
 # on chain: only the root does, and the key files written below hold the
 # public keys.
 #
-# Needs the Solana CLI (`solana`, `solana-keygen`, `solana-test-validator`,
-# `cargo build-sbf`) on PATH. Env:
+# Needs the Solana CLI 4.4 or later (`solana`, `solana-keygen`,
+# `solana-test-validator`, `cargo build-sbf`) on PATH. Env:
 #   RPC_PORT   validator RPC port (default 8899)
 #   KEEP=1     leave the validator running after the demo
 #
