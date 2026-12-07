@@ -6,8 +6,8 @@
 //! clients can also call at run time.
 
 use {
-    pq_key_registry_interface::scheme::SchemeId,
-    pq_key_registry_keygen::{backend::RustCryptoBackend, kat},
+    solana_pq_key_registry_interface::scheme::SchemeId,
+    solana_pq_key_registry_keygen::{backend::RustCryptoBackend, kat},
 };
 
 #[test]

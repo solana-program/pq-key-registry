@@ -1,6 +1,6 @@
 [package]
-name = "pq-key-registry-keygen"
-description = "Off-chain derivation of post-quantum keys from a wallet seed and construction of the registry Merkle tree"
+name = "solana-pq-key-registry-keygen"
+description = "Off-chain derivation of post-quantum keys from a Solana wallet seed and construction of the PQ key registry Merkle tree"
 edition = { workspace = true }
 license = { workspace = true }
 repository = { workspace = true }
@@ -13,7 +13,7 @@ hex = { workspace = true }
 hkdf = { workspace = true }
 hmac = { workspace = true }
 ml-dsa = { workspace = true }
-pq-key-registry-interface = { workspace = true, features = ["std"] }
+solana-pq-key-registry-interface = { workspace = true, features = ["std"] }
 rand_core = { workspace = true, features = ["getrandom"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

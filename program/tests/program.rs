@@ -1,4 +1,4 @@
-//! Runs the compiled program (`target/deploy/pq_key_registry_program.so`)
+//! Runs the compiled program (`target/deploy/solana_pq_key_registry_program.so`)
 //! under Mollusk. Build it first: `cargo build-sbf --manifest-path
 //! program/Cargo.toml`.
 
@@ -8,15 +8,15 @@ use {
         result::ProgramResult,
         Mollusk,
     },
-    pq_key_registry_interface::{
+    solana_account::Account,
+    solana_instruction::Instruction,
+    solana_pq_key_registry_interface::{
         error::RegistryError,
         find_registry_address, instruction,
         lock::{lock_of, LockNonce},
         state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
         SYSTEM_PROGRAM_ID,
     },
-    solana_account::Account,
-    solana_instruction::Instruction,
     solana_program_error::ProgramError,
     solana_pubkey::Pubkey,
 };
@@ -41,7 +41,7 @@ struct Env {
 fn setup() -> Env {
     let elf_path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../target/deploy/pq_key_registry_program.so"
+        "/../target/deploy/solana_pq_key_registry_program.so"
     );
     let elf = std::fs::read(elf_path).unwrap_or_else(|e| {
         panic!("{elf_path}: {e}. Run `cargo build-sbf --manifest-path program/Cargo.toml` first.")

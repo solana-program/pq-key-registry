@@ -10,8 +10,12 @@ mod chain;
 use {
     chain::{read_keypair, Client, NetArgs, SignerArgs},
     clap::{Args, Parser, Subcommand},
-    pq_key_registry_interface::{lock::lock_of, merkle::Hash32, scheme::SchemeId, state::Registry},
-    pq_key_registry_keygen::{
+    solana_derivation_path::DerivationPath,
+    solana_keypair::{seed_derivable::keypair_from_seed_and_derivation_path, Keypair},
+    solana_pq_key_registry_interface::{
+        lock::lock_of, merkle::Hash32, scheme::SchemeId, state::Registry,
+    },
+    solana_pq_key_registry_keygen::{
         backend::RustCryptoBackend,
         derive::{new_lock_nonce, WalletSeed},
         kat,
@@ -19,8 +23,6 @@ use {
         keyset::KeySet,
         tree,
     },
-    solana_derivation_path::DerivationPath,
-    solana_keypair::{seed_derivable::keypair_from_seed_and_derivation_path, Keypair},
     solana_pubkey::Pubkey,
     solana_signer::Signer,
     std::{fs, io::Write, path::PathBuf, process::ExitCode, time::Instant},

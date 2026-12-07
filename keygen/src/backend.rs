@@ -2,8 +2,8 @@
 
 use {
     crate::Error,
-    pq_key_registry_interface::scheme::SchemeId,
     rand_core::{OsRng, RngCore},
+    solana_pq_key_registry_interface::scheme::SchemeId,
     zeroize::Zeroizing,
 };
 

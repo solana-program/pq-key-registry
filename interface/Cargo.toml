@@ -1,6 +1,6 @@
 [package]
-name = "pq-key-registry-interface"
-description = "Types, Merkle commitment format and instruction encoding for the PQ key registry"
+name = "solana-pq-key-registry-interface"
+description = "Types, Merkle commitment format and instruction encoding for the Solana PQ key registry"
 edition = { workspace = true }
 license = { workspace = true }
 repository = { workspace = true }

@@ -16,7 +16,7 @@
 
 use {
     crate::Error,
-    pq_key_registry_interface::{
+    solana_pq_key_registry_interface::{
         key_set::EncodedKeySet,
         scheme::{SchemeId, NUM_LEAVES},
     },

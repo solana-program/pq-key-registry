@@ -2,7 +2,7 @@
 
 use {
     crate::{backend::SignatureBackend, derive::WalletSeed, keyset::KeySet, Error},
-    pq_key_registry_interface::{
+    solana_pq_key_registry_interface::{
         key_set::EncodedKeySet,
         merkle::{
             leaf_hash, node_hash, public_key_hash, registered_root, Hash32, MerkleProof, EMPTY_LEAF,
@@ -136,8 +136,8 @@ mod tests {
     use {
         super::*,
         crate::backend::KeyPair,
-        pq_key_registry_interface::merkle::verify_key,
         sha2::{Digest, Sha256},
+        solana_pq_key_registry_interface::merkle::verify_key,
         zeroize::Zeroizing,
     };
 

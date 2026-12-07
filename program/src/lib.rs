@@ -19,7 +19,7 @@ use {
         AccountView, Address, ProgramResult,
     },
     pinocchio_system::instructions::CreateAccountAllowPrefund,
-    pq_key_registry_interface::{
+    solana_pq_key_registry_interface::{
         error::RegistryError,
         instruction::RegistryInstruction,
         lock::{lock_of, LockNonce},

@@ -3,7 +3,11 @@
 
 use {
     clap::Args,
-    pq_key_registry_interface::{
+    solana_commitment_config::CommitmentConfig,
+    solana_instruction::Instruction,
+    solana_instruction_error::InstructionError,
+    solana_keypair::{read_keypair_file, Keypair},
+    solana_pq_key_registry_interface::{
         error::RegistryError,
         find_registry_address, instruction,
         lock::LockNonce,
@@ -11,10 +15,6 @@ use {
         state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
         PROGRAM_ID,
     },
-    solana_commitment_config::CommitmentConfig,
-    solana_instruction::Instruction,
-    solana_instruction_error::InstructionError,
-    solana_keypair::{read_keypair_file, Keypair},
     solana_pubkey::Pubkey,
     solana_rpc_client::rpc_client::RpcClient,
     solana_rpc_client_api::client_error::Error as ClientError,

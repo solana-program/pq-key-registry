@@ -17,7 +17,7 @@ pub mod keyfile;
 pub mod keyset;
 pub mod tree;
 
-use pq_key_registry_interface::scheme::SchemeId;
+use solana_pq_key_registry_interface::scheme::SchemeId;
 
 #[derive(Debug)]
 pub enum Error {

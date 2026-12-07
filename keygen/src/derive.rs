@@ -7,8 +7,8 @@
 //!                    L    = scheme.keygen_seed_len())
 //! ```
 //!
-//! `tag(t)` is `len(t):u8 || t` ([`pq_key_registry_interface::tag_len`]).
-//! The same PRK also gives the [update lock](pq_key_registry_interface::lock):
+//! `tag(t)` is `len(t):u8 || t` ([`solana_pq_key_registry_interface::tag_len`]).
+//! The same PRK also gives the [update lock](solana_pq_key_registry_interface::lock):
 //!
 //! ```text
 //! unlock = HKDF-Expand(PRK, info = tag(UNLOCK_TAG) || lock_nonce:[16], L = 32)
@@ -27,14 +27,14 @@
 
 use {
     hkdf::Hkdf,
-    pq_key_registry_interface::{
+    sha2::Sha256,
+    solana_keypair::Keypair,
+    solana_pq_key_registry_interface::{
         lock::{lock_of, LockNonce, UNLOCK_TAG},
         merkle::Hash32,
         scheme::SchemeId,
         tag_len,
     },
-    sha2::Sha256,
-    solana_keypair::Keypair,
     solana_signer::Signer,
     zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing},
 };

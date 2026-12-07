@@ -15,9 +15,9 @@
 
 use {
     crate::{backend::SignatureBackend, Error},
-    pq_key_registry_interface::scheme::SchemeId,
     serde::Deserialize,
     sha2::{Digest, Sha256},
+    solana_pq_key_registry_interface::scheme::SchemeId,
 };
 
 const NIST_ACVP_KEYGEN: &str = include_str!("../kat/nist_acvp_keygen.json");

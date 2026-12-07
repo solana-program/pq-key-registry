@@ -71,7 +71,7 @@ scripts/demo.sh
 ```
 
 It builds the program and the CLI, starts a local validator with the program
-deployed at the ID of `target/deploy/pq_key_registry_program-keypair.json`,
+deployed at the ID of `target/deploy/solana_pq_key_registry_program-keypair.json`,
 funds a fee payer, and then, for the wallet of a public BIP39 test mnemonic:
 
 1. `register`: derives and self-checks the default key set, writes a key
@@ -154,9 +154,9 @@ There is no way to register a root computed elsewhere: `register` and
 
 | Crate | Path | Purpose |
 |---|---|---|
-| `pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, key set encoding, Merkle and root hashing, the update lock, account layout, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
-| `pq-key-registry-program` | [`program/`](program) | On-chain program (pinocchio): `Create`, `Update`, `Close`. |
-| `pq-key-registry-keygen` | [`keygen/`](keygen) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
+| `solana-pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, key set encoding, Merkle and root hashing, the update lock, account layout, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
+| `solana-pq-key-registry-program` | [`program/`](program) | On-chain program (pinocchio): `Create`, `Update`, `Close`. |
+| `solana-pq-key-registry-keygen` | [`keygen/`](keygen) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
 | `solana-pq-key-registry` | [`cli/`](cli) | The `solana-pq-key-registry` binary. |
 
 ```sh
@@ -174,7 +174,7 @@ scripts/demo.sh                                      # end to end on a local val
   roots commit to their keygen output. Upgrading one, or replacing it, is
   only allowed if [`keygen/kat/`](keygen/kat) still passes unchanged.
 - The pins only bind this repository's own builds, through `Cargo.lock`: a
-  crate that uses `pq-key-registry-keygen` as a library resolves its own
+  crate that uses `solana-pq-key-registry-keygen` as a library resolves its own
   dependencies. So the known answers ship inside the library, and
   `keygen::kat::check(backend, schemes)` checks them at run time. The CLI
   runs it before every self-check.

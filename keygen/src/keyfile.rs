@@ -30,11 +30,11 @@ use {
         Error,
     },
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
-    pq_key_registry_interface::{
+    serde::{Deserialize, Serialize},
+    solana_pq_key_registry_interface::{
         merkle::{leaf_hash, public_key_hash, Hash32, EMPTY_LEAF},
         scheme::{SchemeId, NUM_LEAVES},
     },
-    serde::{Deserialize, Serialize},
     solana_pubkey::Pubkey,
 };
 
