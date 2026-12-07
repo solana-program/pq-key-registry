@@ -53,6 +53,13 @@ pub mod tag {
     pub const CLOSE: u8 = 2;
 }
 
+/// Encoded instruction lengths, discriminator included.
+pub mod len {
+    pub const CREATE: usize = 1 + 32 + 16 + 32;
+    pub const UPDATE: usize = 1 + 32 + 32 + 16 + 32;
+    pub const CLOSE: usize = 1 + 32;
+}
+
 /// Splits fixed-size fields off the front of instruction data.
 struct Reader<'a>(&'a [u8]);
 
@@ -94,7 +101,7 @@ impl RegistryInstruction {
 
     #[cfg(feature = "std")]
     pub fn pack(&self) -> Vec<u8> {
-        let mut v = Vec::with_capacity(113);
+        let mut v = Vec::with_capacity(len::UPDATE); // the longest
         match self {
             Self::Create {
                 root,
@@ -255,7 +262,7 @@ mod tests {
             lock: [2; 32],
         }
         .pack();
-        assert_eq!(create.len(), 81);
+        assert_eq!(create.len(), len::CREATE);
         assert_eq!((create[0], create[1], create[33], create[49]), (0, 9, 1, 2));
         let update = RegistryInstruction::Update {
             new_root: [8; 32],
@@ -264,7 +271,7 @@ mod tests {
             next_lock: [5; 32],
         }
         .pack();
-        assert_eq!(update.len(), 113);
+        assert_eq!(update.len(), len::UPDATE);
         assert_eq!(
             (update[0], update[1], update[33], update[65], update[81]),
             (1, 8, 3, 4, 5)
@@ -277,12 +284,16 @@ mod tests {
 
     #[test]
     fn rejects_malformed() {
+        for (t, n) in [
+            (tag::CREATE, len::CREATE),
+            (tag::UPDATE, len::UPDATE),
+            (tag::CLOSE, len::CLOSE),
+        ] {
+            assert!(RegistryInstruction::unpack(&vec![t; n]).is_some());
+            assert_eq!(RegistryInstruction::unpack(&vec![t; n - 1]), None);
+            assert_eq!(RegistryInstruction::unpack(&vec![t; n + 1]), None);
+        }
         assert_eq!(RegistryInstruction::unpack(&[tag::CLOSE]), None);
-        assert_eq!(RegistryInstruction::unpack(&[tag::CLOSE; 34]), None);
-        assert_eq!(RegistryInstruction::unpack(&[tag::UPDATE; 112]), None);
-        assert_eq!(RegistryInstruction::unpack(&[tag::UPDATE; 114]), None);
-        assert_eq!(RegistryInstruction::unpack(&[tag::CREATE; 80]), None);
-        assert_eq!(RegistryInstruction::unpack(&[tag::CREATE; 82]), None);
         assert_eq!(RegistryInstruction::unpack(&[3]), None);
         assert_eq!(RegistryInstruction::unpack(&[]), None);
     }

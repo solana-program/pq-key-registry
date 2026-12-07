@@ -38,16 +38,28 @@ pub struct Registry {
 // the account layout.
 const _: () = assert!(core::mem::size_of::<Registry>() == ACCOUNT_LEN);
 
+/// Field offsets, as in the table above.
+mod offset {
+    use core::ops::Range;
+
+    pub const ACCOUNT_VERSION: usize = 0;
+    pub const BUMP: usize = 1;
+    pub const WALLET: Range<usize> = 2..34;
+    pub const ROOT: Range<usize> = 34..66;
+    pub const LOCK_NONCE: Range<usize> = 66..82;
+    pub const LOCK: Range<usize> = 82..super::ACCOUNT_LEN;
+}
+
 impl Registry {
     pub fn unpack(data: &[u8]) -> Option<Self> {
         let d: &[u8; ACCOUNT_LEN] = data.try_into().ok()?;
         Some(Self {
-            account_version: d[0],
-            bump: d[1],
-            wallet: d[2..34].try_into().unwrap(),
-            root: d[34..66].try_into().unwrap(),
-            lock_nonce: d[66..82].try_into().unwrap(),
-            lock: d[82..114].try_into().unwrap(),
+            account_version: d[offset::ACCOUNT_VERSION],
+            bump: d[offset::BUMP],
+            wallet: d[offset::WALLET].try_into().unwrap(),
+            root: d[offset::ROOT].try_into().unwrap(),
+            lock_nonce: d[offset::LOCK_NONCE].try_into().unwrap(),
+            lock: d[offset::LOCK].try_into().unwrap(),
         })
     }
 
@@ -55,12 +67,12 @@ impl Registry {
     /// [`ACCOUNT_LEN`] bytes.
     pub fn pack(&self, data: &mut [u8]) -> Option<()> {
         let d: &mut [u8; ACCOUNT_LEN] = data.try_into().ok()?;
-        d[0] = self.account_version;
-        d[1] = self.bump;
-        d[2..34].copy_from_slice(&self.wallet);
-        d[34..66].copy_from_slice(&self.root);
-        d[66..82].copy_from_slice(&self.lock_nonce);
-        d[82..114].copy_from_slice(&self.lock);
+        d[offset::ACCOUNT_VERSION] = self.account_version;
+        d[offset::BUMP] = self.bump;
+        d[offset::WALLET].copy_from_slice(&self.wallet);
+        d[offset::ROOT].copy_from_slice(&self.root);
+        d[offset::LOCK_NONCE].copy_from_slice(&self.lock_nonce);
+        d[offset::LOCK].copy_from_slice(&self.lock);
         Some(())
     }
 
@@ -89,7 +101,12 @@ mod tests {
         r.pack(&mut buf).unwrap();
         assert_eq!(Registry::unpack(&buf), Some(r.clone()));
         assert_eq!(Registry::unpack_initialized(&buf), Some(r));
+        // Each field at its documented offset.
+        assert_eq!((buf[0], buf[1]), (ACCOUNT_VERSION, 254));
         assert_eq!(&buf[2..34], &[1; 32]);
+        assert_eq!(&buf[34..66], &[2; 32]);
+        assert_eq!(&buf[66..82], &[3; 16]);
+        assert_eq!(&buf[82..114], &[4; 32]);
         assert_eq!(Registry::unpack(&buf[..ACCOUNT_LEN - 1]), None);
         buf[0] = 0;
         assert!(Registry::unpack(&buf).is_some());
