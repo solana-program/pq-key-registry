@@ -20,13 +20,8 @@ pub struct KeyPair {
 pub trait SignatureBackend {
     fn keypair_from_seed(&self, scheme: SchemeId, seed: &[u8]) -> Result<KeyPair, Error>;
     fn sign(&self, scheme: SchemeId, secret_key: &[u8], message: &[u8]) -> Result<Vec<u8>, Error>;
-    fn verify(
-        &self,
-        scheme: SchemeId,
-        public_key: &[u8],
-        message: &[u8],
-        signature: &[u8],
-    ) -> Result<bool, Error>;
+    fn verify(&self, scheme: SchemeId, public_key: &[u8], message: &[u8], signature: &[u8])
+        -> bool;
 }
 
 /// Pure-Rust backend: RustCrypto `ml-dsa` and `slh-dsa`, and `tide-fn-dsa`
@@ -59,7 +54,7 @@ fn bad(what: &str) -> Error {
 trait SchemeOps {
     fn keypair(&self, seed: &[u8]) -> Result<KeyPair, Error>;
     fn sign(&self, secret_key: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>;
-    fn verify(&self, public_key: &[u8], msg: &[u8], sig: &[u8]) -> Result<bool, Error>;
+    fn verify(&self, public_key: &[u8], msg: &[u8], sig: &[u8]) -> bool;
 }
 
 /// The implementation of each scheme: the only place that maps scheme IDs to
@@ -115,17 +110,17 @@ mod mldsa {
             Ok(sig.encode().to_vec())
         }
 
-        fn verify(&self, pk: &[u8], msg: &[u8], sig: &[u8]) -> Result<bool, Error> {
+        fn verify(&self, pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
             let Ok(pk) = EncodedVerifyingKey::<P>::try_from(pk) else {
-                return Ok(false);
+                return false;
             };
             let Some(sig) = EncodedSignature::<P>::try_from(sig)
                 .ok()
                 .and_then(|s| Signature::<P>::decode(&s))
             else {
-                return Ok(false);
+                return false;
             };
-            Ok(VerifyingKey::<P>::decode(&pk).verify_with_context(msg, b"", &sig))
+            VerifyingKey::<P>::decode(&pk).verify_with_context(msg, b"", &sig)
         }
     }
 }
@@ -162,14 +157,14 @@ mod slhdsa {
             Ok(sig.to_bytes().to_vec())
         }
 
-        fn verify(&self, pk: &[u8], msg: &[u8], sig: &[u8]) -> Result<bool, Error> {
+        fn verify(&self, pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
             let (Ok(pk), Ok(sig)) = (
                 VerifyingKey::<P>::try_from(pk),
                 Signature::<P>::try_from(sig),
             ) else {
-                return Ok(false);
+                return false;
             };
-            Ok(pk.try_verify_with_context(msg, b"", &sig).is_ok())
+            pk.try_verify_with_context(msg, b"", &sig).is_ok()
         }
     }
 }
@@ -215,11 +210,11 @@ mod falcon {
             Ok(sig)
         }
 
-        fn verify(&self, pk: &[u8], msg: &[u8], sig: &[u8]) -> Result<bool, Error> {
+        fn verify(&self, pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
             let Some(vk) = VerifyingKeyStandard::decode(pk) else {
-                return Ok(false);
+                return false;
             };
-            Ok(vk.verify_falcon(FalconProfile::PqClean, sig, msg))
+            vk.verify_falcon(FalconProfile::PqClean, sig, msg)
         }
     }
 }
@@ -236,7 +231,7 @@ impl SignatureBackend for RustCryptoBackend {
         ops(scheme).sign(sk, msg)
     }
 
-    fn verify(&self, scheme: SchemeId, pk: &[u8], msg: &[u8], sig: &[u8]) -> Result<bool, Error> {
+    fn verify(&self, scheme: SchemeId, pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
         ops(scheme).verify(pk, msg, sig)
     }
 }
@@ -274,11 +269,8 @@ mod tests {
             }
             let sig = b.sign(s, &kp.secret_key, b"msg").unwrap();
             assert!(sig.len() <= s.max_signature_len(), "{s:?}");
-            assert!(b.verify(s, &kp.public_key, b"msg", &sig).unwrap(), "{s:?}");
-            assert!(
-                !b.verify(s, &kp.public_key, b"other", &sig).unwrap(),
-                "{s:?}"
-            );
+            assert!(b.verify(s, &kp.public_key, b"msg", &sig), "{s:?}");
+            assert!(!b.verify(s, &kp.public_key, b"other", &sig), "{s:?}");
         }
     }
 }

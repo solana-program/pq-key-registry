@@ -109,7 +109,7 @@ pub fn checked_commitment(
             });
         }
         let sig = backend.sign(scheme, &kp.secret_key, SELF_CHECK_MESSAGE)?;
-        if !backend.verify(scheme, &kp.public_key, SELF_CHECK_MESSAGE, &sig)? {
+        if !backend.verify(scheme, &kp.public_key, SELF_CHECK_MESSAGE, &sig) {
             return Err(Error::SelfCheckFailed {
                 scheme,
                 key_index: k,
@@ -166,8 +166,8 @@ mod tests {
         fn sign(&self, _: SchemeId, sk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error> {
             Ok(h(&[&h(&[b"pk", sk]), msg]).to_vec())
         }
-        fn verify(&self, _: SchemeId, pk: &[u8], msg: &[u8], sig: &[u8]) -> Result<bool, Error> {
-            Ok(h(&[&pk[..32.min(pk.len())], msg]).as_slice() == sig)
+        fn verify(&self, _: SchemeId, pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+            h(&[&pk[..32.min(pk.len())], msg]).as_slice() == sig
         }
     }
 

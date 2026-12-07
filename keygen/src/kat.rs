@@ -121,12 +121,12 @@ pub fn check(backend: &impl SignatureBackend, schemes: &[SchemeId]) -> Result<()
         let pk = signer_pk.expect("fixture has the signer's key");
         let msg = unhex(&set.signature.message);
         let sig = unhex(&set.signature.signature);
-        if !backend.verify(s, &pk, &msg, &sig)? {
+        if !backend.verify(s, &pk, &msg, &sig) {
             return Err(fail(format!("{s:?}: rejects the round-3 KAT signature")));
         }
         let mut other = msg.clone();
         other.push(0);
-        if backend.verify(s, &pk, &other, &sig)? {
+        if backend.verify(s, &pk, &other, &sig) {
             return Err(fail(format!(
                 "{s:?}: accepts a signature on another message"
             )));
@@ -167,7 +167,7 @@ mod tests {
         fn sign(&self, s: SchemeId, sk: &[u8], m: &[u8]) -> Result<Vec<u8>, Error> {
             RustCryptoBackend.sign(s, sk, m)
         }
-        fn verify(&self, s: SchemeId, pk: &[u8], m: &[u8], sig: &[u8]) -> Result<bool, Error> {
+        fn verify(&self, s: SchemeId, pk: &[u8], m: &[u8], sig: &[u8]) -> bool {
             RustCryptoBackend.verify(s, pk, m, sig)
         }
     }
