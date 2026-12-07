@@ -55,7 +55,7 @@ pub struct KeyFile {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct KeyEntry {
     pub scheme_id: String,
-    /// Informational; `scheme_id` is authoritative.
+    /// The scheme's name ([`SchemeId::name`]); must match `scheme_id`.
     pub scheme: String,
     pub key_index: u16,
     pub public_key: String,
@@ -119,8 +119,8 @@ impl KeyFile {
     }
 
     /// Checks the file without any secret: the format tag and wallet, that
-    /// the keys are exactly the key set in canonical order with the right
-    /// lengths, and that `root` is the root built from them with every other
+    /// the keys are exactly the key set in canonical order, correctly
+    /// labeled and with the right lengths, and that `root` is the root built from them with every other
     /// leaf empty.
     pub fn verify(&self) -> Result<(), Error> {
         if self.format != KEY_FILE_FORMAT {
@@ -138,7 +138,10 @@ impl KeyFile {
         let mut leaves = vec![EMPTY_LEAF; NUM_LEAVES];
         for (entry, (leaf_index, scheme, key_index)) in self.keys.iter().zip(key_set.leaves()) {
             let at = format!("{} key {key_index}", scheme.name());
-            if entry.scheme_id != scheme.to_string() || entry.key_index != key_index {
+            if entry.scheme_id != scheme.to_string()
+                || entry.scheme != scheme.name()
+                || entry.key_index != key_index
+            {
                 return Err(bad(format!("entry for {at} is out of order or mislabeled")));
             }
             let pk = BASE64
@@ -188,11 +191,15 @@ mod tests {
         assert_eq!(parsed.root().unwrap(), c.root());
         assert!(parsed.entry(SchemeId::SlhDsaSha2_128s, 2).is_some());
 
-        // A changed public key, order, count, root or wallet is rejected.
+        // A changed public key, label, order, count, root or wallet is
+        // rejected.
         let mut t = file.clone();
         let mut pk = c.keys[1].public_key.clone();
         pk[0] ^= 1;
         t.keys[1].public_key = encode_base64(&pk);
+        assert!(t.verify().is_err());
+        let mut t = file.clone();
+        t.keys[0].scheme = SchemeId::MlDsa65.name().into();
         assert!(t.verify().is_err());
         let mut t = file.clone();
         t.keys.swap(0, 1);

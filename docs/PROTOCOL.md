@@ -363,7 +363,8 @@ A key file is valid when its keys are exactly the key set in canonical
 order, every public key has the right length, and `root` equals the root
 built from `wallet`, `keySet` and those public keys, with every other leaf
 empty. Proofs are not stored: they follow from the listed keys. `scheme` is
-informational; `schemeId` is authoritative. Field names are camelCase.
+the name of the scheme `schemeId` names (`MlDsa44`, `FnDsaR3_512`, ...),
+for people reading the file, and must match it. Field names are camelCase.
 Unknown fields are rejected.
 
 `wallet` is required: the address the root is registered for. The root
