@@ -200,9 +200,10 @@ mod falcon {
         }
 
         fn sign(&self, secret_key: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error> {
-            let mut sk =
-                SigningKeyStandard::decode(secret_key).ok_or_else(|| bad("Falcon secret key"))?;
-            let mut sig = vec![0u8; size(signature_size(sk.get_logn()))?];
+            let mut sk = SigningKeyStandard::decode(secret_key)
+                .filter(|sk| sk.get_logn() == self.0)
+                .ok_or_else(|| bad("Falcon secret key"))?;
+            let mut sig = vec![0u8; size(signature_size(self.0))?];
             let len = sk
                 .sign_falcon(&mut OsRng, FalconProfile::PqClean, msg, &mut sig)
                 .map_err(|_| bad("Falcon signing failed"))?;
@@ -211,6 +212,11 @@ mod falcon {
         }
 
         fn verify(&self, pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+            // `VerifyingKeyStandard` decodes both degrees: refuse a key of the
+            // other parameter set by its length, as ML-DSA and SLH-DSA do.
+            if vrfy_key_size(self.0) != Ok(pk.len()) {
+                return false;
+            }
             let Some(vk) = VerifyingKeyStandard::decode(pk) else {
                 return false;
             };
@@ -272,5 +278,16 @@ mod tests {
             assert!(b.verify(s, &kp.public_key, b"msg", &sig), "{s:?}");
             assert!(!b.verify(s, &kp.public_key, b"other", &sig), "{s:?}");
         }
+    }
+
+    #[test]
+    fn falcon_refuses_keys_of_the_other_degree() {
+        let b = RustCryptoBackend;
+        let (s512, s1024) = (SchemeId::FnDsaR3_512, SchemeId::FnDsaR3_1024);
+        let kp = b.keypair_from_seed(s1024, &[7; 48]).unwrap();
+        let sig = b.sign(s1024, &kp.secret_key, b"msg").unwrap();
+        assert!(b.verify(s1024, &kp.public_key, b"msg", &sig));
+        assert!(!b.verify(s512, &kp.public_key, b"msg", &sig));
+        assert!(b.sign(s512, &kp.secret_key, b"msg").is_err());
     }
 }
