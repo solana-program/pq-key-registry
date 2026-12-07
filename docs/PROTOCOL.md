@@ -73,8 +73,8 @@ is specified. The signature sizes below are for estimates only.
 | `0x0101` | ML-DSA-44 | 1312 | 2420 | 32 |
 | `0x0102` | ML-DSA-65 | 1952 | 3309 | 32 |
 | `0x0103` | ML-DSA-87 | 2592 | 4627 | 32 |
-| `0x0201` | FN-DSA-R3-512 | 897 | 666 | 32 |
-| `0x0202` | FN-DSA-R3-1024 | 1793 | 1280 | 32 |
+| `0x0201` | FN-DSA-R3-512 | 897 | 666 | 48 |
+| `0x0202` | FN-DSA-R3-1024 | 1793 | 1280 | 48 |
 | `0x0301` | SLH-DSA-SHA2-128s | 32 | 7856 | 48 |
 | `0x0302` | SLH-DSA-SHAKE-128s | 32 | 7856 | 48 |
 | `0x0303` | SLH-DSA-SHA2-192s | 48 | 16224 | 72 |
@@ -82,8 +82,8 @@ is specified. The signature sizes below are for estimates only.
 | `0x0305` | SLH-DSA-SHA2-256s | 64 | 29792 | 96 |
 | `0x0306` | SLH-DSA-SHAKE-256s | 64 | 29792 | 96 |
 
-FN-DSA-R3 signature sizes are those of `fn-dsa` 0.4.0, which pads every
-signature to a fixed length.
+FN-DSA-R3 signature sizes are those of round-3 Falcon's padded format; its
+compressed format is variable-length, up to 752 and 1462 bytes.
 
 The keygen seed is the only input to the scheme's deterministic key
 generation:
@@ -92,25 +92,22 @@ generation:
   to `ML-DSA.KeyGen_internal(ξ)`.
 - **SLH-DSA** (FIPS 205): the `3n`-byte seed is split into three `n`-byte
   inputs and passed to `slh_keygen_internal(SK.seed, SK.prf, PK.seed)`.
-- **FN-DSA-R3**: Falcon as the `fn-dsa` 0.4.0 crate implements it. That
-  crate tracks FN-DSA (FIPS 206), which is not final, so FN-DSA-R3 is
-  defined by that version, not by a standard:
-  - Keygen: `fn-dsa` 0.4.0's keygen with the 32-byte seed as its only
-    randomness.
-  - Public key encoding: round-3 Falcon, a header byte `0x00 + logn`
-    followed by `h` packed at 14 bits per coefficient.
+- **FN-DSA-R3**: Falcon as submitted to the third round of the NIST PQC
+  process (Falcon v1.2), defined by the reference implementation in that
+  submission. The round-3 specification does not say how a seed drives key
+  generation, so this spec fixes only that step and defers to the reference
+  code for the rest:
+  - Keygen: the 48-byte seed initializes the reference's SHAKE256 PRNG
+    (`shake256_init`, then `shake256_inject(seed)`, then `shake256_flip`),
+    which is then the only randomness passed to the reference keygen, with
+    `logn = 9` for FN-DSA-R3-512 and `logn = 10` for FN-DSA-R3-1024. This is
+    exactly what the reference's NIST API `crypto_sign_keypair` does with
+    the 48 bytes it draws from `randombytes`.
+  - Public key encoding: a header byte `0x00 + logn` followed by `h` packed
+    at 14 bits per coefficient.
 
-  If final FIPS 206 differs in either, it gets new IDs (`0x0211..`), and
-  `0x0201`/`0x0202` keep meaning what they mean today.
-
-  **TODO:** no existing spec says how a 32-byte seed drives Falcon keygen,
-  so FN-DSA-R3 keygen is to be written out in its own document under
-  `docs/`: the seed-to-PRNG step, the sampling of `f` and `g`, and every
-  condition on which keygen rejects them and retries, including any NTRU
-  solve failure that is a limit of `fn-dsa`'s solver rather than of the
-  math. (`h = g/f mod q` does not depend on `F` and `G`, so nothing else is
-  needed.) Until then, `fn-dsa` 0.4.0 is the definition and the known answers
-  below are the only check on another implementation.
+  Final FIPS 206 gets its own IDs (`0x0211..`), whether or not it matches;
+  `0x0201`/`0x0202` keep meaning round-3 Falcon.
 
 ### Known answers
 
@@ -119,7 +116,12 @@ keygen must reproduce these vectors ([`keygen/kat/`](../keygen/kat))
 unchanged:
 
 - ML-DSA and SLH-DSA: NIST ACVP keyGen vectors, two per parameter set.
-- FN-DSA-R3: `SHA-256(pk)` for a fixed seed, from `fn-dsa` 0.4.0.
+- FN-DSA-R3: the key pairs of the round-3 submission's KAT files, all of
+  them, for both parameter sets. Each KAT entry's `seed` initializes the NIST
+  AES-256-CTR DRBG (`randombytes_init`), and the first 48 bytes that DRBG
+  outputs are the keygen seed above. The registry commits only to public
+  keys, but matching the full key pair shows the implementation follows the
+  reference.
 
 ## Key derivation
 
