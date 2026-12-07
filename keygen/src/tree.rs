@@ -131,42 +131,9 @@ pub fn checked_commitment(
 #[cfg(test)]
 mod tests {
     use {
-        super::*,
-        crate::backend::KeyPair,
-        sha2::{Digest, Sha256},
+        super::*, crate::test_util::MockBackend,
         solana_pq_key_registry_interface::merkle::verify_key,
-        zeroize::Zeroizing,
     };
-
-    /// Insecure stand-in so tree/self-check logic can be tested without a
-    /// real PQ backend. pk = H("pk"||seed) padded to length; sig = H(sk||msg).
-    struct MockBackend;
-
-    fn h(parts: &[&[u8]]) -> [u8; 32] {
-        let mut d = Sha256::new();
-        for p in parts {
-            d.update(p);
-        }
-        d.finalize().into()
-    }
-
-    impl SignatureBackend for MockBackend {
-        fn keypair_from_seed(&self, scheme: SchemeId, seed: &[u8]) -> Result<KeyPair, Error> {
-            let sk = h(&[b"sk", seed]).to_vec();
-            let mut pk = h(&[b"pk", &sk]).repeat(scheme.public_key_len().div_ceil(32));
-            pk.truncate(scheme.public_key_len());
-            Ok(KeyPair {
-                public_key: pk,
-                secret_key: Zeroizing::new(sk),
-            })
-        }
-        fn sign(&self, _: SchemeId, sk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error> {
-            Ok(h(&[&h(&[b"pk", sk]), msg]).to_vec())
-        }
-        fn verify(&self, _: SchemeId, pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-            h(&[&pk[..32.min(pk.len())], msg]).as_slice() == sig
-        }
-    }
 
     #[test]
     fn proofs_and_wallet_separation() {
@@ -257,63 +224,5 @@ mod tests {
                 .root(),
             c.root()
         );
-    }
-
-    #[test]
-    fn key_file_roundtrip_and_tamper_detection() {
-        use crate::keyfile::{encode_base64, KeyFile};
-        let wallet = WalletSeed::new([3; 32]);
-        let set: KeySet = "0x0101=2,0x0201=1,0x0301=3".parse().unwrap();
-        let c = checked_commitment(&MockBackend, &wallet, &set).unwrap();
-        let file = KeyFile::from_commitment(&c);
-        let json = file.to_json();
-        assert!(json.contains("\"keySet\"") && json.contains("\"publicKey\""));
-        let parsed = KeyFile::from_json(&json).unwrap();
-        assert_eq!(parsed, file);
-        assert_eq!(parsed.wallet().unwrap().to_bytes(), wallet.address());
-        assert_eq!(parsed.root().unwrap(), c.root());
-        assert!(parsed.entry(SchemeId::SlhDsaSha2_128s, 2).is_some());
-
-        // A changed public key, order, count, root or wallet is rejected.
-        let mut t = file.clone();
-        let mut pk = c.keys[1].public_key.clone();
-        pk[0] ^= 1;
-        t.keys[1].public_key = encode_base64(&pk);
-        assert!(t.verify().is_err());
-        let mut t = file.clone();
-        t.keys.swap(0, 1);
-        assert!(t.verify().is_err());
-        let mut t = file.clone();
-        t.keys.pop();
-        assert!(t.verify().is_err());
-        let mut t = file.clone();
-        t.root = encode_base64(&[1; 32]);
-        assert!(t.verify().is_err());
-        let mut t = file.clone();
-        t.wallet = "not base58".into();
-        assert!(t.verify().is_err());
-        let mut t = file.clone();
-        t.wallet = solana_pubkey::Pubkey::new_from_array([1; 32]).to_string();
-        assert!(t.verify().is_err());
-
-        // A root that commits to an extra key in an unused leaf.
-        let mut leaves = vec![EMPTY_LEAF; NUM_LEAVES];
-        for k in &c.keys {
-            leaves[k.leaf_index] = c.tree.leaf(k.leaf_index);
-        }
-        leaves[set.len()] = [9; 32];
-        let mut t = file.clone();
-        t.root = encode_base64(&root_of(
-            &wallet.address(),
-            &set,
-            &KeyTree::from_leaves(leaves),
-        ));
-        assert!(t.verify().is_err());
-
-        // Unknown fields and the wallet are checked when parsing.
-        let extra = json.replacen('{', "{\"extra\": 1,", 1);
-        assert!(KeyFile::from_json(&extra).is_err());
-        let no_wallet = json.replace(&format!("\"wallet\": \"{}\",", file.wallet), "");
-        assert!(KeyFile::from_json(&no_wallet).is_err());
     }
 }

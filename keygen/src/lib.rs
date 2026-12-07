@@ -17,6 +17,9 @@ pub mod keyfile;
 pub mod keyset;
 pub mod tree;
 
+#[cfg(test)]
+mod test_util;
+
 use solana_pq_key_registry_interface::scheme::SchemeId;
 
 #[derive(Debug)]
