@@ -21,7 +21,7 @@ use {
         kat,
         keyfile::{decode_hash, encode_base64, KeyFile},
         keyset::KeySet,
-        tree,
+        tree::{self, Commitment},
     },
     solana_pubkey::Pubkey,
     solana_signer::Signer,
@@ -107,9 +107,13 @@ struct KeyArgs {
 
 impl KeyArgs {
     /// The only way this tool produces a root: derive and self-check every
-    /// key of the wallet of `seed`. Also writes the key file if one was
-    /// requested.
-    fn checked_root(&self, seed: &WalletSeed) -> Result<Hash32, String> {
+    /// key of the wallet of `seed`. Fails first if the key file to write
+    /// exists already, so that is found before anything is sent; the caller
+    /// writes it with [`Self::write_key_file`] once the root is in use.
+    fn checked_commitment(&self, seed: &WalletSeed) -> Result<Commitment, String> {
+        if let Some(path) = self.key_file.as_ref().filter(|p| p.exists()) {
+            return Err(format!("{}: key file exists already", path.display()));
+        }
         let schemes: Vec<SchemeId> = self.keys.entries().map(|(s, _)| s).collect();
         kat::check(&RustCryptoBackend, &schemes).map_err(|e| e.to_string())?;
         eprintln!("self-checking {} keys ({})...", self.keys.len(), self.keys);
@@ -117,15 +121,25 @@ impl KeyArgs {
         let c = tree::checked_commitment(&RustCryptoBackend, seed, &self.keys)
             .map_err(|e| format!("self-check failed: {e}"))?;
         eprintln!("self-check ok ({:.2?})", start.elapsed());
-        if let Some(path) = &self.key_file {
-            let mut f =
-                fs::File::create_new(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let file = KeyFile::from_commitment(&c);
-            f.write_all(file.to_json().as_bytes())
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            eprintln!("wrote key file {}", path.display());
-        }
-        Ok(c.root())
+        Ok(c)
+    }
+
+    /// Writes the key file of `c`, if one was requested. Never overwrites.
+    fn write_key_file(&self, c: &Commitment) -> Result<(), String> {
+        let Some(path) = &self.key_file else {
+            return Ok(());
+        };
+        let io = |e: std::io::Error| {
+            format!(
+                "{}: {e}. Rebuild it with `root --key-file`.",
+                path.display()
+            )
+        };
+        let mut f = fs::File::create_new(path).map_err(io)?;
+        f.write_all(KeyFile::from_commitment(c).to_json().as_bytes())
+            .map_err(io)?;
+        eprintln!("wrote key file {}", path.display());
+        Ok(())
     }
 }
 
@@ -262,7 +276,8 @@ fn register(args: SendArgs) -> Result<(), String> {
             encode_base64(&reg.root)
         ));
     }
-    let root = args.keys.checked_root(&s.seed)?;
+    let c = args.keys.checked_commitment(&s.seed)?;
+    let root = c.root();
     println!("root:     {}", encode_base64(&root));
     println!("keys:     {}", args.keys.keys);
     let nonce = new_lock_nonce();
@@ -271,7 +286,7 @@ fn register(args: SendArgs) -> Result<(), String> {
         .client
         .create(&s.wallet, s.payer.as_ref(), root, nonce, lock)?;
     println!("registered: {sig}");
-    Ok(())
+    args.keys.write_key_file(&c)
 }
 
 fn update(args: SendArgs) -> Result<(), String> {
@@ -281,7 +296,8 @@ fn update(args: SendArgs) -> Result<(), String> {
         .fetch(&s.wallet.pubkey())?
         .ok_or("not registered; use `register`")?;
     let unlock = current_unlock(&s.seed, &current)?;
-    let root = args.keys.checked_root(&s.seed)?;
+    let c = args.keys.checked_commitment(&s.seed)?;
+    let root = c.root();
     println!("old root: {}", encode_base64(&current.root));
     println!("new root: {}", encode_base64(&root));
     println!("keys:     {}", args.keys.keys);
@@ -295,7 +311,7 @@ fn update(args: SendArgs) -> Result<(), String> {
         .update(&s.wallet, s.payer.as_ref(), root, *unlock, nonce, next_lock)
         .map_err(unlock_revealed)?;
     println!("updated: {sig}");
-    Ok(())
+    args.keys.write_key_file(&c)
 }
 
 fn run(cli: Cli) -> Result<(), String> {
@@ -317,18 +333,18 @@ fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Command::Root(args) => {
-            let seed = args.wallet.seed()?;
-            println!("{}", encode_base64(&args.checked_root(&seed)?));
-            Ok(())
+            let c = args.checked_commitment(&args.wallet.seed()?)?;
+            println!("{}", encode_base64(&c.root()));
+            args.write_key_file(&c)
         }
         Command::SelfCheck { keys, root } => {
             let expected = parse_root(&root)?;
-            let seed = keys.wallet.seed()?;
-            if keys.checked_root(&seed)? != expected {
+            let c = keys.checked_commitment(&keys.wallet.seed()?)?;
+            if c.root() != expected {
                 return Err("rebuilt root does not match expected root".into());
             }
             println!("ok");
-            Ok(())
+            keys.write_key_file(&c)
         }
         Command::Register(args) => register(args),
         Command::Update(args) => update(args),
