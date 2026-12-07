@@ -395,7 +395,8 @@ and lock. `Close` reveals the current `unlock`.
   wallet that stores a lock it cannot open loses `Update` and `Close`, and
   the root it registered stays. The program refuses only the all-zero lock,
   which, like the all-zero root, catches a client that sends an unset
-  buffer. A client derives the lock exactly as above,
+  buffer, and, in `Update`, the lock being opened, whose unlock the same
+  transaction reveals. A client derives the lock exactly as above,
   and only from the wallet seed.
 - The lock protects a root only while its unlock is secret, and an unlock is
   public from the moment its transaction is broadcast, whether or not it
@@ -461,7 +462,8 @@ The first byte is the discriminator; the remaining fields are fixed-layout.
   ```
 - **`Update`** checks that `H(tag(lock) ‖ unlock)` equals the stored lock,
   then replaces the root, nonce and lock immediately. The new root and the
-  next lock must be non-zero.
+  next lock must be non-zero, and the next lock must differ from the stored
+  one: the transaction reveals its unlock, so it would protect nothing.
 - **`Close`** checks the unlock the same way, then deletes the registry and
   sends its lamports to `destination`, which must not be the registry itself.
 
@@ -481,6 +483,7 @@ Errors are `ProgramError::Custom(code)`:
 | 5 | `InvalidDestination` | `Close` into the registry itself. |
 | 6 | `WrongUnlock` | The unlock does not hash to the stored lock. |
 | 7 | `ZeroLock` | The lock to store is all zeros. |
+| 8 | `LockReused` | `Update` would store the lock it opens. |
 
 Compute units, measured under Mollusk before the update lock was added:
 `Create` about 6,000 (most of it the PDA bump search and the System Program

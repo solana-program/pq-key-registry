@@ -326,6 +326,23 @@ fn update_and_close_check_ownership() {
     );
     assert_eq!(r.program_result, custom(RegistryError::ZeroLock));
 
+    // The lock being opened, whose unlock this Update reveals.
+    let r = env.mollusk.process_instruction(
+        &instruction::update(
+            &env.program_id,
+            &env.wallet,
+            [9; 32],
+            UNLOCK_0,
+            NONCE_0,
+            lock_of(&UNLOCK_0),
+        ),
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, acct.clone()),
+        ],
+    );
+    assert_eq!(r.program_result, custom(RegistryError::LockReused));
+
     // Closing into the registry itself.
     let r = env.mollusk.process_instruction(
         &env.close_ix(env.wallet, env.registry, UNLOCK_0),

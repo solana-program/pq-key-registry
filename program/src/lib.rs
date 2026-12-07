@@ -207,6 +207,11 @@ fn process_update(
     if *next_lock == ZERO_LOCK {
         return Err(err(RegistryError::ZeroLock));
     }
+    // This transaction makes `unlock` public, so its lock no longer protects
+    // anything.
+    if *next_lock == reg.lock {
+        return Err(err(RegistryError::LockReused));
+    }
     reg.root = *new_root;
     reg.lock_nonce = *next_lock_nonce;
     reg.lock = *next_lock;

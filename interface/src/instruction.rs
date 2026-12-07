@@ -29,7 +29,8 @@ pub enum RegistryInstruction {
 
     /// `[1, new_root:[32], unlock:[32], next_lock_nonce:[16], next_lock:[32]]`.
     /// Checks `unlock` against the stored lock, then replaces the root and
-    /// the lock, both non-zero, immediately.
+    /// the lock, both non-zero, immediately. The next lock must differ from
+    /// the one `unlock` opens.
     ///
     /// Accounts: `[s] wallet`, `[w] registry`.
     Update {

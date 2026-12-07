@@ -19,10 +19,12 @@ pub enum RegistryError {
     WrongUnlock = 6,
     /// The lock to store is the zero lock.
     ZeroLock = 7,
+    /// `Update` would store the lock it opens, whose unlock it reveals.
+    LockReused = 8,
 }
 
 impl RegistryError {
-    pub const ALL: [RegistryError; 8] = [
+    pub const ALL: [RegistryError; 9] = [
         RegistryError::InvalidRegistryAddress,
         RegistryError::AlreadyInitialized,
         RegistryError::Uninitialized,
@@ -31,6 +33,7 @@ impl RegistryError {
         RegistryError::InvalidDestination,
         RegistryError::WrongUnlock,
         RegistryError::ZeroLock,
+        RegistryError::LockReused,
     ];
 
     /// The error for a `ProgramError::Custom` code, if it is one of ours.
