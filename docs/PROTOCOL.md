@@ -486,10 +486,9 @@ Errors are `ProgramError::Custom(code)`:
 | 7 | `ZeroLock` | The lock to store is all zeros. |
 | 8 | `LockReused` | `Update` would store the lock it opens. |
 
-Compute units, measured under Mollusk before the update lock was added:
-`Create` about 6,000 (most of it the PDA bump search and the System Program
-calls), `Update` about 560, `Close` about 500. The lock adds one SHA-256 to
-`Update` and `Close`.
+Compute units, measured under Mollusk: `Create` about 6,200 (most of it the
+PDA bump search and the System Program CPI), `Update` about 970, `Close`
+about 840 (each including the PDA re-derivation and the lock's SHA-256).
 
 ## Lifecycle and Q-day
 
