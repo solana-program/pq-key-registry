@@ -81,6 +81,11 @@ impl WalletArgs {
         let path = DerivationPath::new_bip44(Some(self.account_index), Some(0));
         keypair_from_seed_and_derivation_path(&seed[..], Some(path)).map_err(|e| e.to_string())
     }
+
+    /// The wallet's seed, for commands that need no signer.
+    fn seed(&self) -> Result<WalletSeed, String> {
+        Ok(WalletSeed::from_keypair(&self.keypair()?))
+    }
 }
 
 /// Which keys to derive, and for which wallet.
@@ -102,14 +107,14 @@ struct KeyArgs {
 
 impl KeyArgs {
     /// The only way this tool produces a root: derive and self-check every
-    /// key of `wallet`. Also writes the key file if one was requested.
-    fn checked_root(&self, wallet: &Keypair) -> Result<Hash32, String> {
-        let seed = WalletSeed::from_keypair(wallet);
+    /// key of the wallet of `seed`. Also writes the key file if one was
+    /// requested.
+    fn checked_root(&self, seed: &WalletSeed) -> Result<Hash32, String> {
         let schemes: Vec<SchemeId> = self.keys.entries().map(|(s, _)| s).collect();
         kat::check(&RustCryptoBackend, &schemes).map_err(|e| e.to_string())?;
         eprintln!("self-checking {} keys ({})...", self.keys.len(), self.keys);
         let start = Instant::now();
-        let c = tree::checked_commitment(&RustCryptoBackend, &seed, &self.keys)
+        let c = tree::checked_commitment(&RustCryptoBackend, seed, &self.keys)
             .map_err(|e| format!("self-check failed: {e}"))?;
         eprintln!("self-check ok ({:.2?})", start.elapsed());
         if let Some(path) = &self.key_file {
@@ -128,6 +133,8 @@ impl KeyArgs {
 struct Session {
     client: Client,
     wallet: Keypair,
+    /// The seed of `wallet`.
+    seed: WalletSeed,
     payer: Option<Keypair>,
 }
 
@@ -141,6 +148,7 @@ impl Session {
         println!("registry: {}", client.registry_address(&wallet.pubkey()));
         Ok(Self {
             client,
+            seed: WalletSeed::from_keypair(&wallet),
             wallet,
             payer,
         })
@@ -230,8 +238,8 @@ fn read_key_file(path: &PathBuf) -> Result<KeyFile, String> {
 }
 
 /// The unlock of `reg`'s current lock, checked before anything is sent.
-fn current_unlock(wallet: &Keypair, reg: &Registry) -> Result<Zeroizing<Hash32>, String> {
-    let unlock = WalletSeed::from_keypair(wallet).unlock(&reg.lock_nonce);
+fn current_unlock(seed: &WalletSeed, reg: &Registry) -> Result<Zeroizing<Hash32>, String> {
+    let unlock = seed.unlock(&reg.lock_nonce);
     if lock_of(&unlock) != reg.lock {
         return Err("the registered update lock does not open with this wallet's seed".into());
     }
@@ -254,11 +262,11 @@ fn register(args: SendArgs) -> Result<(), String> {
             encode_base64(&reg.root)
         ));
     }
-    let root = args.keys.checked_root(&s.wallet)?;
+    let root = args.keys.checked_root(&s.seed)?;
     println!("root:     {}", encode_base64(&root));
     println!("keys:     {}", args.keys.keys);
     let nonce = new_lock_nonce();
-    let lock = WalletSeed::from_keypair(&s.wallet).lock(&nonce);
+    let lock = s.seed.lock(&nonce);
     let sig = s
         .client
         .create(&s.wallet, s.payer.as_ref(), root, nonce, lock)?;
@@ -272,8 +280,8 @@ fn update(args: SendArgs) -> Result<(), String> {
         .client
         .fetch(&s.wallet.pubkey())?
         .ok_or("not registered; use `register`")?;
-    let unlock = current_unlock(&s.wallet, &current)?;
-    let root = args.keys.checked_root(&s.wallet)?;
+    let unlock = current_unlock(&s.seed, &current)?;
+    let root = args.keys.checked_root(&s.seed)?;
     println!("old root: {}", encode_base64(&current.root));
     println!("new root: {}", encode_base64(&root));
     println!("keys:     {}", args.keys.keys);
@@ -281,7 +289,7 @@ fn update(args: SendArgs) -> Result<(), String> {
         println!("root unchanged; rotating the update lock");
     }
     let nonce = new_lock_nonce();
-    let next_lock = WalletSeed::from_keypair(&s.wallet).lock(&nonce);
+    let next_lock = s.seed.lock(&nonce);
     let sig = s
         .client
         .update(&s.wallet, s.payer.as_ref(), root, *unlock, nonce, next_lock)
@@ -309,14 +317,14 @@ fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Command::Root(args) => {
-            let wallet = args.wallet.keypair()?;
-            println!("{}", encode_base64(&args.checked_root(&wallet)?));
+            let seed = args.wallet.seed()?;
+            println!("{}", encode_base64(&args.checked_root(&seed)?));
             Ok(())
         }
         Command::SelfCheck { keys, root } => {
             let expected = parse_root(&root)?;
-            let wallet = keys.wallet.keypair()?;
-            if keys.checked_root(&wallet)? != expected {
+            let seed = keys.wallet.seed()?;
+            if keys.checked_root(&seed)? != expected {
                 return Err("rebuilt root does not match expected root".into());
             }
             println!("ok");
@@ -333,7 +341,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let s = Session::open(&net, &wallet, &signer)?;
             let address = s.wallet.pubkey();
             let current = s.client.fetch(&address)?.ok_or("not registered")?;
-            let unlock = current_unlock(&s.wallet, &current)?;
+            let unlock = current_unlock(&s.seed, &current)?;
             let destination = destination.unwrap_or(address);
             let sig = s
                 .client
