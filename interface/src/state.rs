@@ -64,8 +64,10 @@ impl Registry {
         Some(())
     }
 
-    pub fn is_initialized(&self) -> bool {
-        self.account_version != 0
+    /// Unpacks a registry that `Create` initialized: exactly
+    /// [`ACCOUNT_LEN`] bytes at [`ACCOUNT_VERSION`].
+    pub fn unpack_initialized(data: &[u8]) -> Option<Self> {
+        Self::unpack(data).filter(|r| r.account_version == ACCOUNT_VERSION)
     }
 }
 
@@ -85,8 +87,12 @@ mod tests {
         };
         let mut buf = [0xffu8; ACCOUNT_LEN];
         r.pack(&mut buf).unwrap();
-        assert_eq!(Registry::unpack(&buf), Some(r));
+        assert_eq!(Registry::unpack(&buf), Some(r.clone()));
+        assert_eq!(Registry::unpack_initialized(&buf), Some(r));
         assert_eq!(&buf[2..34], &[1; 32]);
         assert_eq!(Registry::unpack(&buf[..ACCOUNT_LEN - 1]), None);
+        buf[0] = 0;
+        assert!(Registry::unpack(&buf).is_some());
+        assert_eq!(Registry::unpack_initialized(&buf), None);
     }
 }

@@ -91,10 +91,8 @@ fn load(
             ProgramError::IllegalOwner
         });
     }
-    let reg = Registry::unpack(&registry.try_borrow()?).ok_or(ProgramError::InvalidAccountData)?;
-    if reg.account_version != ACCOUNT_VERSION {
-        return Err(ProgramError::InvalidAccountData);
-    }
+    let reg = Registry::unpack_initialized(&registry.try_borrow()?)
+        .ok_or(ProgramError::InvalidAccountData)?;
     if reg.wallet != wallet.address().to_bytes() {
         return Err(err(RegistryError::WalletMismatch));
     }

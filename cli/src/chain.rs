@@ -12,7 +12,7 @@ use {
         find_registry_address, instruction,
         lock::LockNonce,
         merkle::Hash32,
-        state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
+        state::{Registry, ACCOUNT_LEN},
         PROGRAM_ID,
     },
     solana_pubkey::Pubkey,
@@ -119,8 +119,8 @@ impl Client {
             // Only lamports sent to the not-yet-created PDA.
             return Ok(None);
         }
-        let reg = Registry::unpack(&account.data)
-            .filter(|r| r.account_version == ACCOUNT_VERSION && r.wallet == wallet.to_bytes())
+        let reg = Registry::unpack_initialized(&account.data)
+            .filter(|r| r.wallet == wallet.to_bytes())
             .ok_or_else(|| format!("registry account {address} is malformed"))?;
         Ok(Some(reg))
     }
