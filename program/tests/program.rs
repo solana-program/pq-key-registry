@@ -259,6 +259,22 @@ fn create_rejects_bad_input() {
         ProgramResult::Failure(ProgramError::MissingRequiredSignature)
     );
 
+    // The registry is not writable.
+    let mut ix = env.create_ix(env.wallet, [7; 32]);
+    ix.accounts[1].is_writable = false;
+    let r = env.mollusk.process_instruction(
+        &ix,
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, env.funded()),
+            keyed_account_for_system_program(),
+        ],
+    );
+    assert_eq!(
+        r.program_result,
+        ProgramResult::Failure(ProgramError::InvalidArgument)
+    );
+
     // Another account in place of the System Program.
     let not_system = Pubkey::new_unique();
     let mut ix = env.create_ix(env.wallet, [7; 32]);

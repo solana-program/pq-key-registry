@@ -136,6 +136,9 @@ fn process_create(
     if !wallet.is_signer() {
         return Err(ProgramError::MissingRequiredSignature);
     }
+    if !registry.is_writable() {
+        return Err(ProgramError::InvalidArgument);
+    }
     if *root == ZERO_ROOT {
         return Err(err(RegistryError::ZeroRoot));
     }
