@@ -21,8 +21,6 @@ use pq_key_registry_interface::scheme::SchemeId;
 
 #[derive(Debug)]
 pub enum Error {
-    /// The backend does not implement this scheme.
-    UnsupportedScheme(SchemeId),
     /// The key set specification is invalid.
     InvalidKeySet(String),
     /// Backend-specific failure.
@@ -38,7 +36,6 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::UnsupportedScheme(s) => write!(f, "unsupported scheme {}", s.name()),
             Error::InvalidKeySet(e) => write!(f, "invalid key set: {e}"),
             Error::Backend(e) => write!(f, "backend error: {e}"),
             Error::SelfCheckFailed { scheme, key_index } => {
