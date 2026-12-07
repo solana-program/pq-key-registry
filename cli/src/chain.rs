@@ -19,7 +19,6 @@ use {
     solana_rpc_client::rpc_client::RpcClient,
     solana_rpc_client_api::client_error::Error as ClientError,
     solana_signer::Signer,
-    solana_system_interface::instruction::transfer,
     solana_transaction::Transaction,
     solana_transaction_error::TransactionError,
     std::path::{Path, PathBuf},
@@ -167,18 +166,15 @@ impl Client {
             .get_balance_with_commitment(&registry, self.rpc.commitment())
             .map_err(describe)?
             .value;
-        let mut ixs = Vec::with_capacity(2);
-        if held < rent {
-            let payer_key = payer.unwrap_or(wallet).pubkey();
-            ixs.push(transfer(&payer_key, &registry, rent - held));
-        }
-        ixs.push(instruction::create(
+        let ixs = instruction::create_with_deposit(
             &self.program_id,
+            &payer.unwrap_or(wallet).pubkey(),
             &wallet.pubkey(),
+            rent.saturating_sub(held),
             root,
             lock_nonce,
             lock,
-        ));
+        );
         self.send(&ixs, wallet, payer)
     }
 

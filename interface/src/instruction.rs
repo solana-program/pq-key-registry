@@ -2,7 +2,8 @@
 //! fields. See `docs/PROTOCOL.md` for the account lists.
 //!
 //! With the `std` feature, [`create`], [`update`] and [`close`] build the
-//! complete instructions, with the account lists the program expects.
+//! complete instructions, with the account lists the program expects, and
+//! [`create_with_deposit`] adds the deposit transfer that `Create` needs.
 
 use crate::{lock::LockNonce, merkle::Hash32};
 #[cfg(feature = "std")]
@@ -152,6 +153,28 @@ pub fn create(
     )
 }
 
+/// The instructions that register `root` for `wallet`, in order: a System
+/// Program transfer of `deposit` lamports from `payer` to the registry, then
+/// [`create`]. `deposit` is what the registry still lacks of the rent-exempt
+/// minimum for [`ACCOUNT_LEN`](crate::state::ACCOUNT_LEN) bytes: lamports
+/// already at the PDA count toward it.
+#[cfg(feature = "std")]
+pub fn create_with_deposit(
+    program_id: &Pubkey,
+    payer: &Pubkey,
+    wallet: &Pubkey,
+    deposit: u64,
+    root: Hash32,
+    lock_nonce: LockNonce,
+    lock: Hash32,
+) -> [Instruction; 2] {
+    let registry = find_registry_address(program_id, wallet).0;
+    [
+        solana_system_interface::instruction::transfer(payer, &registry, deposit),
+        create(program_id, wallet, root, lock_nonce, lock),
+    ]
+}
+
 /// `Update`: opens `wallet`'s lock with `unlock`, then replaces its root with
 /// `new_root` and its lock with `next_lock`.
 #[cfg(feature = "std")]
@@ -261,5 +284,25 @@ mod tests {
         assert_eq!(RegistryInstruction::unpack(&[tag::CREATE; 82]), None);
         assert_eq!(RegistryInstruction::unpack(&[3]), None);
         assert_eq!(RegistryInstruction::unpack(&[]), None);
+    }
+
+    #[test]
+    fn create_with_deposit_funds_the_registry_first() {
+        let (program_id, payer, wallet) = (
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+        );
+        let [transfer, create_ix] =
+            create_with_deposit(&program_id, &payer, &wallet, 42, [1; 32], [2; 16], [3; 32]);
+        let registry = find_registry_address(&program_id, &wallet).0;
+        assert_eq!(
+            transfer,
+            solana_system_interface::instruction::transfer(&payer, &registry, 42)
+        );
+        assert_eq!(
+            create_ix,
+            create(&program_id, &wallet, [1; 32], [2; 16], [3; 32])
+        );
     }
 }

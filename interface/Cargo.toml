@@ -10,12 +10,17 @@ version = { workspace = true }
 default = ["std"]
 # Off-chain helpers: instruction packing and builders, PDA derivation. The
 # on-chain program only unpacks, so it builds without this.
-std = ["dep:solana-instruction", "dep:solana-pubkey"]
+std = [
+    "dep:solana-instruction",
+    "dep:solana-pubkey",
+    "dep:solana-system-interface",
+]
 
 [dependencies]
 solana-instruction = { workspace = true, optional = true }
 solana-pubkey = { workspace = true, optional = true, features = ["curve25519"] }
 solana-sha256-hasher = { workspace = true }
+solana-system-interface = { workspace = true, optional = true }
 
 [lints]
 workspace = true

@@ -2407,6 +2407,7 @@ dependencies = [
  "solana-instruction 4.0.0",
  "solana-pubkey 4.4.0",
  "solana-sha256-hasher",
+ "solana-system-interface",
 ]
 
 [[package]]
@@ -3995,7 +3996,6 @@ dependencies = [
  "solana-rpc-client",
  "solana-rpc-client-api",
  "solana-signer",
- "solana-system-interface",
  "solana-transaction",
  "solana-transaction-error",
  "zeroize",

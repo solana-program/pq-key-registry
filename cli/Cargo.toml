@@ -21,7 +21,6 @@ solana-pubkey = { workspace = true, features = ["curve25519"] }
 solana-rpc-client = { workspace = true }
 solana-rpc-client-api = { workspace = true }
 solana-signer = { workspace = true }
-solana-system-interface = { workspace = true }
 solana-transaction = { workspace = true }
 solana-transaction-error = { workspace = true }
 zeroize = { workspace = true }
