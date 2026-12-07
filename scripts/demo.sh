@@ -132,8 +132,10 @@ run "$CLI" check-key-file keys-v2.json
 
 # ── Lifecycle 3/3: Close ─────────────────────────────────────────────────
 # `Close`, signed by the wallet and revealing the current unlock, deletes
-# the PDA and sends its deposit to the wallet. The wallet is back where it started: no registered root, so
-# it could `register` again from scratch.
+# the PDA and sends its deposit to the wallet: `close` refunds the wallet by
+# default, even though the fee payer paid the deposit (`--destination`
+# picks another account). The wallet is back where it started: no
+# registered root, so it could `register` again from scratch.
 step "[Close] Delete the registry and refund the deposit to the wallet"
 run "$CLI" close "${SIGN[@]}" "${NET[@]}"
 # Expect "(not registered)".
