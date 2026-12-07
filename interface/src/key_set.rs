@@ -22,6 +22,36 @@ fn entry(e: &[u8]) -> (u16, u8) {
     (u16::from_le_bytes([e[0], e[1]]), e[2])
 }
 
+/// Why an encoding is not a canonical key set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeySetError {
+    /// No entries.
+    Empty,
+    /// The length does not match the entry count.
+    BadLength,
+    /// An entry names an unknown scheme ID.
+    UnknownScheme(u16),
+    /// A scheme repeats, or IDs are out of order.
+    NotIncreasing(SchemeId),
+    /// A scheme has a zero count.
+    ZeroCount(SchemeId),
+    /// The counts add up to more than [`NUM_LEAVES`].
+    TooManyKeys(usize),
+}
+
+impl core::fmt::Display for KeySetError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Empty => f.write_str("key set is empty"),
+            Self::BadLength => f.write_str("length does not match the entry count"),
+            Self::UnknownScheme(id) => write!(f, "unknown scheme ID 0x{id:04x}"),
+            Self::NotIncreasing(s) => write!(f, "{s} is listed twice or out of order"),
+            Self::ZeroCount(s) => write!(f, "{s} has zero keys"),
+            Self::TooManyKeys(n) => write!(f, "{n} keys exceed the tree's {NUM_LEAVES} leaves"),
+        }
+    }
+}
+
 /// A key set in its canonical encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EncodedKeySet<'a>(&'a [u8]);
@@ -30,10 +60,13 @@ impl<'a> EncodedKeySet<'a> {
     /// Accepts only the canonical encoding: at least one entry, known
     /// schemes in strictly increasing ID order, non-zero counts, and at most
     /// [`NUM_LEAVES`] keys in all.
-    pub fn parse(bytes: &'a [u8]) -> Option<Self> {
-        let (&n, entries) = bytes.split_first()?;
-        if n == 0 || entries.len() != n as usize * ENTRY_LEN {
-            return None;
+    pub fn parse(bytes: &'a [u8]) -> Result<Self, KeySetError> {
+        let (&n, entries) = bytes.split_first().ok_or(KeySetError::Empty)?;
+        if n == 0 {
+            return Err(KeySetError::Empty);
+        }
+        if entries.len() != n as usize * ENTRY_LEN {
+            return Err(KeySetError::BadLength);
         }
         let mut prev = 0u16;
         let mut total = 0usize;
@@ -41,14 +74,20 @@ impl<'a> EncodedKeySet<'a> {
         // The length check above makes every chunk a full entry.
         for e in entries.chunks(ENTRY_LEN) {
             let (id, count) = entry(e);
-            SchemeId::from_u16(id)?;
-            if id <= prev || count == 0 {
-                return None;
+            let scheme = SchemeId::from_u16(id).ok_or(KeySetError::UnknownScheme(id))?;
+            if id <= prev {
+                return Err(KeySetError::NotIncreasing(scheme));
+            }
+            if count == 0 {
+                return Err(KeySetError::ZeroCount(scheme));
             }
             prev = id;
             total += count as usize;
         }
-        (total <= NUM_LEAVES).then_some(Self(bytes))
+        if total > NUM_LEAVES {
+            return Err(KeySetError::TooManyKeys(total));
+        }
+        Ok(Self(bytes))
     }
 
     pub fn as_bytes(&self) -> &'a [u8] {
@@ -105,19 +144,20 @@ mod tests {
 
     #[test]
     fn rejects_non_canonical() {
-        for bad in [
-            &[][..],
-            &[0],
-            &[1, 1, 1],              // truncated
-            &[1, 1, 1, 1, 0],        // trailing byte
-            &[1, 1, 1, 0],           // zero count
-            &[1, 0x99, 0x99, 1],     // unknown scheme
-            &[2, 1, 2, 1, 1, 1, 1],  // out of order
-            &[2, 1, 1, 1, 1, 1, 1],  // duplicate
-            &[2, 1, 1, 30, 1, 2, 3], // 33 keys
+        use KeySetError::*;
+        for (bad, why) in [
+            (&[][..], Empty),
+            (&[0], Empty),
+            (&[1, 1, 1], BadLength),       // truncated
+            (&[1, 1, 1, 1, 0], BadLength), // trailing byte
+            (&[1, 1, 1, 0], ZeroCount(SchemeId::MlDsa44)),
+            (&[1, 0x99, 0x99, 1], UnknownScheme(0x9999)),
+            (&[2, 1, 2, 1, 1, 1, 1], NotIncreasing(SchemeId::MlDsa44)), // out of order
+            (&[2, 1, 1, 1, 1, 1, 1], NotIncreasing(SchemeId::MlDsa44)), // duplicate
+            (&[2, 1, 1, 30, 1, 2, 3], TooManyKeys(33)),
         ] {
-            assert_eq!(EncodedKeySet::parse(bad), None, "{bad:?}");
+            assert_eq!(EncodedKeySet::parse(bad), Err(why), "{bad:?}");
         }
-        assert!(EncodedKeySet::parse(&[2, 1, 1, 30, 1, 2, 2]).is_some());
+        assert!(EncodedKeySet::parse(&[2, 1, 1, 30, 1, 2, 2]).is_ok());
     }
 }

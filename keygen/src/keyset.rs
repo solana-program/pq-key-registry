@@ -101,7 +101,7 @@ impl KeySet {
             // `new` caps the total at NUM_LEAVES, so every count fits.
             out.push(*n as u8);
         }
-        debug_assert!(EncodedKeySet::parse(&out).is_some());
+        debug_assert!(EncodedKeySet::parse(&out).is_ok());
         out
     }
 
