@@ -429,3 +429,60 @@ fn update_and_close_need_the_unlock() {
     );
     assert_eq!(r.program_result, custom(RegistryError::WrongUnlock));
 }
+
+#[test]
+fn update_and_close_need_the_signature_and_accounts() {
+    let env = setup();
+    let acct = env.registered([7; 32]);
+    let dest = Pubkey::new_unique();
+    let update_accounts = [
+        (env.wallet, system_account(SOL)),
+        (env.registry, acct.clone()),
+    ];
+    let close_accounts = [
+        (env.wallet, system_account(SOL)),
+        (env.registry, acct.clone()),
+        (dest, system_account(5)),
+    ];
+    let failure = |e| ProgramResult::Failure(e);
+
+    // The wallet did not sign.
+    let mut ix = env.update_ix(env.wallet, [8; 32], UNLOCK_0);
+    ix.accounts[0].is_signer = false;
+    let r = env.mollusk.process_instruction(&ix, &update_accounts);
+    assert_eq!(
+        r.program_result,
+        failure(ProgramError::MissingRequiredSignature)
+    );
+    let mut ix = env.close_ix(env.wallet, dest, UNLOCK_0);
+    ix.accounts[0].is_signer = false;
+    let r = env.mollusk.process_instruction(&ix, &close_accounts);
+    assert_eq!(
+        r.program_result,
+        failure(ProgramError::MissingRequiredSignature)
+    );
+
+    // The registry is not writable.
+    let mut ix = env.update_ix(env.wallet, [8; 32], UNLOCK_0);
+    ix.accounts[1].is_writable = false;
+    let r = env.mollusk.process_instruction(&ix, &update_accounts);
+    assert_eq!(r.program_result, failure(ProgramError::InvalidArgument));
+
+    // Too few accounts.
+    let mut ix = env.close_ix(env.wallet, dest, UNLOCK_0);
+    ix.accounts.pop();
+    let r = env.mollusk.process_instruction(&ix, &update_accounts);
+    assert_eq!(
+        r.program_result,
+        failure(ProgramError::NotEnoughAccountKeys)
+    );
+
+    // Data that is not an instruction.
+    let mut ix = env.update_ix(env.wallet, [8; 32], UNLOCK_0);
+    ix.data.pop();
+    let r = env.mollusk.process_instruction(&ix, &update_accounts);
+    assert_eq!(
+        r.program_result,
+        failure(ProgramError::InvalidInstructionData)
+    );
+}
