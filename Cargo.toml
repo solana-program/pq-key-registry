@@ -43,9 +43,10 @@ solana-transaction-error = "4"
 
 # Post-quantum signature backends. Pinned exactly: keygen output must never
 # change, since registered roots commit to it. EXPERIMENTAL: pre-1.0 /
-# pre-release and unaudited. TODO: replace with our own implementations
-# (Falcon first); a replacement must pass `kat::check_all` unchanged.
-fn-dsa = "=0.4.0"
+# pre-release and unaudited. TODO: replace with our own implementations,
+# starting with our own Falcon wrapper in place of `tide-fn-dsa`; a
+# replacement must pass `kat::check_all` unchanged.
+tide-fn-dsa = "=0.5.0"
 ml-dsa = "=0.1.2"
 slh-dsa = "=0.2.0-rc.5"
 

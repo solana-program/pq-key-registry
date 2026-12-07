@@ -26,10 +26,9 @@ pub enum SchemeId {
     MlDsa44 = 0x0101,
     MlDsa65 = 0x0102,
     MlDsa87 = 0x0103,
-    // FN-DSA-R3: Falcon exactly as the `fn-dsa` 0.4.0 crate implements it:
-    // its seeded keygen, round-3 key and signature encodings, and its own
-    // message hashing (not round-3 compatible). See docs/PROTOCOL.md. If
-    // final FIPS 206 FN-DSA differs, it gets new IDs (0x0211..).
+    // FN-DSA-R3: Falcon as submitted to round 3 of the NIST PQC process,
+    // defined by its reference implementation; docs/PROTOCOL.md fixes how a
+    // seed drives keygen. Final FIPS 206 FN-DSA gets new IDs (0x0211..).
     FnDsaR3_512 = 0x0201,
     FnDsaR3_1024 = 0x0202,
     // SLH-DSA (FIPS 205), "small" parameter sets
@@ -115,12 +114,13 @@ impl SchemeId {
     ///   `ML-DSA.KeyGen_internal(ξ)`.
     /// - SLH-DSA: `3n` bytes, split into the inputs `SK.seed`, `SK.prf` and
     ///   `PK.seed` of FIPS 205 `slh_keygen_internal`.
-    /// - FN-DSA-R3: the 32-byte seed of `fn-dsa` 0.4.0's keygen (no
-    ///   standardized seeded keygen exists; see docs/PROTOCOL.md).
+    /// - FN-DSA-R3: 48 bytes, injected into the round-3 reference's SHAKE256
+    ///   PRNG, which is the keygen's only randomness, as in its
+    ///   `crypto_sign_keypair` (see docs/PROTOCOL.md).
     pub const fn keygen_seed_len(self) -> usize {
         match self {
             SchemeId::MlDsa44 | SchemeId::MlDsa65 | SchemeId::MlDsa87 => 32,
-            SchemeId::FnDsaR3_512 | SchemeId::FnDsaR3_1024 => 32,
+            SchemeId::FnDsaR3_512 | SchemeId::FnDsaR3_1024 => 48,
             SchemeId::SlhDsaSha2_128s | SchemeId::SlhDsaShake128s => 48,
             SchemeId::SlhDsaSha2_192s | SchemeId::SlhDsaShake192s => 72,
             SchemeId::SlhDsaSha2_256s | SchemeId::SlhDsaShake256s => 96,

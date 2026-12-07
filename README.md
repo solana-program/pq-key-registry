@@ -18,8 +18,10 @@ root, and the on-chain registry.
 
 > [!WARNING]
 > **Experimental cryptography.** The PQ signature implementations come from
-> RustCrypto (`ml-dsa`, `slh-dsa`) and `fn-dsa`. They are pre-1.0 or
-> pre-release and unaudited.
+> RustCrypto (`ml-dsa`, `slh-dsa`) and `tide-fn-dsa`. They are pre-1.0 or
+> pre-release and unaudited. FN-DSA-R3 keygen uses `tide-fn-dsa`'s Rust port
+> of the round-3 Falcon reference keygen, checked against every key pair of
+> the round-3 KAT files; we plan to replace it with our own Falcon wrapper.
 
 > [!WARNING]
 > **Demo only: secrets on the command line.** The CLI takes the mnemonic and
@@ -184,8 +186,9 @@ scripts/demo.sh                                      # end to end on a local val
 
 - A real program ID (`PROGRAM_ID` in [`interface/src/lib.rs`](interface/src/lib.rs)
   is all zeros, so `--program-id` is required).
-- Our own Falcon (FN-DSA-R3) implementation, replacing every RustCrypto PQ
-  dependency.
+- Our own Falcon (FN-DSA-R3) wrapper in place of `tide-fn-dsa`, then
+  replacing every RustCrypto PQ dependency. Each replacement must pass
+  `kat::check_all` unchanged.
 - Production secret handling: read the mnemonic and passphrase from a file,
   stdin or a prompt instead of argv, and zeroize every copy.
 

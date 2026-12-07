@@ -3,7 +3,7 @@
 use {
     crate::Error,
     pq_key_registry_interface::scheme::SchemeId,
-    rand_core::{CryptoRng, OsRng, RngCore},
+    rand_core::{OsRng, RngCore},
     zeroize::Zeroizing,
 };
 
@@ -29,31 +29,25 @@ pub trait SignatureBackend {
     ) -> Result<bool, Error>;
 }
 
-/// Pure-Rust backend: RustCrypto `ml-dsa` and `slh-dsa`, and `fn-dsa` for
-/// FN-DSA-R3.
+/// Pure-Rust backend: RustCrypto `ml-dsa` and `slh-dsa`, and `tide-fn-dsa`
+/// for FN-DSA-R3.
 ///
 /// EXPERIMENTAL: these crates are pre-1.0 or pre-release and unaudited.
-/// TODO: implement our own Falcon (FN-DSA-R3) and replace every RustCrypto PQ
-/// dependency with a backend that passes [`crate::kat::check_all`] unchanged.
-/// Crate versions are pinned exactly in `Cargo.toml`, and
-/// [`crate::kat::check`] pins their output.
+/// TODO: write our own Falcon (FN-DSA-R3) wrapper in place of `tide-fn-dsa`,
+/// then replace every RustCrypto PQ dependency, each with a backend that
+/// passes [`crate::kat::check_all`] unchanged. Crate versions are pinned
+/// exactly in `Cargo.toml`, and [`crate::kat::check`] pins their output.
 ///
 /// - ML-DSA: `KeyGen_internal(ξ)` (FIPS 204). The secret key is `ξ`.
 ///   Signatures: pure ML-DSA, empty context, deterministic variant.
 /// - SLH-DSA: `slh_keygen_internal(SK.seed, SK.prf, PK.seed)` (FIPS 205).
 ///   Signatures: pure SLH-DSA, empty context, deterministic variant.
-/// - FN-DSA-R3: `fn-dsa` 0.4.0 keygen with the 32-byte seed as its only
-///   randomness. Round-3 Falcon key and signature *encodings* (key header
-///   `0x00 + logn`, signature header `0x30 + logn`, 40-byte nonce), but
-///   `fn-dsa`'s message hashing, which round-3 Falcon verifiers reject:
-///
-///   ```text
-///   mu = SHAKE256(SHAKE256(pk)[..64] || 0x00 || 0x00 || msg)[..64]
-///   c  = HashToPoint(SHAKE256(nonce || mu)), 16-bit samples little-endian
-///   ```
-///
-///   (raw-message mode, empty context). This is what the runtime must
-///   verify for `0x0201`/`0x0202`.
+/// - FN-DSA-R3: round-3 Falcon. Keygen is `tide-fn-dsa`'s
+///   `keygen_from_seed_pqclean`, a Rust port of the reference keygen driven
+///   by `SHAKE256(seed)` exactly as the reference `crypto_sign_keypair` is,
+///   so it reproduces the round-3 KAT key pairs. Signatures: the detached
+///   PQClean format (`0x30 + logn`, 40-byte nonce, compressed `s`), with
+///   round-3 message hashing `HashToPoint(SHAKE256(nonce || msg))`.
 #[derive(Default)]
 pub struct RustCryptoBackend;
 
@@ -79,8 +73,8 @@ fn ops(scheme: SchemeId) -> &'static dyn SchemeOps {
         S::MlDsa44 => &MlDsa::<ml_dsa::MlDsa44>(P),
         S::MlDsa65 => &MlDsa::<ml_dsa::MlDsa65>(P),
         S::MlDsa87 => &MlDsa::<ml_dsa::MlDsa87>(P),
-        S::FnDsaR3_512 => &Falcon(fn_dsa::FN_DSA_LOGN_512),
-        S::FnDsaR3_1024 => &Falcon(fn_dsa::FN_DSA_LOGN_1024),
+        S::FnDsaR3_512 => &Falcon(tide_fn_dsa::FN_DSA_LOGN_512),
+        S::FnDsaR3_1024 => &Falcon(tide_fn_dsa::FN_DSA_LOGN_1024),
         S::SlhDsaSha2_128s => &SlhDsa::<Sha2_128s>(P),
         S::SlhDsaShake128s => &SlhDsa::<Shake128s>(P),
         S::SlhDsaSha2_192s => &SlhDsa::<Sha2_192s>(P),
@@ -183,60 +177,27 @@ mod slhdsa {
 mod falcon {
     use {
         super::*,
-        fn_dsa::{
-            sign_key_size, signature_size, vrfy_key_size, KeyPairGenerator,
-            KeyPairGeneratorStandard, SigningKey, SigningKeyStandard, VerifyingKey,
-            VerifyingKeyStandard, DOMAIN_NONE, HASH_ID_RAW,
+        tide_fn_dsa::{
+            sign_key_size, signature_size, vrfy_key_size, FalconProfile, KeyPairGeneratorStandard,
+            LogNError, SigningKey, SigningKeyStandard, VerifyingKey, VerifyingKeyStandard,
         },
     };
-
-    /// Hands out the bytes of a fixed seed, then refuses. `fn-dsa` keygen
-    /// draws exactly 32 bytes and derives everything else from them, so this
-    /// makes keygen a pure function of the seed. Drawing more panics rather
-    /// than silently changing the keys.
-    struct SeedRng<'a>(&'a [u8]);
-
-    impl RngCore for SeedRng<'_> {
-        fn next_u32(&mut self) -> u32 {
-            let mut b = [0u8; 4];
-            self.fill_bytes(&mut b);
-            u32::from_le_bytes(b)
-        }
-        fn next_u64(&mut self) -> u64 {
-            let mut b = [0u8; 8];
-            self.fill_bytes(&mut b);
-            u64::from_le_bytes(b)
-        }
-        fn fill_bytes(&mut self, dest: &mut [u8]) {
-            assert!(
-                dest.len() <= self.0.len(),
-                "Falcon keygen drew more than the seed"
-            );
-            let (head, rest) = self.0.split_at(dest.len());
-            dest.copy_from_slice(head);
-            self.0 = rest;
-        }
-        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-            self.fill_bytes(dest);
-            Ok(())
-        }
-    }
-
-    impl CryptoRng for SeedRng<'_> {}
 
     /// FN-DSA-R3 with degree `2^logn`.
     pub struct Falcon(pub u32);
 
+    fn size(len: Result<usize, LogNError>) -> Result<usize, Error> {
+        len.map_err(|_| bad("Falcon degree"))
+    }
+
     impl SchemeOps for Falcon {
         fn keypair(&self, seed: &[u8]) -> Result<KeyPair, Error> {
             let logn = self.0;
-            let mut sk = Zeroizing::new(vec![0u8; sign_key_size(logn)]);
-            let mut vk = vec![0u8; vrfy_key_size(logn)];
-            let mut rng = SeedRng(seed);
-            KeyPairGeneratorStandard::default().keygen(logn, &mut rng, &mut sk, &mut vk);
-            if !rng.0.is_empty() {
-                return Err(bad("Falcon keygen did not use the whole seed"));
-            }
+            let mut sk = Zeroizing::new(vec![0u8; size(sign_key_size(logn))?]);
+            let mut vk = vec![0u8; size(vrfy_key_size(logn))?];
+            KeyPairGeneratorStandard::default()
+                .keygen_from_seed_pqclean(logn, seed, &mut sk, &mut vk)
+                .map_err(|_| bad("Falcon keygen failed"))?;
             Ok(KeyPair {
                 public_key: vk,
                 secret_key: sk,
@@ -246,9 +207,11 @@ mod falcon {
         fn sign(&self, secret_key: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error> {
             let mut sk =
                 SigningKeyStandard::decode(secret_key).ok_or_else(|| bad("Falcon secret key"))?;
-            let mut sig = vec![0u8; signature_size(sk.get_logn())];
-            sk.sign(&mut OsRng, &DOMAIN_NONE, &HASH_ID_RAW, msg, &mut sig)
-                .ok_or_else(|| bad("Falcon signing failed"))?;
+            let mut sig = vec![0u8; size(signature_size(sk.get_logn()))?];
+            let len = sk
+                .sign_falcon(&mut OsRng, FalconProfile::PqClean, msg, &mut sig)
+                .map_err(|_| bad("Falcon signing failed"))?;
+            sig.truncate(len);
             Ok(sig)
         }
 
@@ -256,7 +219,7 @@ mod falcon {
             let Some(vk) = VerifyingKeyStandard::decode(pk) else {
                 return Ok(false);
             };
-            Ok(vk.verify(sig, &DOMAIN_NONE, &HASH_ID_RAW, msg))
+            Ok(vk.verify_falcon(FalconProfile::PqClean, sig, msg))
         }
     }
 }

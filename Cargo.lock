@@ -1249,57 +1249,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fn-dsa"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "13662b90285f1d8d0cf7bc600808b036a52802eeadbd9912992bc9a357fbdfd0"
-dependencies = [
- "fn-dsa-comm",
- "fn-dsa-kgen",
- "fn-dsa-sign",
- "fn-dsa-vrfy",
-]
-
-[[package]]
-name = "fn-dsa-comm"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1635e68ba9d301da36ab5fb4a78e5dc006c3b0faa8ea07f2acb986d880512579"
-dependencies = [
- "cpufeatures 0.2.17",
- "rand_core 0.6.4",
-]
-
-[[package]]
-name = "fn-dsa-kgen"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1dcea5794c0cd70a7b084851a6ab8b070c956b332d8b91760d569e5a6778218"
-dependencies = [
- "fn-dsa-comm",
- "zeroize",
-]
-
-[[package]]
-name = "fn-dsa-sign"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01a64adea5213c0f5d5f77d862b5d06b56a47dc317f19d7e3b164830c92f4693"
-dependencies = [
- "fn-dsa-comm",
- "zeroize",
-]
-
-[[package]]
-name = "fn-dsa-vrfy"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1028459ccd32c695ce0ca44ae5d59ea7046a04bc145004cc1b8aabd91d3457a7"
-dependencies = [
- "fn-dsa-comm",
-]
-
-[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2435,7 +2384,6 @@ name = "pq-key-registry-keygen"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "fn-dsa",
  "hex",
  "hkdf",
  "hmac 0.13.0",
@@ -2449,6 +2397,7 @@ dependencies = [
  "solana-keypair",
  "solana-pubkey 4.4.0",
  "solana-signer",
+ "tide-fn-dsa",
  "zeroize",
 ]
 
@@ -5265,6 +5214,60 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d050e60b33d41c19108b32cea32164033a9013fe3b46cbd4457559bfbf77afaa"
 dependencies = [
  "num_cpus",
+]
+
+[[package]]
+name = "tide-fn-dsa"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a021f0dfddd71bdbe2c918c70c96c717d92009edb378ee7f0e69294c475d827"
+dependencies = [
+ "tide-fn-dsa-comm",
+ "tide-fn-dsa-kgen",
+ "tide-fn-dsa-sign",
+ "tide-fn-dsa-vrfy",
+]
+
+[[package]]
+name = "tide-fn-dsa-comm"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f13e1de610a6c6e6ad0190419808ff7e00f701962b27df5683416c061315047c"
+dependencies = [
+ "cpufeatures 0.2.17",
+ "rand_core 0.6.4",
+ "zeroize",
+]
+
+[[package]]
+name = "tide-fn-dsa-kgen"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7b7a9ea7adc56efe7b9cb2901f1660c8ebff800ce1b0a61d4b6db01a8c5e35e"
+dependencies = [
+ "cc",
+ "sha2 0.10.9",
+ "tide-fn-dsa-comm",
+ "zeroize",
+]
+
+[[package]]
+name = "tide-fn-dsa-sign"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4622f0c3b2d86171b7722f87efd1e0d37be0ea77cf036b4807c22743738cbe9b"
+dependencies = [
+ "tide-fn-dsa-comm",
+ "zeroize",
+]
+
+[[package]]
+name = "tide-fn-dsa-vrfy"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf2cf0b5abf922b3a7e747b5a6832855e4db2b04e9357deb741ba0082724de10"
+dependencies = [
+ "tide-fn-dsa-comm",
 ]
 
 [[package]]

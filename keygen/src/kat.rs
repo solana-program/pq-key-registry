@@ -8,9 +8,10 @@
 //! schemes it uses before computing a root; the CLI does.
 //!
 //! - ML-DSA and SLH-DSA: NIST ACVP keyGen vectors (`kat/nist_acvp_keygen.json`).
-//! - FN-DSA-R3: no NIST vectors exist, so keygen is pinned by `SHA-256(pk)` for
-//!   a fixed seed, and verification by a fixed signature
-//!   (`kat/fn_dsa_r3.json`), both produced by `fn-dsa` 0.4.0.
+//! - FN-DSA-R3: every key pair of the round-3 submission's KAT files, pinned by
+//!   `SHA-256` of the public and secret key, with the keygen seed the NIST DRBG
+//!   derives from each entry's seed; and verification by one signature from
+//!   those files (`kat/fn_dsa_r3.json`).
 
 use {
     crate::{backend::SignatureBackend, Error},
@@ -38,16 +39,29 @@ struct NistVector {
 
 #[derive(Deserialize)]
 struct FnDsaFixture {
-    vectors: Vec<FnDsaVector>,
+    sets: Vec<FnDsaSet>,
 }
 
 #[derive(Deserialize)]
-struct FnDsaVector {
+struct FnDsaSet {
     scheme_id: String,
-    seed: String,
-    pk_sha256: String,
+    signature: FnDsaSignature,
+    keys: Vec<FnDsaKey>,
+}
+
+#[derive(Deserialize)]
+struct FnDsaSignature {
+    count: u32,
     message: String,
     signature: String,
+}
+
+#[derive(Deserialize)]
+struct FnDsaKey {
+    count: u32,
+    keygen_seed: String,
+    pk_sha256: String,
+    sk_sha256: String,
 }
 
 fn fail(msg: String) -> Error {
@@ -84,23 +98,35 @@ pub fn check(backend: &impl SignatureBackend, schemes: &[SchemeId]) -> Result<()
     }
 
     let fndsa: FnDsaFixture = serde_json::from_str(FN_DSA_R3).expect("FN-DSA-R3 fixture parses");
-    for v in &fndsa.vectors {
-        let s = scheme(&v.scheme_id);
+    for set in &fndsa.sets {
+        let s = scheme(&set.scheme_id);
         if !schemes.contains(&s) {
             continue;
         }
-        let kp = backend.keypair_from_seed(s, &unhex(&v.seed))?;
-        if hex::encode(Sha256::digest(&kp.public_key)) != v.pk_sha256 {
-            return Err(fail(format!("{s:?}: keygen differs from fn-dsa 0.4.0")));
+        let mut signer_pk = None;
+        for k in &set.keys {
+            let kp = backend.keypair_from_seed(s, &unhex(&k.keygen_seed))?;
+            if hex::encode(Sha256::digest(&kp.public_key)) != k.pk_sha256
+                || hex::encode(Sha256::digest(&kp.secret_key)) != k.sk_sha256
+            {
+                return Err(fail(format!(
+                    "{s:?} count {}: key pair differs from the round-3 KAT",
+                    k.count
+                )));
+            }
+            if k.count == set.signature.count {
+                signer_pk = Some(kp.public_key);
+            }
         }
-        let msg = unhex(&v.message);
-        let sig = unhex(&v.signature);
-        if !backend.verify(s, &kp.public_key, &msg, &sig)? {
-            return Err(fail(format!("{s:?}: rejects the fn-dsa 0.4.0 signature")));
+        let pk = signer_pk.expect("fixture has the signer's key");
+        let msg = unhex(&set.signature.message);
+        let sig = unhex(&set.signature.signature);
+        if !backend.verify(s, &pk, &msg, &sig)? {
+            return Err(fail(format!("{s:?}: rejects the round-3 KAT signature")));
         }
         let mut other = msg.clone();
         other.push(0);
-        if backend.verify(s, &kp.public_key, &other, &sig)? {
+        if backend.verify(s, &pk, &other, &sig)? {
             return Err(fail(format!(
                 "{s:?}: accepts a signature on another message"
             )));

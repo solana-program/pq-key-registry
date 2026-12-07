@@ -9,7 +9,6 @@ version = { workspace = true }
 [dependencies]
 base64 = { workspace = true }
 # Exact pins and the reason for them: see the root Cargo.toml.
-fn-dsa = { workspace = true }
 hex = { workspace = true }
 hkdf = { workspace = true }
 hmac = { workspace = true }
@@ -23,6 +22,7 @@ slh-dsa = { workspace = true }
 solana-keypair = { workspace = true }
 solana-pubkey = { workspace = true }
 solana-signer = { workspace = true }
+tide-fn-dsa = { workspace = true }
 zeroize = { workspace = true }
 
 [lints]
