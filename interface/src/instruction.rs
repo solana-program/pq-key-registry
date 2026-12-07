@@ -12,7 +12,7 @@ use {
     solana_pubkey::Pubkey,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RegistryInstruction {
     /// `[0, root:[32], lock_nonce:[16], lock:[32]]`. Creates the registry and
     /// stores a non-zero root and the first update lock. Moves no lamports:
