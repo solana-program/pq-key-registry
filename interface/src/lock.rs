@@ -25,6 +25,12 @@ pub const LOCK_TAG: &[u8] = b"solana-pq-key-registry/v1/lock";
 /// The nonce an unlock is derived from.
 pub type LockNonce = [u8; 16];
 
+/// The all-zero lock, which `Create` and `Update` refuse to store. No unlock
+/// is known to open it, so storing it would lose `Update` and `Close`: like
+/// [`ZERO_ROOT`](crate::merkle::ZERO_ROOT), the check catches a client that
+/// sends an unset buffer.
+pub const ZERO_LOCK: Hash32 = [0u8; 32];
+
 /// The lock that `unlock` opens.
 pub fn lock_of(unlock: &Hash32) -> Hash32 {
     hashv(&[&tag_len(LOCK_TAG), LOCK_TAG, unlock]).to_bytes()

@@ -215,6 +215,17 @@ fn create_rejects_bad_input() {
         custom(RegistryError::AlreadyInitialized)
     );
 
+    // The zero lock.
+    let r = env.mollusk.process_instruction(
+        &instruction::create(&env.program_id, &env.wallet, [7; 32], NONCE_0, [0; 32]),
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, env.funded()),
+            keyed_account_for_system_program(),
+        ],
+    );
+    assert_eq!(r.program_result, custom(RegistryError::ZeroLock));
+
     // The registry of another wallet.
     let other = Pubkey::new_unique();
     let mut ix = env.create_ix(other, [7; 32]);
@@ -297,6 +308,23 @@ fn update_and_close_check_ownership() {
         ],
     );
     assert_eq!(r.program_result, custom(RegistryError::ZeroRoot));
+
+    // Zero next lock.
+    let r = env.mollusk.process_instruction(
+        &instruction::update(
+            &env.program_id,
+            &env.wallet,
+            [9; 32],
+            UNLOCK_0,
+            NONCE_1,
+            [0; 32],
+        ),
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, acct.clone()),
+        ],
+    );
+    assert_eq!(r.program_result, custom(RegistryError::ZeroLock));
 
     // Closing into the registry itself.
     let r = env.mollusk.process_instruction(

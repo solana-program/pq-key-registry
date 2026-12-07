@@ -22,7 +22,7 @@ use {
     solana_pq_key_registry_interface::{
         error::RegistryError,
         instruction::RegistryInstruction,
-        lock::{lock_of, LockNonce},
+        lock::{lock_of, LockNonce, ZERO_LOCK},
         merkle::{Hash32, ZERO_ROOT},
         state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
         REGISTRY_SEED,
@@ -139,6 +139,9 @@ fn process_create(
     if *root == ZERO_ROOT {
         return Err(err(RegistryError::ZeroRoot));
     }
+    if *lock == ZERO_LOCK {
+        return Err(err(RegistryError::ZeroLock));
+    }
     // The runtime lets a program invoke only programs passed to it, and the
     // allocation below is a System Program CPI.
     if system_program.address() != &pinocchio_system::ID {
@@ -200,6 +203,9 @@ fn process_update(
     let mut reg = load(program_id, wallet, registry, unlock)?;
     if *new_root == ZERO_ROOT {
         return Err(err(RegistryError::ZeroRoot));
+    }
+    if *next_lock == ZERO_LOCK {
+        return Err(err(RegistryError::ZeroLock));
     }
     reg.root = *new_root;
     reg.lock_nonce = *next_lock_nonce;

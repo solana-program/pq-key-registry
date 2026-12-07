@@ -393,7 +393,9 @@ and lock. `Close` reveals the current `unlock`.
   nonce and derives the current unlock.
 - The program cannot check that the next lock was derived correctly. A
   wallet that stores a lock it cannot open loses `Update` and `Close`, and
-  the root it registered stays. A client derives the lock exactly as above,
+  the root it registered stays. The program refuses only the all-zero lock,
+  which, like the all-zero root, catches a client that sends an unset
+  buffer. A client derives the lock exactly as above,
   and only from the wallet seed.
 - The lock protects a root only while its unlock is secret, and an unlock is
   public from the moment its transaction is broadcast, whether or not it
@@ -439,7 +441,8 @@ The first byte is the discriminator; the remaining fields are fixed-layout.
 | 1 | `Update` | `new_root:[32]`, `unlock:[32]`, `next_lock_nonce:[16]`, `next_lock:[32]` | `[s] wallet`, `[w] registry` |
 | 2 | `Close` | `unlock:[32]` | `[s] wallet`, `[w] registry`, `[w] destination` |
 
-- **`Create`** stores a non-zero root and the first lock in a new registry.
+- **`Create`** stores a non-zero root and a non-zero first lock in a new
+  registry.
   It moves no lamports: the PDA must already hold at least the rent-exempt
   minimum, which the client funds with a System Program `Transfer` earlier in
   the same transaction (any account can pay). `Create` then allocates the PDA
@@ -457,8 +460,8 @@ The first byte is the discriminator; the remaining fields are fixed-layout.
   2. Registry Create           [s] wallet, [w] registry, system_program; root, lock_nonce, lock
   ```
 - **`Update`** checks that `H(tag(lock) ‖ unlock)` equals the stored lock,
-  then replaces the root, nonce and lock immediately. The new root must be
-  non-zero.
+  then replaces the root, nonce and lock immediately. The new root and the
+  next lock must be non-zero.
 - **`Close`** checks the unlock the same way, then deletes the registry and
   sends its lamports to `destination`, which must not be the registry itself.
 
@@ -477,6 +480,7 @@ Errors are `ProgramError::Custom(code)`:
 | 4 | `WalletMismatch` | The registry belongs to a different wallet. |
 | 5 | `InvalidDestination` | `Close` into the registry itself. |
 | 6 | `WrongUnlock` | The unlock does not hash to the stored lock. |
+| 7 | `ZeroLock` | The lock to store is all zeros. |
 
 Compute units, measured under Mollusk before the update lock was added:
 `Create` about 6,000 (most of it the PDA bump search and the System Program
