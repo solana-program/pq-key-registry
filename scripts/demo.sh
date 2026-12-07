@@ -12,15 +12,18 @@
 #        ▲                                                            │
 #        └──────────────────────────close─────────────────────────────┘
 #
-#   register  Create: creates the PDA, stores root v1, takes the deposit.
+#   register  Create: creates the PDA, stores root v1 and an update lock,
+#             takes the deposit.
 #   status    reads the PDA; anyone can check it, no secret needed.
-#   update    Update: overwrites the root in place (same PDA, same deposit).
-#   close     Close:  deletes the PDA and refunds the deposit.
+#   update    Update: opens the lock, overwrites the root and sets a new lock
+#             (same PDA, same deposit).
+#   close     Close:  opens the lock, deletes the PDA and refunds the deposit.
 #
 # Every state change is a transaction signed by the wallet's ed25519 key;
-# the program refuses it otherwise. The keys themselves never go on chain:
-# only the root does, and the key files written below hold the public keys
-# and Merkle proofs.
+# the program refuses it otherwise. Update and Close also reveal the lock's
+# secret, which only the wallet seed can derive. The keys themselves never go
+# on chain: only the root does, and the key files written below hold the
+# public keys.
 #
 # Needs the Solana CLI (`solana`, `solana-keygen`, `solana-test-validator`,
 # `cargo build-sbf`) on PATH. Env:
@@ -100,25 +103,27 @@ SIGN=(--mnemonic "$MNEMONIC" --fee-payer payer.json)
 
 # ── Lifecycle 1/3: Create ────────────────────────────────────────────────
 # Off-chain, the CLI derives the default key set (ML-DSA-44, FN-DSA-R3-512,
-# SLH-DSA-SHA2-128s) from the mnemonic, signs and verifies a test message
-# with every key, and builds the Merkle root. Only if that self-check passes
-# does it send `Create { root }`, signed by the wallet. The program creates
-# the 72-byte PDA (funded by the fee payer: ~0.0014 SOL, refundable) and
-# stores { wallet, root } in it. Registering again would fail: one PDA per
+# SLH-DSA-SHA2-128s) from the wallet's seed, signs and verifies a test
+# message with every key, and builds the root. Only if that self-check passes
+# does it send, in one transaction, a transfer of the deposit to the PDA
+# (from the fee payer: ~0.0017 SOL, refundable) and `Create { root, lock }`,
+# signed by the wallet. The program creates the 114-byte PDA and stores
+# { wallet, root, lock } in it. Registering again would fail: one PDA per
 # wallet.
 step "[Create] Register: self-check the default key set, then create the registry with its root"
 run "$CLI" register "${SIGN[@]}" "${NET[@]}" --key-file keys-v1.json | tee register.out
 WALLET="$(awk '/^wallet:/ {print $2}' register.out)"
 
-# Anyone can read the PDA. Comparing it with the key file (public keys and
-# proofs, no secrets) confirms the chain holds the root of those keys.
+# Anyone can read the PDA. Comparing it with the key file (public keys, no
+# secrets) confirms the chain holds the root of those keys.
 step "[Registered] Status: the registered root matches the key file (no secret needed)"
 run "$CLI" status --wallet "$WALLET" "${NET[@]}" --key-file keys-v1.json
 
 # ── Lifecycle 2/3: Update ────────────────────────────────────────────────
-# A different key set gives a different root. `Update { new_root }`, signed by
-# the same wallet, overwrites the root in the existing PDA: same address,
-# same deposit. The old root is gone, so keys-v1.json no longer matches.
+# A different key set gives a different root. `Update`, signed by the same
+# wallet, reveals the unlock of the current lock, overwrites the root and
+# sets a new lock in the existing PDA: same address, same deposit. The old
+# root is gone, so keys-v1.json no longer matches.
 step "[Update] Rotate to two keys each of ML-DSA-44 and FN-DSA-R3-512"
 run "$CLI" update "${SIGN[@]}" "${NET[@]}" --keys 0x0101=2,0x0201=2 --key-file keys-v2.json
 # The key file names its wallet, so --wallet is not needed.
@@ -126,8 +131,8 @@ run "$CLI" status "${NET[@]}" --key-file keys-v2.json
 run "$CLI" check-key-file keys-v2.json
 
 # ── Lifecycle 3/3: Close ─────────────────────────────────────────────────
-# `Close`, signed by the wallet, deletes the PDA and sends its deposit to
-# the wallet. The wallet is back where it started: no registered root, so
+# `Close`, signed by the wallet and revealing the current unlock, deletes
+# the PDA and sends its deposit to the wallet. The wallet is back where it started: no registered root, so
 # it could `register` again from scratch.
 step "[Close] Delete the registry and refund the deposit to the wallet"
 run "$CLI" close "${SIGN[@]}" "${NET[@]}"

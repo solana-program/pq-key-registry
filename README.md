@@ -4,9 +4,10 @@ Lets a Solana wallet commit, today, to a set of post-quantum (PQ) public keys,
 so that if ed25519 is ever broken the wallet can still be controlled with those
 keys.
 
-A wallet derives PQ key pairs from its existing BIP39 mnemonic, commits to
-their public keys in a Merkle root, and registers that root on chain with its
-ed25519 signature. If ed25519 falls, validators can be patched to accept a PQ
+A wallet derives PQ key pairs from its own ed25519 seed, so its existing
+backup (mnemonic or keypair file) also covers them, commits to their public
+keys in a Merkle root, and registers that root on chain with its ed25519
+signature. If ed25519 falls, validators can be patched to accept a PQ
 signature from any committed key in place of the wallet's ed25519 signature.
 This repository covers the registration side: deriving the keys, building the
 root, and the on-chain registry.
@@ -21,31 +22,33 @@ root, and the on-chain registry.
 > pre-release and unaudited.
 
 > [!WARNING]
-> **Demo only: secrets on the command line.** The CLI takes the mnemonic, the
-> BIP39 passphrase and the raw master secret as arguments. They end up in
+> **Demo only: secrets on the command line.** The CLI takes the mnemonic and
+> the BIP39 passphrase as arguments. They end up in
 > shell history and are visible to other processes. Do not use it with a
 > wallet that holds real funds.
 
 ## How it works
 
 ```text
- mnemonic ─▶ master secret ─▶ PQ key pairs ─▶ Merkle root ─▶ registry PDA [b"registry", wallet]
-            (off-chain, never leaves the wallet)            (on chain, signed with ed25519)
+ wallet seed ─▶ PQ key pairs ─▶ root (binds wallet + key set) ─▶ registry PDA [b"registry", wallet]
+          (off-chain, never leaves the wallet)                 (on chain, signed with ed25519)
 ```
 
 1. **Off-chain.** The wallet derives PQ key pairs (by default one each of
-   ML-DSA-44, FN-DSA-R3-512 and SLH-DSA-SHA2-128s) from its mnemonic,
+   ML-DSA-44, FN-DSA-R3-512 and SLH-DSA-SHA2-128s) from its ed25519 seed,
    self-checks that every key works, and commits to their public keys in a
-   Merkle root.
+   Merkle root that also binds the wallet address and the key set.
 2. **Before Q-day.** The wallet registers the root in its registry account,
-   authorized by its ed25519 signature. It can replace the root or close the
-   account at any time. The account costs a refundable deposit of about
-   0.0014 SOL.
+   authorized by its ed25519 signature, together with an update lock. It can
+   replace the root or close the account at any time, by revealing the
+   lock's secret, which only the wallet seed can derive. The account costs a
+   refundable deposit of about 0.0017 SOL.
 3. **Q-day (not this repository).** The cluster halts and restores registry
-   state from a snapshot taken before ed25519 forgeries were possible.
-   Patched validators then stop trusting ed25519 and instead accept a PQ
-   signature from any key in the wallet's registered root, with its Merkle
-   proof.
+   state from a snapshot. A forged ed25519 signature cannot open the update
+   lock, so a wallet that registered before the attack keeps its root in
+   every later snapshot. Patched validators then stop trusting ed25519 and
+   instead accept a PQ signature from any key in the wallet's registered
+   root, with its Merkle proof.
 
 The registry program cannot move funds on its own. Every program (System,
 Token, Stake, ...) decides authority by whether the wallet *signed*, and only
@@ -90,16 +93,17 @@ cargo install --path cli        # installs `solana-pq-key-registry`
 
 | Command | Secret | What it does |
 |---|---|---|
-| `register` | yes | Self-checks every key, then registers the resulting root. |
-| `update` | yes | Self-checks every key, then replaces the registered root. |
+| `register` | yes | Self-checks every key, then registers the resulting root with a fresh update lock. |
+| `update` | yes | Self-checks every key, then replaces the registered root and the update lock. With the same keys, it only rotates the lock. |
 | `close` | yes | Deletes the registry and refunds the deposit (`--destination`, default the wallet). |
 | `status` | no | Shows a wallet's registered root (`--wallet`, or the wallet named in `--key-file`). With `--key-file` or `--root`, fails unless it matches. |
 | `root` | yes | Self-checks every key and prints the root, offline. |
-| `self-check --root <HEX>` | yes | Self-checks every key and compares against a root, offline. |
-| `check-key-file <PATH>` | no | Verifies every leaf and Merkle proof in a key file, offline. |
+| `self-check --root <BASE64>` | yes | Self-checks every key and compares against a root, offline. |
+| `check-key-file <PATH>` | no | Rebuilds the root from the keys in a key file, offline. |
 | `kat` | no | Checks the signature backend against every known-answer vector. |
 | `schemes` | no | Lists scheme IDs and key and signature sizes. |
-| `new-secret` | no | Prints a random master secret, for wallets without a mnemonic. |
+
+Roots are printed and read as base64, as in key files.
 
 Example against devnet, with the program deployed at `$PROGRAM_ID`:
 
@@ -114,17 +118,19 @@ solana-pq-key-registry close    --mnemonic "$M" $NET
 
 ### Which wallet signs
 
+The PQ keys are derived from the ed25519 seed of the wallet that signs, so
+every address has its own tree.
+
 - With `--mnemonic`, the wallet is derived at `m/44'/501'/<account-index>'/0'`
-  (default index 0), the path most Solana wallets, such as Phantom, use. Its PQ
-  key tree uses the same index, so a tree is always registered for its own
-  wallet.
-- `solana-keygen new` wallets are different: they use the BIP39 seed
-  directly, without a derivation path, so `--mnemonic` alone derives a
-  different address. For those, pass the keypair file too:
-  `--keypair ~/.config/solana/id.json --mnemonic "$M"` (account index 0).
-- `--keypair` is also required with `--master-secret`.
+  (default index 0), the path most Solana wallets, such as Phantom, use.
+- With `--keypair <file>`, the wallet is that keypair. Use this for wallets
+  without a derivation path, such as those from `solana-keygen new`.
 - `--fee-payer <file>` pays the fees and the deposit, so the wallet itself
   needs no SOL.
+
+`update` and `close` reveal the secret of the current update lock. If such a
+transaction does not land, run `update` again (the same keys are fine) until
+a new lock is confirmed.
 
 ### Key sets and key files
 
@@ -132,11 +138,12 @@ solana-pq-key-registry close    --mnemonic "$M" $NET
   `--keys 0x0101=2,0x0201=2`. `solana-pq-key-registry schemes` lists the
   IDs. The default is `0x0101=1,0x0201=1,0x0301=1`. A non-default key set is
   needed to rebuild the root, so back it up.
-- `--key-file <path>` writes every committed public key with its Merkle proof
-  (no secrets), the key set and, for `register` and `update`, the wallet
-  address. It is what a wallet needs after Q-day besides the mnemonic, and it
-  is safe to share, e.g. to have someone else check it against the chain.
-  The CLI never overwrites an existing file.
+- `--key-file <path>` writes the wallet address, the key set, the root and
+  every committed public key (no secrets). It is what a wallet needs after
+  Q-day besides its seed. It lists every public key, so keep it private: the
+  keys are safest hidden until a spend needs one. `check-key-file` and
+  `status --key-file` rebuild the root from it. The CLI never overwrites an
+  existing file.
 
 There is no way to register a root computed elsewhere: `register` and
 `update` always derive and self-check the keys themselves.
@@ -145,9 +152,9 @@ There is no way to register a root computed elsewhere: `register` and
 
 | Crate | Path | Purpose |
 |---|---|---|
-| `pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, Merkle hashing, account layout, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
+| `pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, key set encoding, Merkle and root hashing, the update lock, account layout, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
 | `pq-key-registry-program` | [`program/`](program) | On-chain program (pinocchio): `Create`, `Update`, `Close`. |
-| `pq-key-registry-keygen` | [`keygen/`](keygen) | Off-chain: mnemonic → master secret → keys → self-checked Merkle tree; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
+| `pq-key-registry-keygen` | [`keygen/`](keygen) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
 | `solana-pq-key-registry` | [`cli/`](cli) | The `solana-pq-key-registry` binary. |
 
 ```sh
@@ -161,9 +168,17 @@ scripts/demo.sh                                      # end to end on a local val
 - CI runs `fmt`, `clippy -D warnings`, the tests, the known-answer tests
   through the CLI, and `cargo audit` (ignored advisories are listed with
   reasons in [`.cargo/audit.toml`](.cargo/audit.toml)).
-- The signature crates are pinned exactly, because registered roots commit
-  to their keygen output. Upgrading one, or replacing it, is only allowed if
-  [`keygen/kat/`](keygen/kat) still passes unchanged.
+- The signature crates are pinned exactly (`=x.y.z`), because registered
+  roots commit to their keygen output. Upgrading one, or replacing it, is
+  only allowed if [`keygen/kat/`](keygen/kat) still passes unchanged.
+- The pins only bind this repository's own builds, through `Cargo.lock`: a
+  crate that uses `pq-key-registry-keygen` as a library resolves its own
+  dependencies. So the known answers ship inside the library, and
+  `keygen::kat::check(backend, schemes)` checks them at run time. The CLI
+  runs it before every self-check.
+- `keygen::tree::checked_commitment` is the only API that returns a root,
+  and the CLI's `register` and `update` take no root as input, so only a
+  self-checked root can be registered.
 
 ## TODO
 
