@@ -23,7 +23,8 @@ use crate::{lock::LockNonce, merkle::Hash32};
 pub const ACCOUNT_VERSION: u8 = 1;
 pub const ACCOUNT_LEN: usize = 114;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Registry {
     pub account_version: u8,
     pub bump: u8,
@@ -32,6 +33,10 @@ pub struct Registry {
     pub lock_nonce: LockNonce,
     pub lock: Hash32,
 }
+
+// Every field is a byte or byte array, so the in-memory layout is exactly
+// the account layout.
+const _: () = assert!(core::mem::size_of::<Registry>() == ACCOUNT_LEN);
 
 impl Registry {
     pub fn unpack(data: &[u8]) -> Option<Self> {
