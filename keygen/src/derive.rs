@@ -69,7 +69,8 @@ impl WalletSeed {
     }
 
     fn hkdf(&self) -> Hkdf<Sha256> {
-        let salt = Zeroizing::new([&tag_len(SALT)[..], SALT].concat());
+        // The salt is a public constant: nothing to zeroize.
+        let salt = [&tag_len(SALT)[..], SALT].concat();
         Hkdf::<Sha256>::new(Some(&salt), &self.seed)
     }
 
