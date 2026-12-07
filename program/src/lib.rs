@@ -239,8 +239,7 @@ fn process_close(
         .checked_add(lamports)
         .ok_or(ProgramError::ArithmeticOverflow)?;
     destination.set_lamports(total);
-    registry.set_lamports(0);
-    // Zeroes the owner (back to the system program), lamports and data
-    // length; the runtime zeroes the data.
+    // Zeroes the registry's lamports, owner (back to the system program) and
+    // data length; the runtime zeroes the data.
     registry.close()
 }
