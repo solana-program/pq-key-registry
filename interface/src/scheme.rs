@@ -1,10 +1,11 @@
 //! Signature scheme identifiers and key tree dimensions.
 //!
-//! Every distinct parameter set gets its own ID. An ID fixes everything the
-//! runtime and a wallet must agree on: key generation from the seed, the
-//! public key encoding, and how signatures are computed and verified. IDs are
-//! never reused: if any of that changes, the new behavior gets a new ID (for
+//! Every distinct parameter set gets its own ID. An ID fixes how a key pair
+//! is generated from its seed and how the public key is encoded. IDs are
+//! never reused: if either changes, the new behavior gets a new ID (for
 //! example, final FIPS 206 FN-DSA will not reuse the FN-DSA-R3 IDs).
+//! Signature formats matter only to the patched runtime and are not part of
+//! the registry protocol; the sizes here are for estimates.
 
 /// Height of the key tree.
 pub const TREE_HEIGHT: usize = 5;

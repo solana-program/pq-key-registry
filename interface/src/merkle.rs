@@ -34,7 +34,9 @@ pub const ROOT_TAG: &[u8] = b"pq-key-registry/v1/root";
 /// Value of an unused leaf.
 pub const EMPTY_LEAF: Hash32 = [0u8; 32];
 
-/// Root value meaning "no keys" / revoked.
+/// The all-zero root, which `Create` and `Update` reject. It means nothing
+/// to the runtime: a real root is a hash output, so the check only catches a
+/// client that sends an unset buffer.
 pub const ZERO_ROOT: Hash32 = [0u8; 32];
 
 pub type MerkleProof = [Hash32; TREE_HEIGHT];

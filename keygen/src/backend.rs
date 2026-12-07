@@ -15,7 +15,7 @@ pub struct KeyPair {
 /// A provider of post-quantum signature schemes.
 ///
 /// `keypair_from_seed` must be a pure function of `(scheme, seed)`: the
-/// registry commits to its output, and the same master secret must reproduce
+/// registry commits to its output, and the same wallet seed must reproduce
 /// the same public keys years later, possibly on a different backend.
 pub trait SignatureBackend {
     fn keypair_from_seed(&self, scheme: SchemeId, seed: &[u8]) -> Result<KeyPair, Error>;
