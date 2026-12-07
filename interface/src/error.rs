@@ -3,27 +3,24 @@
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RegistryError {
-    /// Reserved. Returned by no handler since v1 was implemented.
-    NotImplemented = 0,
     /// The registry account does not match `[REGISTRY_SEED, wallet]`.
-    InvalidRegistryAddress = 1,
+    InvalidRegistryAddress = 0,
     /// The registry account is already initialized.
-    AlreadyInitialized = 2,
+    AlreadyInitialized = 1,
     /// The registry account is not initialized.
-    Uninitialized = 3,
+    Uninitialized = 2,
     /// The root is the zero root.
-    ZeroRoot = 4,
+    ZeroRoot = 3,
     /// The signing wallet is not the one the registry belongs to.
-    WalletMismatch = 5,
+    WalletMismatch = 4,
     /// `Close` was asked to send the lamports to the registry itself.
-    InvalidDestination = 6,
+    InvalidDestination = 5,
     /// The unlock does not hash to the registry's stored lock.
-    WrongUnlock = 7,
+    WrongUnlock = 6,
 }
 
 impl RegistryError {
-    pub const ALL: [RegistryError; 8] = [
-        RegistryError::NotImplemented,
+    pub const ALL: [RegistryError; 7] = [
         RegistryError::InvalidRegistryAddress,
         RegistryError::AlreadyInitialized,
         RegistryError::Uninitialized,

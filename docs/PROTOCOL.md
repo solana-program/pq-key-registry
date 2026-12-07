@@ -470,14 +470,13 @@ Errors are `ProgramError::Custom(code)`:
 
 | Code | Error | Meaning |
 |---|---|---|
-| 0 | `NotImplemented` | Reserved; not returned. |
-| 1 | `InvalidRegistryAddress` | The registry is not at `[b"registry", wallet]`. |
-| 2 | `AlreadyInitialized` | `Create` on a wallet that already has a registry. |
-| 3 | `Uninitialized` | `Update` or `Close` on a wallet with no registry. |
-| 4 | `ZeroRoot` | The root is all zeros. |
-| 5 | `WalletMismatch` | The registry belongs to a different wallet. |
-| 6 | `InvalidDestination` | `Close` into the registry itself. |
-| 7 | `WrongUnlock` | The unlock does not hash to the stored lock. |
+| 0 | `InvalidRegistryAddress` | The registry is not at `[b"registry", wallet]`. |
+| 1 | `AlreadyInitialized` | `Create` on a wallet that already has a registry. |
+| 2 | `Uninitialized` | `Update` or `Close` on a wallet with no registry. |
+| 3 | `ZeroRoot` | The root is all zeros. |
+| 4 | `WalletMismatch` | The registry belongs to a different wallet. |
+| 5 | `InvalidDestination` | `Close` into the registry itself. |
+| 6 | `WrongUnlock` | The unlock does not hash to the stored lock. |
 
 Compute units, measured under Mollusk before the update lock was added:
 `Create` about 6,000 (most of it the PDA bump search and the System Program
