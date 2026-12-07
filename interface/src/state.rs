@@ -8,15 +8,16 @@
 //! off  size  field
 //!   0     1  account_version  (= ACCOUNT_VERSION; 0 = uninitialized)
 //!   1     1  bump
-//!   2     6  reserved
-//!   8    32  wallet
-//!  40    32  root
+//!   2    32  wallet
+//!  34    32  root
 //! ```
+//!
+//! Every field is a byte or byte array, so there is no alignment padding.
 
 use crate::merkle::Hash32;
 
 pub const ACCOUNT_VERSION: u8 = 1;
-pub const ACCOUNT_LEN: usize = 72;
+pub const ACCOUNT_LEN: usize = 66;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Registry {
@@ -32,20 +33,19 @@ impl Registry {
         Some(Self {
             account_version: d[0],
             bump: d[1],
-            wallet: d[8..40].try_into().unwrap(),
-            root: d[40..72].try_into().unwrap(),
+            wallet: d[2..34].try_into().unwrap(),
+            root: d[34..66].try_into().unwrap(),
         })
     }
 
     /// Writes the account into `data`, which must be exactly
-    /// [`ACCOUNT_LEN`] bytes. Reserved bytes are zeroed.
+    /// [`ACCOUNT_LEN`] bytes.
     pub fn pack(&self, data: &mut [u8]) -> Option<()> {
         let d: &mut [u8; ACCOUNT_LEN] = data.try_into().ok()?;
-        d.fill(0);
         d[0] = self.account_version;
         d[1] = self.bump;
-        d[8..40].copy_from_slice(&self.wallet);
-        d[40..72].copy_from_slice(&self.root);
+        d[2..34].copy_from_slice(&self.wallet);
+        d[34..66].copy_from_slice(&self.root);
         Some(())
     }
 
@@ -69,7 +69,7 @@ mod tests {
         let mut buf = [0xffu8; ACCOUNT_LEN];
         r.pack(&mut buf).unwrap();
         assert_eq!(Registry::unpack(&buf), Some(r));
-        assert!(buf[2..8].iter().all(|b| *b == 0));
-        assert_eq!(Registry::unpack(&buf[..71]), None);
+        assert_eq!(&buf[2..34], &[1; 32]);
+        assert_eq!(Registry::unpack(&buf[..ACCOUNT_LEN - 1]), None);
     }
 }
