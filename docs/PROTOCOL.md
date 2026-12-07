@@ -443,8 +443,9 @@ The first byte is the discriminator; the remaining fields are fixed-layout.
   It moves no lamports: the PDA must already hold at least the rent-exempt
   minimum, which the client funds with a System Program `Transfer` earlier in
   the same transaction (any account can pay). `Create` then allocates the PDA
-  and assigns it to the program through System Program CPIs, signing with the
-  PDA seeds. The System Program must be in its accounts, because the runtime
+  and assigns it to the program with one System Program
+  `CreateAccountAllowPrefund` CPI, without funding, signing with the PDA
+  seeds. The System Program must be in its accounts, because the runtime
   lets a program invoke only programs passed to it; any other account there
   fails with `ProgramError::IncorrectProgramId`. Lamports already at the PDA
   count toward the deposit, so pre-funding cannot block registration. Fails

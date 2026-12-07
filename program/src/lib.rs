@@ -18,7 +18,7 @@ use {
         sysvars::{rent::Rent, Sysvar},
         AccountView, Address, ProgramResult,
     },
-    pinocchio_system::instructions::{Allocate, Assign},
+    pinocchio_system::instructions::CreateAccountAllowPrefund,
     pq_key_registry_interface::{
         error::RegistryError,
         instruction::RegistryInstruction,
@@ -119,6 +119,10 @@ fn load(
 /// Moves no lamports: the client funds the registry with a System Program
 /// transfer earlier in the transaction (any account can pay). Lamports
 /// already at the PDA count, so pre-funding cannot block registration.
+///
+/// Allocates and assigns the PDA with one System Program
+/// `CreateAccountAllowPrefund` CPI, which needs the runtime feature
+/// `create_account_allow_prefund`.
 fn process_create(
     program_id: &Address,
     accounts: &mut [AccountView],
@@ -161,14 +165,11 @@ fn process_create(
     if registry.lamports() < Rent::get()?.try_minimum_balance(ACCOUNT_LEN)? {
         return Err(ProgramError::AccountNotRentExempt);
     }
-    Allocate {
-        account: registry,
+    CreateAccountAllowPrefund {
+        to: registry,
         space: ACCOUNT_LEN as u64,
-    }
-    .invoke_signed(core::slice::from_ref(&signer))?;
-    Assign {
-        account: registry,
         owner: program_id,
+        funding: None,
     }
     .invoke_signed(&[signer])?;
 
