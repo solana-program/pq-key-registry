@@ -406,3 +406,40 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pins the whole derivation, from mnemonic to registered root, so that a
+    /// change anywhere along it (wallet path, HKDF, keygen, tree or root
+    /// hashing) fails here instead of silently changing every user's root.
+    /// The root is this implementation's own output, recorded once.
+    #[test]
+    fn mnemonic_to_root_vector() {
+        let wallet = WalletArgs {
+            keypair: None,
+            mnemonic: Some(
+                "abandon abandon abandon abandon abandon abandon abandon abandon abandon \
+                 abandon abandon about"
+                    .into(),
+            ),
+            bip39_passphrase: None,
+            account_index: 0,
+        }
+        .keypair()
+        .unwrap();
+        let seed = WalletSeed::from_keypair(&wallet);
+        let commitment =
+            tree::checked_commitment(&RustCryptoBackend, &seed, &KeySet::default()).unwrap();
+        // The well-known address of this mnemonic at m/44'/501'/0'/0'.
+        assert_eq!(
+            wallet.pubkey().to_string(),
+            "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk"
+        );
+        assert_eq!(
+            encode_base64(&commitment.root()),
+            "6N1aOfrehWgbhKtEpKh4l4RdCbKB9EuUz4fcudR44uU="
+        );
+    }
+}
