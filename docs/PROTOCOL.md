@@ -73,8 +73,8 @@ is specified. The signature sizes below are for estimates only.
 | `0x0101` | ML-DSA-44 | 1312 | 2420 | 32 |
 | `0x0102` | ML-DSA-65 | 1952 | 3309 | 32 |
 | `0x0103` | ML-DSA-87 | 2592 | 4627 | 32 |
-| `0x0201` | FN-DSA-R3-512 | 897 | 666 | 48 |
-| `0x0202` | FN-DSA-R3-1024 | 1793 | 1280 | 48 |
+| `0x0201` | FN-DSA-R3-512 | 897 | 752 | 48 |
+| `0x0202` | FN-DSA-R3-1024 | 1793 | 1462 | 48 |
 | `0x0301` | SLH-DSA-SHA2-128s | 32 | 7856 | 48 |
 | `0x0302` | SLH-DSA-SHAKE-128s | 32 | 7856 | 48 |
 | `0x0303` | SLH-DSA-SHA2-192s | 48 | 16224 | 72 |
@@ -82,8 +82,9 @@ is specified. The signature sizes below are for estimates only.
 | `0x0305` | SLH-DSA-SHA2-256s | 64 | 29792 | 96 |
 | `0x0306` | SLH-DSA-SHAKE-256s | 64 | 29792 | 96 |
 
-FN-DSA-R3 signature sizes are those of round-3 Falcon's padded format; its
-compressed format is variable-length, up to 752 and 1462 bytes.
+FN-DSA-R3 signature sizes are the maximum of round-3 Falcon's
+variable-length compressed format, which this implementation's self-check
+produces; its padded format is a fixed 666 and 1280 bytes.
 
 The keygen seed is the only input to the scheme's deterministic key
 generation:
@@ -549,7 +550,7 @@ is expected to work as follows:
   No proof of possession is needed beforehand: inclusion in the root the
   owner committed already shows the key is theirs.
 - **Spend size.** The PQ part alone is `key_set + 4 + 160 + pk + sig` bytes.
-  With the default key set (10 bytes) that is about 1.7 KB for
+  With the default key set (10 bytes) that is at most about 1.8 KB for
   FN-DSA-R3-512, 3.9 KB for ML-DSA-44 and 8.1 KB for SLH-DSA-128s, all above
   today's 1232-byte transaction limit. Raising that limit is a separate
   effort.
