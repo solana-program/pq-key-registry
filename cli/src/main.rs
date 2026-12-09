@@ -136,7 +136,12 @@ impl KeyArgs {
                 path.display()
             )
         };
-        let mut f = fs::File::create_new(path).map_err(io)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // The key file is as sensitive as a wallet backup: owner-only.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut f = options.open(path).map_err(io)?;
         f.write_all(KeyFile::from_commitment(c).to_json().as_bytes())
             .map_err(io)?;
         eprintln!("wrote key file {}", path.display());
