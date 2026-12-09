@@ -19,7 +19,7 @@
 use {
     crate::{
         key_set::EncodedKeySet,
-        scheme::{SchemeId, TREE_HEIGHT},
+        scheme::{SchemeId, NUM_LEAVES, TREE_HEIGHT},
         tag_len,
     },
     solana_sha256_hasher::hashv,
@@ -72,8 +72,16 @@ pub fn registered_root(wallet: &[u8; 32], key_set: &EncodedKeySet, tree_root: &H
     .to_bytes()
 }
 
-/// Recomputes the tree root from a leaf, its index and its sibling path.
-pub fn tree_root_from_proof(leaf: &Hash32, leaf_index: usize, proof: &MerkleProof) -> Hash32 {
+/// Recomputes the tree root from a leaf, its index and its sibling path, or
+/// `None` if `leaf_index` is not a leaf of the tree.
+pub fn tree_root_from_proof(
+    leaf: &Hash32,
+    leaf_index: usize,
+    proof: &MerkleProof,
+) -> Option<Hash32> {
+    if leaf_index >= NUM_LEAVES {
+        return None;
+    }
     let mut acc = *leaf;
     let mut idx = leaf_index;
     for sibling in proof {
@@ -84,7 +92,7 @@ pub fn tree_root_from_proof(leaf: &Hash32, leaf_index: usize, proof: &MerkleProo
         };
         idx >>= 1;
     }
-    acc
+    Some(acc)
 }
 
 /// The check the patched runtime makes before accepting a key for `wallet`:
@@ -104,7 +112,9 @@ pub fn verify_key(
         return false;
     };
     let leaf = leaf_hash(scheme, key_index, public_key_hash);
-    let tree_root = tree_root_from_proof(&leaf, leaf_index, proof);
+    let Some(tree_root) = tree_root_from_proof(&leaf, leaf_index, proof) else {
+        return false;
+    };
     registered_root(wallet, key_set, &tree_root) == *root
 }
 
@@ -128,7 +138,8 @@ mod tests {
         for sib in &proof[1..] {
             tree_root = node_hash(&tree_root, sib);
         }
-        assert_eq!(tree_root_from_proof(&l1, 1, &proof), tree_root);
+        assert_eq!(tree_root_from_proof(&l1, 1, &proof), Some(tree_root));
+        assert_eq!(tree_root_from_proof(&l1, NUM_LEAVES, &proof), None);
         let root = registered_root(&wallet, &set, &tree_root);
         assert!(verify_key(
             &root,
