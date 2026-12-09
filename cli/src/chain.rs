@@ -73,10 +73,16 @@ fn rpc_url(moniker: &str) -> &str {
     }
 }
 
-/// A readable message for a failed RPC call, naming registry errors.
-fn describe(e: ClientError) -> String {
+/// A readable message for a failed transaction of `ixs`, naming registry
+/// errors. Custom error codes are decoded only when the failing instruction
+/// belongs to the registry program: other programs' codes overlap with it.
+fn describe_send(e: ClientError, program_id: &Pubkey, ixs: &[Instruction]) -> String {
     match e.get_transaction_error() {
-        Some(TransactionError::InstructionError(_, InstructionError::Custom(code))) => {
+        Some(TransactionError::InstructionError(index, InstructionError::Custom(code)))
+            if ixs
+                .get(usize::from(index))
+                .is_some_and(|ix| ix.program_id == *program_id) =>
+        {
             match RegistryError::from_u32(code) {
                 Some(re) => format!("the registry program refused: {re:?} (code {code})"),
                 None => e.to_string(),
@@ -84,6 +90,11 @@ fn describe(e: ClientError) -> String {
         }
         _ => e.to_string(),
     }
+}
+
+/// A readable message for a failed RPC call outside a transaction.
+fn describe(e: ClientError) -> String {
+    e.to_string()
 }
 
 impl Client {
@@ -142,7 +153,7 @@ impl Client {
         self.rpc
             .send_and_confirm_transaction(&tx)
             .map(|sig| sig.to_string())
-            .map_err(describe)
+            .map_err(|e| describe_send(e, &self.program_id, ixs))
     }
 
     /// Funds the registry up to the rent-exempt minimum (lamports already at
