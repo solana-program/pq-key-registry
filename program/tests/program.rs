@@ -457,6 +457,12 @@ fn update_and_close_need_the_signature_and_accounts() {
     let r = env.mollusk.process_instruction(&ix, &update_accounts);
     assert_eq!(r.program_result, failure(ProgramError::InvalidArgument));
 
+    // The destination is not writable.
+    let mut ix = env.close_ix(env.wallet, dest, UNLOCK_0);
+    ix.accounts[2].is_writable = false;
+    let r = env.mollusk.process_instruction(&ix, &close_accounts);
+    assert_eq!(r.program_result, failure(ProgramError::InvalidArgument));
+
     // Too few accounts.
     let mut ix = env.close_ix(env.wallet, dest, UNLOCK_0);
     ix.accounts.pop();

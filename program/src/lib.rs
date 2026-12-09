@@ -230,6 +230,9 @@ fn process_close(
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     load(program_id, wallet, registry, unlock)?;
+    if !destination.is_writable() {
+        return Err(ProgramError::InvalidArgument);
+    }
     if destination.address() == registry.address() {
         return Err(err(RegistryError::InvalidDestination));
     }
