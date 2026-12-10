@@ -11,7 +11,7 @@ use {
 };
 
 /// Insecure stand-in so the tree, self-check and key file logic can be
-/// tested quickly, without a real PQ backend. pk = H("pk"||seed) padded to length; sig = H(sk||msg).
+/// tested quickly, without a real PQ backend. `pk = H("pk" || seed)` padded to length; `sig = H(sk || msg)`.
 pub struct MockBackend;
 
 fn h(parts: &[&[u8]]) -> [u8; 32] {

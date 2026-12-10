@@ -18,7 +18,8 @@ pub const NUM_LEAVES: usize = 1 << TREE_HEIGHT;
 
 /// Signature scheme identifier, encoded as a little-endian `u16`.
 ///
-/// High byte = family, low byte = parameter set. `0` is reserved for "none".
+/// The high byte is the family and the low byte is the parameter set. `0` is
+/// reserved for "none".
 #[repr(u16)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SchemeId {
@@ -115,7 +116,7 @@ impl SchemeId {
     /// - SLH-DSA: `3n` bytes, split into the inputs `SK.seed`, `SK.prf` and
     ///   `PK.seed` of FIPS 205 `slh_keygen_internal`.
     /// - FN-DSA-R3: 48 bytes, injected into the round-3 reference's SHAKE256
-    ///   PRNG, which is the keygen's only randomness, as in its
+    ///   PRNG, which is the only randomness in key generation, as in its
     ///   `crypto_sign_keypair` (see docs/PROTOCOL.md).
     pub const fn keygen_seed_len(self) -> usize {
         match self {
