@@ -42,18 +42,18 @@ All domain tags of v1:
 
 | Tag | Input to | Used for |
 |---|---|---|
-| `pq-key-registry/v1/master` | HKDF-Extract salt | PRK from the wallet seed |
-| `pq-key-registry/v1/keygen` | HKDF-Expand info | Keygen seed of each key |
-| `pq-key-registry/v1/unlock` | HKDF-Expand info | Unlock secret of the update lock |
-| `pq-key-registry/v1/lock` | `H` | Lock from its unlock secret |
-| `pq-key-registry/v1/leaf` | `H` | Tree leaf |
-| `pq-key-registry/v1/node` | `H` | Inner tree node |
-| `pq-key-registry/v1/root` | `H` | Registered root from wallet, key set and tree root |
+| `solana-pq-key-registry/v1/master` | HKDF-Extract salt | PRK from the wallet seed |
+| `solana-pq-key-registry/v1/keygen` | HKDF-Expand info | Keygen seed of each key |
+| `solana-pq-key-registry/v1/unlock` | HKDF-Expand info | Unlock secret of the update lock |
+| `solana-pq-key-registry/v1/lock` | `H` | Lock from its unlock secret |
+| `solana-pq-key-registry/v1/leaf` | `H` | Tree leaf |
+| `solana-pq-key-registry/v1/node` | `H` | Inner tree node |
+| `solana-pq-key-registry/v1/root` | `H` | Registered root from wallet, key set and tree root |
 
 Two more strings are fixed but are not tags and are never hashed with
-`tag()`: `pq-key-registry/v1/self-check`, the message signed in the
-[self-check](#self-check), and `pq-key-registry/v1/keys`, the `format` of
-the [key file](#key-file).
+`tag()`: `solana-pq-key-registry/v1/self-check`, the message signed in
+the [self-check](#self-check), and `solana-pq-key-registry/v1/keys`, the
+`format` of the [key file](#key-file).
 
 ## Signature schemes
 
@@ -73,8 +73,8 @@ is specified. The signature sizes below are for estimates only.
 | `0x0101` | ML-DSA-44 | 1312 | 2420 | 32 |
 | `0x0102` | ML-DSA-65 | 1952 | 3309 | 32 |
 | `0x0103` | ML-DSA-87 | 2592 | 4627 | 32 |
-| `0x0201` | FN-DSA-R3-512 | 897 | 666 | 48 |
-| `0x0202` | FN-DSA-R3-1024 | 1793 | 1280 | 48 |
+| `0x0201` | FN-DSA-R3-512 | 897 | 752 | 48 |
+| `0x0202` | FN-DSA-R3-1024 | 1793 | 1462 | 48 |
 | `0x0301` | SLH-DSA-SHA2-128s | 32 | 7856 | 48 |
 | `0x0302` | SLH-DSA-SHAKE-128s | 32 | 7856 | 48 |
 | `0x0303` | SLH-DSA-SHA2-192s | 48 | 16224 | 72 |
@@ -82,8 +82,9 @@ is specified. The signature sizes below are for estimates only.
 | `0x0305` | SLH-DSA-SHA2-256s | 64 | 29792 | 96 |
 | `0x0306` | SLH-DSA-SHAKE-256s | 64 | 29792 | 96 |
 
-FN-DSA-R3 signature sizes are those of round-3 Falcon's padded format; its
-compressed format is variable-length, up to 752 and 1462 bytes.
+FN-DSA-R3 signature sizes are the maximum of round-3 Falcon's
+variable-length compressed format, which this implementation's self-check
+produces; its padded format is a fixed 666 and 1280 bytes.
 
 The keygen seed is the only input to the scheme's deterministic key
 generation:
@@ -126,9 +127,9 @@ unchanged:
 ## Key derivation
 
 ```text
-PRK  = HKDF-Extract(salt = tag("pq-key-registry/v1/master"), IKM = wallet_seed)
+PRK  = HKDF-Extract(salt = tag("solana-pq-key-registry/v1/master"), IKM = wallet_seed)
 seed = HKDF-Expand(PRK,
-                   info = tag("pq-key-registry/v1/keygen") ‖ scheme_id:u16 ‖ key_index:u16,
+                   info = tag("solana-pq-key-registry/v1/keygen") ‖ scheme_id:u16 ‖ key_index:u16,
                    L    = keygen_seed_len(scheme))
 (pk, sk) = Scheme.KeyGen(seed)
 ```
@@ -165,11 +166,11 @@ HKDF uses SHA-256.
 A binary Merkle tree of fixed height 5, so it holds up to 32 keys.
 
 ```text
-leaf      = H(tag("pq-key-registry/v1/leaf") ‖ scheme_id:u16 ‖ key_index:u16 ‖ H(pk))
-node      = H(tag("pq-key-registry/v1/node") ‖ left ‖ right)
+leaf      = H(tag("solana-pq-key-registry/v1/leaf") ‖ scheme_id:u16 ‖ key_index:u16 ‖ H(pk))
+node      = H(tag("solana-pq-key-registry/v1/node") ‖ left ‖ right)
 empty     = [0; 32]                                         (unused leaves)
 tree_root = the node at level 5
-root      = H(tag("pq-key-registry/v1/root") ‖ wallet:[32] ‖ key_set ‖ tree_root)
+root      = H(tag("solana-pq-key-registry/v1/root") ‖ wallet:[32] ‖ key_set ‖ tree_root)
 ```
 
 `root` is the value registered on chain; `wallet` is the 32-byte address
@@ -318,7 +319,7 @@ must self-check every key before registering a root:
 1. Run the known-answer tests for every scheme in the key set.
 2. Derive every key in the key set.
 3. Check each public key's length against the table above.
-4. Sign `"pq-key-registry/v1/self-check"` with each key and verify it.
+4. Sign `"solana-pq-key-registry/v1/self-check"` with each key and verify it.
 5. Build the tree from those keys, and the root from the wallet, the key set
    and the tree root.
 
@@ -348,7 +349,7 @@ spend needs one.
 
 ```json
 {
-  "format": "pq-key-registry/v1/keys",
+  "format": "solana-pq-key-registry/v1/keys",
   "wallet": "<base58 address>",
   "keySet": "0x0101=1,0x0201=1,0x0301=1",
   "root": "<base64>",
@@ -362,7 +363,8 @@ A key file is valid when its keys are exactly the key set in canonical
 order, every public key has the right length, and `root` equals the root
 built from `wallet`, `keySet` and those public keys, with every other leaf
 empty. Proofs are not stored: they follow from the listed keys. `scheme` is
-informational; `schemeId` is authoritative. Field names are camelCase.
+the name of the scheme `schemeId` names (`MlDsa44`, `FnDsaR3_512`, ...),
+for people reading the file, and must match it. Field names are camelCase.
 Unknown fields are rejected.
 
 `wallet` is required: the address the root is registered for. The root
@@ -376,8 +378,8 @@ that only the holder of the wallet seed can derive. A forged ed25519
 signature alone cannot change or delete a registered root.
 
 ```text
-unlock = HKDF-Expand(PRK, info = tag("pq-key-registry/v1/unlock") ‖ lock_nonce:[16], L = 32)
-lock   = H(tag("pq-key-registry/v1/lock") ‖ unlock)
+unlock = HKDF-Expand(PRK, info = tag("solana-pq-key-registry/v1/unlock") ‖ lock_nonce:[16], L = 32)
+lock   = H(tag("solana-pq-key-registry/v1/lock") ‖ unlock)
 ```
 
 `PRK` is the one from [Key derivation](#key-derivation). The registry stores
@@ -393,7 +395,10 @@ and lock. `Close` reveals the current `unlock`.
   nonce and derives the current unlock.
 - The program cannot check that the next lock was derived correctly. A
   wallet that stores a lock it cannot open loses `Update` and `Close`, and
-  the root it registered stays. A client derives the lock exactly as above,
+  the root it registered stays. The program refuses only the all-zero lock,
+  which, like the all-zero root, catches a client that sends an unset
+  buffer, and, in `Update`, the lock being opened, whose unlock the same
+  transaction reveals. A client derives the lock exactly as above,
   and only from the wallet seed.
 - The lock protects a root only while its unlock is secret, and an unlock is
   public from the moment its transaction is broadcast, whether or not it
@@ -439,12 +444,14 @@ The first byte is the discriminator; the remaining fields are fixed-layout.
 | 1 | `Update` | `new_root:[32]`, `unlock:[32]`, `next_lock_nonce:[16]`, `next_lock:[32]` | `[s] wallet`, `[w] registry` |
 | 2 | `Close` | `unlock:[32]` | `[s] wallet`, `[w] registry`, `[w] destination` |
 
-- **`Create`** stores a non-zero root and the first lock in a new registry.
+- **`Create`** stores a non-zero root and a non-zero first lock in a new
+  registry.
   It moves no lamports: the PDA must already hold at least the rent-exempt
   minimum, which the client funds with a System Program `Transfer` earlier in
   the same transaction (any account can pay). `Create` then allocates the PDA
-  and assigns it to the program through System Program CPIs, signing with the
-  PDA seeds. The System Program must be in its accounts, because the runtime
+  and assigns it to the program with one System Program
+  `CreateAccountAllowPrefund` CPI, without funding, signing with the PDA
+  seeds. The System Program must be in its accounts, because the runtime
   lets a program invoke only programs passed to it; any other account there
   fails with `ProgramError::IncorrectProgramId`. Lamports already at the PDA
   count toward the deposit, so pre-funding cannot block registration. Fails
@@ -456,8 +463,9 @@ The first byte is the discriminator; the remaining fields are fixed-layout.
   2. Registry Create           [s] wallet, [w] registry, system_program; root, lock_nonce, lock
   ```
 - **`Update`** checks that `H(tag(lock) ‖ unlock)` equals the stored lock,
-  then replaces the root, nonce and lock immediately. The new root must be
-  non-zero.
+  then replaces the root, nonce and lock immediately. The new root and the
+  next lock must be non-zero, and the next lock must differ from the stored
+  one: the transaction reveals its unlock, so it would protect nothing.
 - **`Close`** checks the unlock the same way, then deletes the registry and
   sends its lamports to `destination`, which must not be the registry itself.
 
@@ -469,19 +477,19 @@ Errors are `ProgramError::Custom(code)`:
 
 | Code | Error | Meaning |
 |---|---|---|
-| 0 | `NotImplemented` | Reserved; not returned. |
-| 1 | `InvalidRegistryAddress` | The registry is not at `[b"registry", wallet]`. |
-| 2 | `AlreadyInitialized` | `Create` on a wallet that already has a registry. |
-| 3 | `Uninitialized` | `Update` or `Close` on a wallet with no registry. |
-| 4 | `ZeroRoot` | The root is all zeros. |
-| 5 | `WalletMismatch` | The registry belongs to a different wallet. |
-| 6 | `InvalidDestination` | `Close` into the registry itself. |
-| 7 | `WrongUnlock` | The unlock does not hash to the stored lock. |
+| 0 | `InvalidRegistryAddress` | The registry is not at `[b"registry", wallet]`. |
+| 1 | `AlreadyInitialized` | `Create` on a wallet that already has a registry. |
+| 2 | `Uninitialized` | `Update` or `Close` on a wallet with no registry. |
+| 3 | `ZeroRoot` | The root is all zeros. |
+| 4 | `WalletMismatch` | The registry belongs to a different wallet. |
+| 5 | `InvalidDestination` | `Close` into the registry itself. |
+| 6 | `WrongUnlock` | The unlock does not hash to the stored lock. |
+| 7 | `ZeroLock` | The lock to store is all zeros. |
+| 8 | `LockReused` | `Update` would store the lock it opens. |
 
-Compute units, measured under Mollusk before the update lock was added:
-`Create` about 6,000 (most of it the PDA bump search and the System Program
-calls), `Update` about 560, `Close` about 500. The lock adds one SHA-256 to
-`Update` and `Close`.
+Compute units, measured under Mollusk: `Create` about 6,200 (most of it the
+PDA bump search and the System Program CPI), `Update` about 970, `Close`
+about 840 (each including the PDA re-derivation and the lock's SHA-256).
 
 ## Lifecycle and Q-day
 
@@ -542,7 +550,7 @@ is expected to work as follows:
   No proof of possession is needed beforehand: inclusion in the root the
   owner committed already shows the key is theirs.
 - **Spend size.** The PQ part alone is `key_set + 4 + 160 + pk + sig` bytes.
-  With the default key set (10 bytes) that is about 1.7 KB for
+  With the default key set (10 bytes) that is at most about 1.8 KB for
   FN-DSA-R3-512, 3.9 KB for ML-DSA-44 and 8.1 KB for SLH-DSA-128s, all above
   today's 1232-byte transaction limit. Raising that limit is a separate
   effort.

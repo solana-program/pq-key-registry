@@ -1,0 +1,32 @@
+[package]
+name = "solana-pq-key-registry-program"
+description = "Solana program binding a wallet address to a post-quantum key commitment"
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pinocchio = { workspace = true }
+pinocchio-system = { workspace = true }
+solana-pq-key-registry-interface = { workspace = true }
+
+# Off-chain builds (tests, IDE) need a software curve check for
+# `find_program_address`; on SBF it is a syscall.
+[target.'cfg(not(any(target_os = "solana", target_arch = "bpf")))'.dependencies]
+solana-address = { workspace = true, features = ["curve25519"] }
+
+[dev-dependencies]
+# Tests run the compiled program: `cargo build-sbf` first.
+mollusk-svm = { workspace = true }
+solana-pq-key-registry-interface = { workspace = true, features = ["std"] }
+solana-account = { workspace = true }
+solana-instruction = { workspace = true }
+solana-program-error = { workspace = true }
+solana-pubkey = { workspace = true }
+
+[lints]
+workspace = true

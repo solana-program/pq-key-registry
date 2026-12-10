@@ -1,0 +1,51 @@
+#![cfg_attr(not(feature = "std"), no_std)]
+
+//! Shared definitions for the post-quantum key registry.
+//!
+//! This crate is `no_std` and builds for SBF. It is the single source of truth
+//! for everything that must agree between the on-chain program, the off-chain
+//! key derivation tooling and, eventually, the validator runtime:
+//!
+//! - [`scheme`]: signature scheme identifiers and tree dimensions.
+//! - [`key_set`]: the encoded key set the registered root commits to.
+//! - [`merkle`]: leaf/node/root hashing and key verification.
+//! - [`lock`]: the update lock that guards `Update` and `Close`.
+//! - [`state`]: the registry account layout.
+//! - [`instruction`]: instruction encoding and, with `std`, builders.
+//!
+//! See `docs/PROTOCOL.md` in the repository for the full protocol.
+
+pub mod error;
+pub mod instruction;
+pub mod key_set;
+pub mod lock;
+pub mod merkle;
+pub mod scheme;
+pub mod state;
+
+/// Program ID. Placeholder until a keypair is generated for deployment.
+pub const PROGRAM_ID: [u8; 32] = [0u8; 32];
+
+/// The length prefix of a domain tag: every tag is input to `H` and HKDF as
+/// `len(tag):u8 ‖ tag`, so no tag can be confused with a prefix of another.
+pub const fn tag_len(tag: &[u8]) -> [u8; 1] {
+    assert!(tag.len() <= u8::MAX as usize, "domain tag too long");
+    [tag.len() as u8]
+}
+
+/// Seed prefix for registry PDAs: `[REGISTRY_SEED, wallet_address]`.
+pub const REGISTRY_SEED: &[u8] = b"registry";
+
+/// The System Program's ID.
+#[cfg(feature = "std")]
+pub const SYSTEM_PROGRAM_ID: solana_pubkey::Pubkey = solana_pubkey::Pubkey::new_from_array([0; 32]);
+
+/// The registry PDA of `wallet`, and its bump: `[REGISTRY_SEED, wallet]`
+/// under `program_id`.
+#[cfg(feature = "std")]
+pub fn find_registry_address(
+    program_id: &solana_pubkey::Pubkey,
+    wallet: &solana_pubkey::Pubkey,
+) -> (solana_pubkey::Pubkey, u8) {
+    solana_pubkey::Pubkey::find_program_address(&[REGISTRY_SEED, wallet.as_ref()], program_id)
+}

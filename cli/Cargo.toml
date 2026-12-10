@@ -1,0 +1,29 @@
+[package]
+name = "solana-pq-key-registry"
+description = "Command line tool for the Solana PQ key registry"
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[dependencies]
+base64 = { workspace = true }
+bip39 = { workspace = true }
+clap = { workspace = true }
+solana-pq-key-registry-interface = { workspace = true, features = ["std"] }
+solana-pq-key-registry-keygen = { workspace = true }
+solana-commitment-config = { workspace = true }
+solana-derivation-path = { workspace = true }
+solana-instruction = { workspace = true }
+solana-instruction-error = { workspace = true }
+solana-keypair = { workspace = true, features = ["seed-derivable"] }
+solana-pubkey = { workspace = true, features = ["curve25519"] }
+solana-rpc-client = { workspace = true }
+solana-rpc-client-api = { workspace = true }
+solana-signer = { workspace = true }
+solana-transaction = { workspace = true }
+solana-transaction-error = { workspace = true }
+zeroize = { workspace = true }
+
+[lints]
+workspace = true
