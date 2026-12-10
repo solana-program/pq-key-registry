@@ -1,12 +1,17 @@
 //! Runs the compiled program under Mollusk, which finds
 //! `solana_pq_key_registry_program.so` in `SBF_OUT_DIR` (`target/deploy`, set
 //! in `.cargo/config.toml`). Build it first: `cargo build-sbf --manifest-path
-//! program/Cargo.toml`.
+//! program/Cargo.toml`, and for the CPI test `cargo build-sbf --manifest-path
+//! program/tests/fixtures/cpi-caller/Cargo.toml`.
 
 use {
-    mollusk_svm::{program::keyed_account_for_system_program, result::ProgramResult, Mollusk},
+    mollusk_svm::{
+        program::{create_program_account_loader_v3, keyed_account_for_system_program},
+        result::ProgramResult,
+        Mollusk,
+    },
     solana_account::Account,
-    solana_instruction::Instruction,
+    solana_instruction::{AccountMeta, Instruction},
     solana_pq_key_registry_interface::{
         error::RegistryError,
         find_registry_address, instruction,
@@ -280,6 +285,45 @@ fn create_rejects_bad_input() {
         r.program_result,
         ProgramResult::Failure(ProgramError::IncorrectProgramId)
     );
+}
+
+#[test]
+fn create_must_be_top_level() {
+    let mut env = setup();
+    // A program the wallet signs a transaction for. It sends `Create` on
+    // through CPI with the wallet's signature, which carries into the CPI.
+    let caller = Pubkey::new_unique();
+    env.mollusk
+        .add_program(&caller, "solana_pq_key_registry_cpi_caller");
+    let create = env.create_ix(env.wallet, [7; 32]);
+    let mut accounts = create.accounts.clone();
+    accounts.push(AccountMeta::new_readonly(env.program_id, false));
+    let via_cpi = Instruction {
+        program_id: caller,
+        accounts,
+        data: create.data.clone(),
+    };
+    let r = env.mollusk.process_instruction(
+        &via_cpi,
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, env.funded()),
+            keyed_account_for_system_program(),
+            (
+                env.program_id,
+                create_program_account_loader_v3(&env.program_id),
+            ),
+        ],
+    );
+    assert_eq!(r.program_result, custom(RegistryError::NotTopLevel));
+    let acct = r.get_account(&env.registry).unwrap();
+    assert_eq!(acct.owner, SYSTEM_PROGRAM_ID);
+    assert!(acct.data.is_empty());
+
+    // The same `Create` as an instruction of the transaction.
+    let (r, acct) = env.create(env.funded(), [7; 32]);
+    assert_eq!(r, ProgramResult::Success);
+    assert_eq!(acct.owner, env.program_id);
 }
 
 #[test]
