@@ -457,6 +457,11 @@ The first byte is the discriminator; the remaining fields are fixed-layout.
   count toward the deposit, so pre-funding cannot block registration. Fails
   with `AccountNotRentExempt` if the PDA holds less than the minimum, and
   with `AlreadyInitialized` if the wallet already has a registry.
+  `Create` must be an instruction of the transaction itself and fails with
+  `NotTopLevel` when invoked through CPI. The wallet's signature carries into
+  CPI, so otherwise any program the wallet signs a transaction for could
+  register its own root and lock for the wallet, which `Update` and `Close`
+  cannot undo without that lock's unlock.
 
   ```text
   1. System Program Transfer   payer → registry PDA, rent-exempt minimum
@@ -486,6 +491,7 @@ Errors are `ProgramError::Custom(code)`:
 | 6 | `WrongUnlock` | The unlock does not hash to the stored lock. |
 | 7 | `ZeroLock` | The lock to store is all zeros. |
 | 8 | `LockReused` | `Update` would store the lock it opens. |
+| 9 | `NotTopLevel` | `Create` invoked through CPI. |
 
 Compute units, measured under Mollusk: `Create` about 6,200 (most of it the
 PDA bump search and the System Program CPI), `Update` about 970, `Close`

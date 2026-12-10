@@ -69,6 +69,22 @@ fn err(e: RegistryError) -> ProgramError {
     ProgramError::Custom(e.into())
 }
 
+/// The stack height of an instruction of the transaction itself; each CPI
+/// adds one.
+const TRANSACTION_LEVEL_STACK_HEIGHT: u64 = 1;
+
+#[cfg(any(target_os = "solana", target_arch = "bpf"))]
+fn stack_height() -> u64 {
+    // SAFETY: The syscall takes no arguments and only returns a value.
+    unsafe { pinocchio::syscalls::sol_get_stack_height() }
+}
+
+/// Off-chain builds never run an instruction.
+#[cfg(not(any(target_os = "solana", target_arch = "bpf")))]
+fn stack_height() -> u64 {
+    0
+}
+
 /// Checks that `registry` is `wallet`'s initialized registry, that `wallet`
 /// signed and that `unlock` opens the registry's lock, and returns its
 /// contents.
@@ -121,6 +137,8 @@ fn load(
 /// Allocates and assigns the PDA with one System Program
 /// `CreateAccountAllowPrefund` CPI, which needs the runtime feature
 /// `create_account_allow_prefund`.
+///
+/// Must be an instruction of the transaction itself, not a CPI.
 fn process_create(
     program_id: &Address,
     accounts: &mut [AccountView],
@@ -128,6 +146,14 @@ fn process_create(
     lock_nonce: &LockNonce,
     lock: &Hash32,
 ) -> ProgramResult {
+    // The wallet's signature carries into CPI, so without this any program
+    // the wallet signs a transaction for could register its own root and
+    // lock for the wallet, in an inner instruction that wallet previews may
+    // not show. Neither `Update` nor `Close` could undo that without the
+    // unlock.
+    if stack_height() != TRANSACTION_LEVEL_STACK_HEIGHT {
+        return Err(err(RegistryError::NotTopLevel));
+    }
     let [wallet, registry, system_program, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
