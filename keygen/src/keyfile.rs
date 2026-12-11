@@ -12,7 +12,7 @@
 //!   "keySet": "0x0101=1,0x0201=1,0x0301=1",
 //!   "root": "<base64>",
 //!   "keys": [
-//!     { "schemeId": "0x0101", "scheme": "MlDsa44", "keyIndex": 0, "publicKey": "<base64>" },
+//!     { "schemeId": "0x0101", "scheme": "MlDsa44", "keyIndex": 0, "publicKey": "<base64>", "imported": false },
 //!     { "schemeId": "0x0201", "scheme": "FnDsaR3_512", "keyIndex": 0, "publicKey": "<base64>", "imported": true }
 //!   ]
 //! }
@@ -61,10 +61,9 @@ pub struct KeyEntry {
     pub scheme: String,
     pub key_index: u16,
     pub public_key: String,
-    /// `true` for an imported key, left out for a derived one. Not part of
-    /// the root. `false` is rejected: there is one way to say "derived".
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub imported: Option<bool>,
+    /// `true` for an imported key, `false` for a derived one. Not part of
+    /// the root.
+    pub imported: bool,
 }
 
 fn bad(msg: impl Into<String>) -> Error {
@@ -102,7 +101,7 @@ impl KeyFile {
                     scheme: k.scheme.name().into(),
                     key_index: k.key_index,
                     public_key: encode_base64(&k.public_key),
-                    imported: k.imported.then_some(true),
+                    imported: k.imported,
                 })
                 .collect(),
         }
@@ -155,9 +154,6 @@ impl KeyFile {
                 || entry.key_index != key_index
             {
                 return Err(bad(format!("entry for {at} is out of order or mislabeled")));
-            }
-            if entry.imported == Some(false) {
-                return Err(bad(format!("{at}: `imported` is true or left out")));
             }
             let pk = BASE64
                 .decode(&entry.public_key)
@@ -279,15 +275,13 @@ mod tests {
         let json = file.to_json();
         assert_eq!(json.matches("\"imported\": true").count(), 1);
         assert_eq!(KeyFile::from_json(&json).unwrap(), file);
-        assert_eq!(file.keys[0].imported, None);
-        assert_eq!(file.keys[1].imported, Some(true));
+        assert_eq!(json.matches("\"imported\": false").count(), 1);
+        assert!(!file.keys[0].imported);
+        assert!(file.keys[1].imported);
 
-        // The flag is not committed: dropping it keeps the root valid, and
-        // `false` is not a spelling of "derived".
+        // The flag is not committed: flipping it keeps the root valid.
         let mut t = file.clone();
-        t.keys[1].imported = None;
+        t.keys[1].imported = false;
         assert!(t.verify().is_ok());
-        t.keys[1].imported = Some(false);
-        assert!(t.verify().is_err());
     }
 }

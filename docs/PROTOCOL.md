@@ -407,7 +407,7 @@ spend needs one.
   "keySet": "0x0101=1,0x0201=1,0x0301=1",
   "root": "<base64>",
   "keys": [
-    { "schemeId": "0x0101", "scheme": "MlDsa44", "keyIndex": 0, "publicKey": "<base64>" },
+    { "schemeId": "0x0101", "scheme": "MlDsa44", "keyIndex": 0, "publicKey": "<base64>", "imported": false },
     { "schemeId": "0x0201", "scheme": "FnDsaR3_512", "keyIndex": 0, "publicKey": "<base64>", "imported": true }
   ]
 }
@@ -421,8 +421,8 @@ the name of the scheme `schemeId` names (`MlDsa44`, `FnDsaR3_512`, ...),
 for people reading the file, and must match it. Field names are camelCase.
 Unknown fields are rejected.
 
-`imported` is `true` for an [imported key](#imported-keys) and left out for
-a derived one. It does not enter the root. It tells the wallet which keys
+`imported` is `true` for an [imported key](#imported-keys) and `false` for
+a derived one. It is always present and does not enter the root. It tells the wallet which keys
 its seed cannot reproduce: for those, the key file is the record of the
 public key, and the secret key is with the key's holder.
 
