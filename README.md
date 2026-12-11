@@ -116,16 +116,87 @@ Roots are printed and read as base64, as in key files.
 By default the commands print only their result. `--verbose` (`-v`) also prints
 the wallet and registry addresses, the roots and the self-check progress.
 
-Example against devnet, with the program deployed at `$PROGRAM_ID`:
+### Registering your keys
+
+Pick the setup that matches what you have. All three assume the program is
+deployed at `<PROGRAM_ID>` (until a real ID is set, `--program-id` is
+required) and use devnet; replace `-u devnet` for another cluster.
 
 ```sh
-M="word1 word2 ... word24"      # demo only, see the warning above
-NET="-u devnet --program-id $PROGRAM_ID"
+NET="-u devnet --program-id <PROGRAM_ID>"
+```
+
+Every recipe writes a key file. Back it up with the wallet backup: it lists
+the key set and every public key, and `status --key-file` checks it against
+the chain at any time.
+
+#### A. You already have PQ keys, and the tool cannot read your wallet seed
+
+For PQ keys generated elsewhere (for example in an HSM) and a wallet that is
+only an address to this tool (hardware wallet, remote signer, MPC). The keys are
+imported and the update lock comes from a passphrase, so the tool holds no
+secret of yours. Needs, per key, the base64 public key in a file and the key
+holder's base64 signature of the
+[self-check message](docs/PROTOCOL.md#self-check) in another file.
+
+```sh
+WALLET=<your wallet address>
+# Step 1: build and sign what can be signed here, send nothing. Prints
+# BLOCKHASH, the message to sign and the NONCE of the new lock.
+solana-pq-key-registry register --wallet-address $WALLET $NET \
+    --keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig \
+    --lock-passphrase ASK --key-file keys.json --sign-only
+# Step 2: sign the printed message with the wallet (base58 signature) ...
+# Step 3: within 30 seconds, the same command with the printed values.
+solana-pq-key-registry register --wallet-address $WALLET $NET \
+    --keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig \
+    --lock-passphrase ASK --key-file keys.json \
+    --blockhash <BLOCKHASH> --lock-nonce <NONCE> --signer $WALLET=<SIGNATURE>
+```
+
+`--fee-payer <file>` pays the fees if the wallet holds no SOL. Choose the
+passphrase with real entropy and keep it: with the on-chain nonce it is all
+that opens the lock for `update` and `close` (see
+[Wallets without a readable seed](#wallets-without-a-readable-seed)).
+Add more keys with more `--keys` and `--import-key` entries.
+
+#### B. You have no PQ keys and no way to read a wallet seed, or would rather not use it
+
+Use a keypair file made for this purpose. The tool derives the PQ keys and the
+update lock from it, and nothing leaves your machine, but the file is the
+only secret: whoever has it controls the registration, and if you lose it
+you lose the keys. Keep it, like the key file, where only you can read it,
+and back both up.
+
+```sh
+solana-keygen new --outfile registry-wallet.json   # the address is the wallet
+solana-pq-key-registry register --keypair registry-wallet.json $NET --key-file keys.json
+solana-pq-key-registry status $NET --key-file keys.json
+```
+
+To lock updates with a passphrase instead of the file, add
+`--lock-passphrase ASK` to `register`, and to `update` and `close`. (The tool
+does not encrypt the keypair file itself: use an encrypted disk or
+a secret store for it.)
+
+#### C. Your wallet's seed is at hand (a mnemonic you hold, a hardware wallet's recovery phrase)
+
+Everything derives from the wallet, so the wallet backup is the only backup.
+The mnemonic is a command-line argument, so this is demo-grade until the
+production secret handling in the [TODO](#todo) is done: do not use it on a
+wallet that holds real funds.
+
+```sh
+M="<your 12 or 24 word mnemonic>"
 solana-pq-key-registry register --mnemonic "$M" $NET --key-file keys.json
-solana-pq-key-registry status   $NET --key-file keys.json    # wallet read from the key file
+solana-pq-key-registry status   $NET --key-file keys.json
 solana-pq-key-registry update   --mnemonic "$M" $NET --keys 0x0101=2,0x0201=2 --key-file keys-2.json
 solana-pq-key-registry close    --mnemonic "$M" $NET
 ```
+
+Add `--account-index N` for another account of the same mnemonic. The
+wallet's secrets stay with the wallet, so a hardware wallet needs nothing
+more than its recovery phrase here.
 
 ### Which wallet signs
 
@@ -189,16 +260,9 @@ given by `--wallet-address` instead, and then:
   the unlock of every used nonce is public and a lock built on it is open.
   The tool refuses only the current one.
 
-```sh
-# DEMO ONLY, an example that is not part of the released tool: fn.pk, fn.sig, fn.sk
-cargo run --release -p solana-pq-key-registry --example holder_key -- 0x0201 fn
-REGISTER="register --wallet-address $WALLET $NET --keys 0x0201=1 \
-    --import-key 0x0201:0:fn.pk:fn.sig --lock-passphrase ASK --key-file keys.json"
-solana-pq-key-registry $REGISTER --sign-only
-# ... prints BLOCKHASH, the message and NONCE; sign the message with the wallet ...
-solana-pq-key-registry $REGISTER --blockhash "$BLOCKHASH" --lock-nonce "$NONCE" \
-    --signer "$WALLET=$SIG"
-```
+Recipe A above shows the whole flow. To try it without a hardware wallet,
+`scripts/demo.sh` stands in for the key holder and the wallet with the
+`holder_key` and `wallet_sign` examples, which are not part of the released tool.
 
 ### Key sets and key files
 
