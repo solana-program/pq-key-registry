@@ -40,6 +40,14 @@ pub fn process_instruction(
     accounts: &mut [AccountView],
     instruction_data: &[u8],
 ) -> ProgramResult {
+    // The wallet's signature carries into CPI, so without this any program
+    // the wallet signs a transaction for could register its own root and
+    // lock for the wallet, in an inner instruction that wallet previews may
+    // not show, or use an unlock leaked by an expired or dropped transaction
+    // to replace the root or close the registry.
+    if stack_height() != TRANSACTION_LEVEL_STACK_HEIGHT {
+        return Err(err(RegistryError::NotTopLevel));
+    }
     let ix = RegistryInstruction::unpack(instruction_data)
         .ok_or(ProgramError::InvalidInstructionData)?;
     match ix {
@@ -67,6 +75,22 @@ pub fn process_instruction(
 
 fn err(e: RegistryError) -> ProgramError {
     ProgramError::Custom(e.into())
+}
+
+/// The stack height of an instruction of the transaction itself; each CPI
+/// adds one.
+const TRANSACTION_LEVEL_STACK_HEIGHT: u64 = 1;
+
+#[cfg(any(target_os = "solana", target_arch = "bpf"))]
+fn stack_height() -> u64 {
+    // SAFETY: The syscall takes no arguments and only returns a value.
+    unsafe { pinocchio::syscalls::sol_get_stack_height() }
+}
+
+/// Off-chain builds never run an instruction.
+#[cfg(not(any(target_os = "solana", target_arch = "bpf")))]
+fn stack_height() -> u64 {
+    0
 }
 
 /// Checks that `registry` is `wallet`'s initialized registry, that `wallet`

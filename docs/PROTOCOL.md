@@ -469,7 +469,13 @@ The first byte is the discriminator; the remaining fields are fixed-layout.
 - **`Close`** checks the unlock the same way, then deletes the registry and
   sends its lamports to `destination`, which must not be the registry itself.
 
-Every instruction is authorized by the wallet's ed25519 signature. `Update`
+Every instruction is authorized by the wallet's ed25519 signature and must be
+an instruction of the transaction itself: invoked through CPI, it fails with
+`NotTopLevel`. The wallet's signature carries into CPI, so otherwise any
+program the wallet signs a transaction for could register its own root and
+lock for the wallet, which `Update` and `Close` cannot undo without that
+lock's unlock, or use an unlock leaked by an expired or dropped transaction.
+A PDA signs only through CPI, so PDAs may not register. `Update`
 and `Close` also check that the registry is owned by the program, is
 initialized, belongs to the signing wallet and sits at its PDA.
 
@@ -486,6 +492,7 @@ Errors are `ProgramError::Custom(code)`:
 | 6 | `WrongUnlock` | The unlock does not hash to the stored lock. |
 | 7 | `ZeroLock` | The lock to store is all zeros. |
 | 8 | `LockReused` | `Update` would store the lock it opens. |
+| 9 | `NotTopLevel` | The instruction was invoked through CPI. |
 
 Compute units, measured under Mollusk: `Create` about 6,200 (most of it the
 PDA bump search and the System Program CPI), `Update` about 970, `Close`
@@ -554,6 +561,8 @@ is expected to work as follows:
   FN-DSA-R3-512, 3.9 KB for ML-DSA-44 and 8.1 KB for SLH-DSA-128s, all above
   today's 1232-byte transaction limit. Raising that limit is a separate
   effort.
+- **Wallets.** Only ed25519 wallets have registries: PDAs may not register,
+  so a PDA stays under the program that derives it.
 - **Root rotation** authorized by a PQ signature.
 - **Fast PQ verification**, ideally as syscalls in
   [`solana-program/cryptography`](https://github.com/solana-program/cryptography).

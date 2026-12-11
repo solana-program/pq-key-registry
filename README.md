@@ -162,6 +162,7 @@ There is no way to register a root computed elsewhere: `register` and
 
 ```sh
 cargo build-sbf --manifest-path program/Cargo.toml   # the program tests load this .so
+cargo build-sbf --manifest-path program/tests/fixtures/cpi-caller/Cargo.toml
 cargo test --workspace --release                     # includes the known-answer tests
 scripts/demo.sh                                      # end to end on a local validator
 ```

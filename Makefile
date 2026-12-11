@@ -30,6 +30,11 @@ build-sbf-%:
 test-%:
 	cargo test --release --manifest-path $*/Cargo.toml $(ARGS)
 
+# The program tests also load a test program that calls the registry through CPI.
+build-sbf-program:
+	cargo build-sbf --manifest-path program/Cargo.toml $(ARGS)
+	cargo build-sbf --manifest-path program/tests/fixtures/cpi-caller/Cargo.toml $(ARGS)
+
 # The known-answer tests, run through the CLI binary.
 test-cli:
 	cargo test --release --manifest-path cli/Cargo.toml $(ARGS)

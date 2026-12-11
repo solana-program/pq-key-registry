@@ -3954,6 +3954,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-pq-key-registry-cpi-caller"
+version = "0.1.0"
+dependencies = [
+ "pinocchio",
+]
+
+[[package]]
 name = "solana-pq-key-registry-interface"
 version = "0.1.0"
 dependencies = [
