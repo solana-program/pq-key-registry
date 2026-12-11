@@ -195,4 +195,4 @@ scripts/demo.sh                                      # end to end on a local val
 
 ## License
 
-Apache-2.0
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the full text.
