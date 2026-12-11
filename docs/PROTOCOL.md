@@ -484,8 +484,10 @@ and lock. `Close` reveals the current `unlock`.
 A wallet whose client cannot read the seed derives the lock secret from a
 passphrase instead, as an ssh key is protected by one. A wallet whose client
 can read the seed should derive the lock from the seed and use a passphrase
-only when there is none: a seed has 256 bits of entropy and needs no further
-backup, while a passphrase has far less and is one more secret to keep. The
+only when there is none. (The CLI lets a seed wallet choose a passphrase
+anyway; the lock then stays with the passphrase.) A seed has 256 bits of
+entropy and needs no further backup, while a passphrase has far less and is
+one more secret to keep. The
 secret replaces `wallet_seed` in the derivation above, so the wallet needs
 only the passphrase and the nonce on chain to open its current lock:
 

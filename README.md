@@ -158,7 +158,10 @@ given by `--wallet-address` instead, and then:
   not cover an imported key, so keep the key file
   ([Imported keys](docs/PROTOCOL.md#imported-keys)).
 - **The update lock comes from a passphrase**, like an ssh key's. (A wallet
-  whose seed the tool can read may use one too, instead of the seed.)
+  whose seed the tool can read may use one too, instead of the seed; the
+  passphrase then replaces the seed as the lock source for good, and later
+  updates keep it. Only `update --new-lock-passphrase` changes it, and no
+  option moves a lock back to the seed.)
   `--lock-passphrase ASK` asks for it on the terminal (twice when it is
   set), and `--lock-passphrase FILE` reads the first line of a file that
   only you can read (write `./ASK` for a file named `ASK`).
