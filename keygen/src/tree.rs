@@ -63,6 +63,19 @@ pub struct CommittedKey {
     pub key_index: u16,
     pub leaf_index: usize,
     pub public_key: Vec<u8>,
+    /// The key is [imported](ImportedKey), not derived from the wallet seed.
+    pub imported: bool,
+}
+
+/// A key generated elsewhere (for example in an HSM), committed in place of a
+/// derived one. Its holder signs [`SELF_CHECK_MESSAGE`] and the client
+/// verifies the signature, as the client holds no secret key.
+pub struct ImportedKey {
+    pub scheme: SchemeId,
+    pub key_index: u16,
+    pub public_key: Vec<u8>,
+    /// The holder's signature of [`SELF_CHECK_MESSAGE`].
+    pub self_check_signature: Vec<u8>,
 }
 
 /// The output of [`checked_commitment`]: the tree and every committed key.
@@ -94,34 +107,80 @@ pub fn checked_commitment(
     wallet: &WalletSeed,
     key_set: &KeySet,
 ) -> Result<Commitment, Error> {
+    checked_commitment_with(backend, wallet.address(), Some(wallet), key_set, &[])
+}
+
+/// Like [`checked_commitment`], with [imported](ImportedKey) keys.
+///
+/// Every key of `key_set` is either listed in `imported`, whose public-key
+/// length and self-check signature are verified, or derived from `seed`.
+/// Without a seed (a wallet whose client cannot read it) every key must be
+/// imported. `address` is the wallet the root binds, and must be the address
+/// of `seed` if given.
+pub fn checked_commitment_with(
+    backend: &impl SignatureBackend,
+    address: [u8; 32],
+    seed: Option<&WalletSeed>,
+    key_set: &KeySet,
+    imported: &[ImportedKey],
+) -> Result<Commitment, Error> {
+    if seed.is_some_and(|s| s.address() != address) {
+        return Err(Error::Imported(
+            "the seed does not belong to the wallet".into(),
+        ));
+    }
+    for (n, i) in imported.iter().enumerate() {
+        let at = format!("{} key {}", i.scheme.name(), i.key_index);
+        if key_set.leaf_index(i.scheme, i.key_index).is_none() {
+            return Err(Error::Imported(format!("{at} is not in the key set")));
+        }
+        if imported[..n]
+            .iter()
+            .any(|j| (j.scheme, j.key_index) == (i.scheme, i.key_index))
+        {
+            return Err(Error::Imported(format!("{at} is given twice")));
+        }
+    }
     let mut leaves = vec![EMPTY_LEAF; NUM_LEAVES];
     let mut keys = Vec::with_capacity(key_set.len());
     for (i, scheme, k) in key_set.leaves() {
-        let seed = wallet.keygen_seed(scheme, k);
-        let kp = backend.keypair_from_seed(scheme, &seed)?;
-        if kp.public_key.len() != scheme.public_key_len() {
-            return Err(Error::SelfCheckFailed {
-                scheme,
-                key_index: k,
-            });
+        let failed = Error::SelfCheckFailed {
+            scheme,
+            key_index: k,
+        };
+        let given = imported
+            .iter()
+            .find(|j| (j.scheme, j.key_index) == (scheme, k));
+        let (public_key, signature) = match (given, seed) {
+            (Some(j), _) => (j.public_key.clone(), j.self_check_signature.clone()),
+            (None, Some(seed)) => {
+                let kp = backend.keypair_from_seed(scheme, &seed.keygen_seed(scheme, k))?;
+                let sig = backend.sign(scheme, &kp.secret_key, SELF_CHECK_MESSAGE)?;
+                (kp.public_key, sig)
+            }
+            (None, None) => {
+                return Err(Error::Imported(format!(
+                    "{} key {k} is neither imported nor derivable: no wallet seed",
+                    scheme.name()
+                )))
+            }
+        };
+        if public_key.len() != scheme.public_key_len()
+            || !backend.verify(scheme, &public_key, SELF_CHECK_MESSAGE, &signature)
+        {
+            return Err(failed);
         }
-        let sig = backend.sign(scheme, &kp.secret_key, SELF_CHECK_MESSAGE)?;
-        if !backend.verify(scheme, &kp.public_key, SELF_CHECK_MESSAGE, &sig) {
-            return Err(Error::SelfCheckFailed {
-                scheme,
-                key_index: k,
-            });
-        }
-        leaves[i] = leaf_hash(scheme, k, &public_key_hash(&kp.public_key));
+        leaves[i] = leaf_hash(scheme, k, &public_key_hash(&public_key));
         keys.push(CommittedKey {
             scheme,
             key_index: k,
             leaf_index: i,
-            public_key: kp.public_key,
+            public_key,
+            imported: given.is_some(),
         });
     }
     Ok(Commitment {
-        wallet: wallet.address(),
+        wallet: address,
         key_set: key_set.clone(),
         tree: KeyTree::from_leaves(leaves),
         keys,
@@ -224,5 +283,95 @@ mod tests {
                 .root(),
             c.root()
         );
+    }
+
+    /// The holder side of an import: a key pair made elsewhere, with its
+    /// self-check signature.
+    fn import(scheme: SchemeId, key_index: u16, secret: u8) -> ImportedKey {
+        let kp = MockBackend
+            .keypair_from_seed(scheme, &[secret; 32])
+            .unwrap();
+        let sig = MockBackend
+            .sign(scheme, &kp.secret_key, SELF_CHECK_MESSAGE)
+            .unwrap();
+        ImportedKey {
+            scheme,
+            key_index,
+            public_key: kp.public_key,
+            self_check_signature: sig,
+        }
+    }
+
+    #[test]
+    fn imported_keys_sit_beside_derived_ones() {
+        let wallet = WalletSeed::new([42; 32]);
+        let set: KeySet = "0x0101=1,0x0201=1,0x0301=1".parse().unwrap();
+        let derived = checked_commitment(&MockBackend, &wallet, &set).unwrap();
+        let key = import(SchemeId::FnDsaR3_512, 0, 9);
+        let pk = key.public_key.clone();
+        let c =
+            checked_commitment_with(&MockBackend, wallet.address(), Some(&wallet), &set, &[key])
+                .unwrap();
+        let flags: Vec<_> = c.keys.iter().map(|k| k.imported).collect();
+        assert_eq!(flags, [false, true, false]);
+        assert_eq!(c.keys[1].public_key, pk);
+        // The imported key changes the root; the derived leaves stay.
+        assert_ne!(c.root(), derived.root());
+        assert_eq!(c.tree.leaf(0), derived.tree.leaf(0));
+        assert_ne!(c.tree.leaf(1), derived.tree.leaf(1));
+        assert_eq!(c.tree.leaf(2), derived.tree.leaf(2));
+    }
+
+    #[test]
+    fn a_wallet_without_a_seed_imports_every_key() {
+        let address = [5; 32];
+        let set: KeySet = "0x0101=1,0x0201=1".parse().unwrap();
+        let all = [
+            import(SchemeId::MlDsa44, 0, 1),
+            import(SchemeId::FnDsaR3_512, 0, 2),
+        ];
+        let c = checked_commitment_with(&MockBackend, address, None, &set, &all).unwrap();
+        assert!(c.keys.iter().all(|k| k.imported));
+        assert_eq!(c.wallet, address);
+        // A key missing from the imports cannot be derived without a seed.
+        assert!(checked_commitment_with(&MockBackend, address, None, &set, &all[..1]).is_err());
+    }
+
+    #[test]
+    fn bad_imports_are_rejected() {
+        let wallet = WalletSeed::new([42; 32]);
+        let set: KeySet = "0x0101=1,0x0201=1".parse().unwrap();
+        let run = |imported: &[ImportedKey]| {
+            checked_commitment_with(
+                &MockBackend,
+                wallet.address(),
+                Some(&wallet),
+                &set,
+                imported,
+            )
+        };
+        assert!(run(&[import(SchemeId::MlDsa44, 0, 1)]).is_ok());
+        // A signature that does not verify against the public key.
+        let mut k = import(SchemeId::MlDsa44, 0, 1);
+        k.self_check_signature[0] ^= 1;
+        assert!(matches!(run(&[k]), Err(Error::SelfCheckFailed { .. })));
+        // A signature by another key.
+        let mut k = import(SchemeId::MlDsa44, 0, 1);
+        k.self_check_signature = import(SchemeId::MlDsa44, 0, 2).self_check_signature;
+        assert!(run(&[k]).is_err());
+        // A public key of the wrong length.
+        let mut k = import(SchemeId::MlDsa44, 0, 1);
+        k.public_key.pop();
+        assert!(run(&[k]).is_err());
+        // A key outside the key set, and a key given twice.
+        assert!(run(&[import(SchemeId::MlDsa44, 1, 1)]).is_err());
+        assert!(run(&[import(SchemeId::SlhDsaSha2_128s, 0, 1)]).is_err());
+        assert!(run(&[
+            import(SchemeId::MlDsa44, 0, 1),
+            import(SchemeId::MlDsa44, 0, 2)
+        ])
+        .is_err());
+        // A seed of another wallet.
+        assert!(checked_commitment_with(&MockBackend, [1; 32], Some(&wallet), &set, &[]).is_err());
     }
 }

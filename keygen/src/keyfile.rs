@@ -12,7 +12,8 @@
 //!   "keySet": "0x0101=1,0x0201=1,0x0301=1",
 //!   "root": "<base64>",
 //!   "keys": [
-//!     { "schemeId": "0x0101", "scheme": "MlDsa44", "keyIndex": 0, "publicKey": "<base64>" }
+//!     { "schemeId": "0x0101", "scheme": "MlDsa44", "keyIndex": 0, "publicKey": "<base64>" },
+//!     { "schemeId": "0x0201", "scheme": "FnDsaR3_512", "keyIndex": 0, "publicKey": "<base64>", "imported": true }
 //!   ]
 //! }
 //! ```
@@ -21,7 +22,8 @@
 //! file on its own: the keys are exactly the key set, and `root` is the root
 //! rebuilt from them with every other leaf empty. The root binds `wallet`, so
 //! a key file cannot be relabeled for another wallet. Proofs are not stored: they
-//! follow from the listed keys.
+//! follow from the listed keys. `imported` marks a key generated elsewhere;
+//! it does not enter the root.
 
 use {
     crate::{
@@ -59,6 +61,10 @@ pub struct KeyEntry {
     pub scheme: String,
     pub key_index: u16,
     pub public_key: String,
+    /// `true` for an imported key, left out for a derived one. Not part of
+    /// the root. `false` is rejected: there is one way to say "derived".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported: Option<bool>,
 }
 
 fn bad(msg: impl Into<String>) -> Error {
@@ -70,9 +76,14 @@ pub fn encode_base64(bytes: &[u8]) -> String {
     BASE64.encode(bytes)
 }
 
+/// Decodes standard base64 with padding.
+pub fn decode_base64(s: &str) -> Option<Vec<u8>> {
+    BASE64.decode(s).ok()
+}
+
 /// Decodes a 32-byte hash written in standard base64.
 pub fn decode_hash(s: &str) -> Option<Hash32> {
-    BASE64.decode(s).ok()?.try_into().ok()
+    decode_base64(s)?.try_into().ok()
 }
 
 impl KeyFile {
@@ -91,6 +102,7 @@ impl KeyFile {
                     scheme: k.scheme.name().into(),
                     key_index: k.key_index,
                     public_key: encode_base64(&k.public_key),
+                    imported: k.imported.then_some(true),
                 })
                 .collect(),
         }
@@ -143,6 +155,9 @@ impl KeyFile {
                 || entry.key_index != key_index
             {
                 return Err(bad(format!("entry for {at} is out of order or mislabeled")));
+            }
+            if entry.imported == Some(false) {
+                return Err(bad(format!("{at}: `imported` is true or left out")));
             }
             let pk = BASE64
                 .decode(&entry.public_key)
@@ -236,5 +251,43 @@ mod tests {
         assert!(KeyFile::from_json(&extra).is_err());
         let no_wallet = json.replace(&format!("\"wallet\": \"{}\",", file.wallet), "");
         assert!(KeyFile::from_json(&no_wallet).is_err());
+    }
+
+    #[test]
+    fn imported_flag_roundtrips_and_stays_out_of_the_root() {
+        use crate::{
+            backend::SignatureBackend,
+            tree::{checked_commitment_with, ImportedKey, SELF_CHECK_MESSAGE},
+        };
+        let wallet = WalletSeed::new([3; 32]);
+        let set: KeySet = "0x0101=1,0x0201=1".parse().unwrap();
+        let kp = MockBackend
+            .keypair_from_seed(SchemeId::FnDsaR3_512, &[9; 32])
+            .unwrap();
+        let key = ImportedKey {
+            scheme: SchemeId::FnDsaR3_512,
+            key_index: 0,
+            self_check_signature: MockBackend
+                .sign(SchemeId::FnDsaR3_512, &kp.secret_key, SELF_CHECK_MESSAGE)
+                .unwrap(),
+            public_key: kp.public_key,
+        };
+        let c =
+            checked_commitment_with(&MockBackend, wallet.address(), Some(&wallet), &set, &[key])
+                .unwrap();
+        let file = KeyFile::from_commitment(&c);
+        let json = file.to_json();
+        assert_eq!(json.matches("\"imported\": true").count(), 1);
+        assert_eq!(KeyFile::from_json(&json).unwrap(), file);
+        assert_eq!(file.keys[0].imported, None);
+        assert_eq!(file.keys[1].imported, Some(true));
+
+        // The flag is not committed: dropping it keeps the root valid, and
+        // `false` is not a spelling of "derived".
+        let mut t = file.clone();
+        t.keys[1].imported = None;
+        assert!(t.verify().is_ok());
+        t.keys[1].imported = Some(false);
+        assert!(t.verify().is_err());
     }
 }

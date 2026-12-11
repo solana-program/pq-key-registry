@@ -6,6 +6,7 @@
 //! zeroize every copy.
 
 mod chain;
+mod import;
 mod keys;
 mod lock;
 mod session;
@@ -135,7 +136,9 @@ fn register(args: SendArgs) -> Result<(), String> {
             encode_base64(&reg.root)
         ));
     }
-    let c = args.keys.checked_commitment(&s.seed)?;
+    let c = args
+        .keys
+        .checked_commitment(&s.wallet.pubkey(), Some(&s.seed))?;
     let root = c.root();
     println!("root:     {}", encode_base64(&root));
     println!("keys:     {}", args.keys.keys);
@@ -155,7 +158,9 @@ fn update(args: SendArgs) -> Result<(), String> {
         .fetch(&s.wallet.pubkey())?
         .ok_or("not registered; use `register`")?;
     let unlock = current_unlock(&s.seed, &current)?;
-    let c = args.keys.checked_commitment(&s.seed)?;
+    let c = args
+        .keys
+        .checked_commitment(&s.wallet.pubkey(), Some(&s.seed))?;
     let root = c.root();
     println!("old root: {}", encode_base64(&current.root));
     println!("new root: {}", encode_base64(&root));
@@ -192,13 +197,15 @@ fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Command::Root(args) => {
-            let c = args.checked_commitment(&args.wallet.seed()?)?;
+            let (address, seed) = args.wallet.identity()?;
+            let c = args.checked_commitment(&address, seed.as_ref())?;
             println!("{}", encode_base64(&c.root()));
             args.write_key_file(&c)
         }
         Command::SelfCheck { keys, root } => {
             let expected = parse_root(&root)?;
-            let c = keys.checked_commitment(&keys.wallet.seed()?)?;
+            let (address, seed) = keys.wallet.identity()?;
+            let c = keys.checked_commitment(&address, seed.as_ref())?;
             if c.root() != expected {
                 return Err("rebuilt root does not match expected root".into());
             }

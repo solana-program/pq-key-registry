@@ -1,4 +1,4 @@
-48
+49
 ACVP
 argv
 backend
@@ -13,6 +13,7 @@ DRBG
 ed25519
 FIPS
 HKDF
+HSM
 JSON
 KAT
 keyGen

@@ -135,6 +135,21 @@ every address has its own tree.
 transaction does not land, run `update` again (the same keys are fine) until
 a new lock is confirmed.
 
+### Wallets without a readable seed
+
+A hardware wallet, a remote signer or a threshold (MPC) key does not give out
+its ed25519 seed, so the tool cannot derive PQ keys from it. Such a wallet is
+given by `--wallet-address` instead. Its keys must all be imported, and the
+commands that need no signer, `root` and `self-check`, accept it:
+
+- **Every key is imported**: generated elsewhere, for example in an HSM.
+  `--import-key SCHEME_ID:KEY_INDEX:PUBLIC_KEY_FILE:SIGNATURE_FILE` (repeat
+  it per key) takes the base64 public key and the key holder's signature of
+  the self-check message, which the tool verifies. Imported keys can also be
+  mixed with derived ones when the seed is readable. The wallet backup does
+  not cover an imported key, so keep the key file
+  ([Imported keys](docs/PROTOCOL.md#imported-keys)).
+
 ### Key sets and key files
 
 - `--keys` picks which keys to commit, as `scheme_id=count` in hex, e.g.
@@ -149,7 +164,7 @@ a new lock is confirmed.
   existing file.
 
 There is no way to register a root computed elsewhere: `register` and
-`update` always derive and self-check the keys themselves.
+`update` always derive or verify and self-check the keys themselves.
 
 ## Development
 
