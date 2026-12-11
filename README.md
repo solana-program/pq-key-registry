@@ -169,8 +169,8 @@ given by `--wallet-address` instead, and then:
 - **The wallet signs elsewhere.** `register`, `update` and `close` sign what
   they can, and if the wallet's signature is missing they print the message
   to sign and a partially signed transaction instead of sending. Sign the
-  message with the wallet, then within about a minute (the blockhash
-  expires) run `send-signed --transaction <BASE64> --signature
+  message with the wallet, then within 30 seconds (the blockhash
+  expires after 150 slots) run `send-signed --transaction <BASE64> --signature
   ADDRESS=SIGNATURE`, the signature in base58. No key file is written until
   the transaction is confirmed.
 

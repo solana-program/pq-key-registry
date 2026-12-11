@@ -88,7 +88,7 @@ pub(crate) fn report(sent: Sent, kind: Kind, done: &str) -> bool {
             println!("message to sign (base64): {message}");
             println!("transaction (base64):     {transaction}");
             println!(
-                "Sign the message with each, then within about a minute run `send-signed` with \
+                "Sign the message with each, then within 30 seconds run `send-signed` with \
                  the transaction and one `--signature ADDRESS=SIGNATURE` (base58) per signer."
             );
             if kind.reveals_unlock() {

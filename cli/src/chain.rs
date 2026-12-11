@@ -206,7 +206,7 @@ impl Client {
     /// Adds `signatures` (signer address and signature) to a partially
     /// signed `transaction` (base64) from [`Sent::Pending`], checks that it
     /// is fully and validly signed, and sends it. The blockhash expires after
-    /// about a minute, so this must follow soon after.
+    /// 150 slots (about 30 seconds at 200 ms), so this must follow soon after.
     pub fn submit(
         &self,
         transaction: &str,
