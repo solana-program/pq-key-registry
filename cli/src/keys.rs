@@ -58,7 +58,7 @@ impl KeyArgs {
         }
         let schemes: Vec<SchemeId> = self.keys.entries().map(|(s, _)| s).collect();
         kat::check(&RustCryptoBackend, &schemes).map_err(|e| e.to_string())?;
-        eprintln!("self-checking {} keys ({})...", self.keys.len(), self.keys);
+        veprintln!("self-checking {} keys ({})...", self.keys.len(), self.keys);
         let start = Instant::now();
         let imported = self
             .import_keys
@@ -73,7 +73,7 @@ impl KeyArgs {
             &imported,
         )
         .map_err(|e| format!("self-check failed: {e}"))?;
-        eprintln!("self-check ok ({:.2?})", start.elapsed());
+        veprintln!("self-check ok ({:.2?})", start.elapsed());
         Ok(c)
     }
 

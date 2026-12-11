@@ -165,7 +165,7 @@ impl PassphraseSource<'_> {
         if passphrase.is_empty() {
             return Err("the passphrase is empty".into());
         }
-        eprintln!("deriving the lock secret (Argon2id)...");
+        veprintln!("deriving the lock secret (Argon2id)...");
         LockSecret::from_passphrase(&passphrase, &wallet.to_bytes()).map(Some)
     }
 }

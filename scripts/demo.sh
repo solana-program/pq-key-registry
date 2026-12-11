@@ -116,7 +116,7 @@ SIGN=(--mnemonic "$MNEMONIC" --fee-payer payer.json)
 # { wallet, root, lock } in it. Registering again would fail: one PDA per
 # wallet.
 step "[Create] Register: self-check the default key set, then create the registry with its root"
-run "$CLI" register "${SIGN[@]}" "${NET[@]}" --key-file keys-v1.json | tee register.out
+run "$CLI" register --verbose "${SIGN[@]}" "${NET[@]}" --key-file keys-v1.json | tee register.out
 WALLET="$(awk '/^wallet:/ {print $2}' register.out)"
 
 # Anyone can read the PDA. Comparing it with the key file (public keys, no

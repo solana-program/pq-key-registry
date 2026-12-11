@@ -20,7 +20,8 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    /// Loads the signers, connects, and prints the wallet and its registry.
+    /// Loads the signers and connects. With `--verbose` it prints the wallet and
+    /// its registry.
     pub(crate) fn open(
         net: &NetArgs,
         wallet: &WalletArgs,
@@ -30,8 +31,8 @@ impl Session {
         let seed = keypair.as_ref().map(WalletSeed::from_keypair);
         let payer = signer.fee_payer()?;
         let client = Client::new(net)?;
-        println!("wallet:   {address}");
-        println!("registry: {}", client.registry_address(&address));
+        vprintln!("wallet:   {address}");
+        vprintln!("registry: {}", client.registry_address(&address));
         Ok(Self {
             client,
             wallet: address,

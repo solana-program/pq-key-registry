@@ -114,6 +114,9 @@ cargo install --path cli        # installs `solana-pq-key-registry`
 
 Roots are printed and read as base64, as in key files.
 
+By default the commands print only their result. `--verbose` (`-v`) also prints
+the wallet and registry addresses, the roots and the self-check progress.
+
 Example against devnet, with the program deployed at `$PROGRAM_ID`:
 
 ```sh

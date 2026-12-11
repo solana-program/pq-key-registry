@@ -5,6 +5,33 @@
 //! list. A production tool must read them from a file, stdin or a prompt, and
 //! zeroize every copy.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set by `--verbose`: progress and context lines are printed only then.
+static VERBOSE: AtomicBool = AtomicBool::new(false);
+
+fn is_verbose() -> bool {
+    VERBOSE.load(Ordering::Relaxed)
+}
+
+/// `println!` that prints only with `--verbose`.
+macro_rules! vprintln {
+    ($($arg:tt)*) => {
+        if crate::is_verbose() {
+            println!($($arg)*);
+        }
+    };
+}
+
+/// `eprintln!` that prints only with `--verbose`.
+macro_rules! veprintln {
+    ($($arg:tt)*) => {
+        if crate::is_verbose() {
+            eprintln!($($arg)*);
+        }
+    };
+}
+
 mod chain;
 mod import;
 mod keys;
@@ -36,6 +63,10 @@ use crate::{
 #[derive(Parser)]
 #[command(version, about = "Post-quantum key registry tooling")]
 struct Cli {
+    /// Also print the wallet and registry addresses, the roots and the
+    /// progress of the self-check.
+    #[arg(long, short, global = true)]
+    verbose: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -180,8 +211,8 @@ fn register(args: SendArgs) -> Result<(), String> {
     }
     let c = args.keys.checked_commitment(&s.wallet, s.seed.as_ref())?;
     let root = c.root();
-    println!("root:     {}", encode_base64(&root));
-    println!("keys:     {}", args.keys.keys);
+    vprintln!("root:     {}", encode_base64(&root));
+    vprintln!("keys:     {}", args.keys.keys);
     let secret = args.lock.secret(&s.wallet, true)?;
     let (nonce, lock) = args.lock.next(s.seed.as_ref(), secret.as_ref())?;
     let sent = s.client.create(&s.auth(), root, nonce, lock)?;
@@ -202,9 +233,9 @@ fn update(
     let opened = args.lock.open(&s, &current)?;
     let c = args.keys.checked_commitment(&s.wallet, s.seed.as_ref())?;
     let root = c.root();
-    println!("old root: {}", encode_base64(&current.root));
-    println!("new root: {}", encode_base64(&root));
-    println!("keys:     {}", args.keys.keys);
+    vprintln!("old root: {}", encode_base64(&current.root));
+    vprintln!("new root: {}", encode_base64(&root));
+    vprintln!("keys:     {}", args.keys.keys);
     if root == current.root {
         println!("root unchanged; rotating the update lock");
     }
@@ -342,7 +373,9 @@ fn run(cli: Cli) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let cli = Cli::parse();
+    VERBOSE.store(cli.verbose, Ordering::Relaxed);
+    match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
