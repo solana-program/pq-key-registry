@@ -86,17 +86,18 @@ fn serve(mut stream: TcpStream, node: &Shared) {
                 .find_map(|l| l.strip_prefix("content-length:"))
                 .and_then(|v| v.trim().parse::<usize>().ok())
                 .unwrap_or(0);
-            break (at + 4, len);
+            break (at.saturating_add(4), len);
         }
     };
-    while buf.len() < header_end + len {
+    let body_end = header_end.saturating_add(len);
+    while buf.len() < body_end {
         let n = stream.read(&mut chunk).unwrap_or(0);
         if n == 0 {
             return;
         }
         buf.extend_from_slice(&chunk[..n]);
     }
-    let req: Value = serde_json::from_slice(&buf[header_end..header_end + len]).unwrap();
+    let req: Value = serde_json::from_slice(&buf[header_end..body_end]).unwrap();
     let reply = |r: &Value| match respond(r["method"].as_str().unwrap_or(""), &r["params"], node) {
         Ok(result) => json!({ "jsonrpc": "2.0", "id": r["id"], "result": result }),
         Err(message) => {

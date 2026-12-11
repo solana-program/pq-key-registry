@@ -74,11 +74,13 @@ impl WalletSeed {
 
     /// Derives the seed fed to `scheme`'s deterministic key generation.
     pub fn keygen_seed(&self, scheme: SchemeId, key_index: u16) -> Zeroizing<Vec<u8>> {
-        let mut info = Vec::with_capacity(1 + INFO_PREFIX.len() + 4);
-        info.extend_from_slice(&tag_len(INFO_PREFIX));
-        info.extend_from_slice(INFO_PREFIX);
-        info.extend_from_slice(&scheme.to_u16().to_le_bytes());
-        info.extend_from_slice(&key_index.to_le_bytes());
+        let info = [
+            &tag_len(INFO_PREFIX)[..],
+            INFO_PREFIX,
+            &scheme.to_u16().to_le_bytes(),
+            &key_index.to_le_bytes(),
+        ]
+        .concat();
         let mut out = Zeroizing::new(vec![0u8; scheme.keygen_seed_len()]);
         self.hkdf()
             .expand(&info, &mut out)
