@@ -55,7 +55,7 @@ use {
 
 use crate::{
     keys::KeyArgs,
-    lock::{LockArgs, NewLockArgs},
+    lock::{LockArgs, NewLockArgs, SeedOrPassphrase},
     session::{report, Kind, Session},
     wallet::WalletArgs,
 };
@@ -214,7 +214,7 @@ fn register(args: SendArgs) -> Result<(), String> {
     vprintln!("root:     {}", encode_base64(&root));
     vprintln!("keys:     {}", args.keys.keys);
     let secret = args.lock.secret(&s.wallet, true)?;
-    let (nonce, lock) = args.lock.next(s.seed.as_ref(), secret.as_ref())?;
+    let (nonce, lock) = SeedOrPassphrase::new(s.seed.as_ref(), secret.as_ref())?.next();
     let sent = s.client.create(&s.auth(), root, nonce, lock)?;
     args.keys.finish(sent, Kind::Register, "registered", &c)
 }
@@ -240,10 +240,11 @@ fn update(
         println!("root unchanged; rotating the update lock");
     }
     let new_secret = new_lock.secret(&s.wallet)?;
-    let (nonce, next_lock) = args.lock.next(
+    let (nonce, next_lock) = SeedOrPassphrase::new(
         s.seed.as_ref(),
         new_secret.as_ref().or(opened.secret.as_ref()),
-    )?;
+    )?
+    .next();
     let sent = s
         .client
         .update(&s.auth(), root, *opened.unlock, nonce, next_lock)

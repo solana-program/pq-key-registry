@@ -75,43 +75,54 @@ impl LockArgs {
         .secret(wallet)
     }
 
-    /// The nonce and lock to set: from the passphrase, else the seed, with a
-    /// fresh random nonce.
-    pub(crate) fn next(
-        &self,
-        seed: Option<&WalletSeed>,
-        secret: Option<&LockSecret>,
-    ) -> Result<(LockNonce, Hash32), String> {
-        let nonce = new_lock_nonce();
-        match (secret, seed) {
-            (Some(s), _) => Ok((nonce, s.lock(&nonce))),
-            (None, Some(s)) => Ok((nonce, s.lock(&nonce))),
-            (None, None) => Err(NO_LOCK_SOURCE.into()),
-        }
-    }
-
     /// Opens `reg`'s lock for `update` or `close`: asks for the passphrase if
     /// one is used, and derives and checks the unlock. The passphrase is
     /// asked for once, so a typo cannot lock the wallet out: the current lock
     /// is checked against it. `update` may reuse the secret for its next lock.
     pub(crate) fn open(&self, s: &Session, reg: &Registry) -> Result<OpenedLock, String> {
         let secret = self.secret(&s.wallet, false)?;
-        let unlock = self.current(s.seed.as_ref(), secret.as_ref(), reg)?;
+        let unlock = SeedOrPassphrase::new(s.seed.as_ref(), secret.as_ref())?.current(reg)?;
         Ok(OpenedLock { unlock, secret })
     }
+}
 
-    /// The unlock of `reg`'s lock, from the passphrase, else the seed.
-    /// Checked before anything is sent.
-    pub(crate) fn current(
-        &self,
-        seed: Option<&WalletSeed>,
-        secret: Option<&LockSecret>,
-        reg: &Registry,
-    ) -> Result<Zeroizing<Hash32>, String> {
-        let unlock = match (secret, seed) {
-            (Some(s), _) => s.unlock(&reg.lock_nonce),
-            (None, Some(s)) => s.unlock(&reg.lock_nonce),
-            (None, None) => return Err(NO_LOCK_SOURCE.into()),
+/// What a lock is derived from: the passphrase's secret if one is used,
+/// else the wallet seed.
+#[derive(Clone, Copy)]
+pub(crate) enum SeedOrPassphrase<'a> {
+    Seed(&'a WalletSeed),
+    Passphrase(&'a LockSecret),
+}
+
+impl<'a> SeedOrPassphrase<'a> {
+    /// The passphrase wins over the seed; with neither, there is no lock.
+    pub(crate) fn new(
+        seed: Option<&'a WalletSeed>,
+        secret: Option<&'a LockSecret>,
+    ) -> Result<Self, String> {
+        match (secret, seed) {
+            (Some(s), _) => Ok(Self::Passphrase(s)),
+            (None, Some(s)) => Ok(Self::Seed(s)),
+            (None, None) => Err(NO_LOCK_SOURCE.into()),
+        }
+    }
+
+    /// A lock to set, with a fresh random nonce.
+    pub(crate) fn next(self) -> (LockNonce, Hash32) {
+        let nonce = new_lock_nonce();
+        let lock = match self {
+            Self::Seed(s) => s.lock(&nonce),
+            Self::Passphrase(s) => s.lock(&nonce),
+        };
+        (nonce, lock)
+    }
+
+    /// The unlock of `reg`'s lock, checked against it before anything is
+    /// sent.
+    pub(crate) fn current(self, reg: &Registry) -> Result<Zeroizing<Hash32>, String> {
+        let unlock = match self {
+            Self::Seed(s) => s.unlock(&reg.lock_nonce),
+            Self::Passphrase(s) => s.unlock(&reg.lock_nonce),
         };
         if lock_of(&unlock) != reg.lock {
             return Err(
@@ -221,37 +232,36 @@ mod tests {
     #[test]
     fn a_seed_lock_is_derived_fresh_and_its_unlock_is_checked() {
         let seed = WalletSeed::new([7; 32]);
-        let args = lock_args();
-        let (n1, l1) = args.next(Some(&seed), None).unwrap();
+        let source = SeedOrPassphrase::new(Some(&seed), None).unwrap();
+        let (n1, l1) = source.next();
         assert_eq!(l1, seed.lock(&n1));
-        assert_ne!(n1, args.next(Some(&seed), None).unwrap().0);
+        assert_ne!(n1, source.next().0);
 
         // The unlock is derived from the nonce on chain and checked against
         // the registered lock.
         let reg = registry(seed.address(), n1, l1);
-        assert_eq!(
-            *args.current(Some(&seed), None, &reg).unwrap(),
-            *seed.unlock(&n1)
-        );
+        assert_eq!(*source.current(&reg).unwrap(), *seed.unlock(&n1));
         let other = registry(seed.address(), [5; 16], l1);
-        assert!(args.current(Some(&seed), None, &other).is_err());
+        assert!(source.current(&other).is_err());
     }
 
     #[test]
     fn a_wallet_without_a_seed_locks_with_a_passphrase() {
         let wallet = [4u8; 32];
         let secret = LockSecret::from_passphrase_with("correct horse", &wallet, 64, 1, 1).unwrap();
-        let args = lock_args();
         // Setting and opening use the passphrase's secret, and the nonce on
         // chain is all that is needed to open the lock again.
-        let (nonce, lock) = args.next(None, Some(&secret)).unwrap();
+        let source = SeedOrPassphrase::new(None, Some(&secret)).unwrap();
+        let (nonce, lock) = source.next();
         let reg = registry(wallet, nonce, lock);
-        assert!(args.current(None, Some(&secret), &reg).is_ok());
+        assert!(source.current(&reg).is_ok());
         let other = LockSecret::from_passphrase_with("wrong horse", &wallet, 64, 1, 1).unwrap();
-        assert!(args.current(None, Some(&other), &reg).is_err());
+        assert!(SeedOrPassphrase::new(None, Some(&other))
+            .unwrap()
+            .current(&reg)
+            .is_err());
         // Neither a seed nor a passphrase: refused.
-        assert!(args.next(None, None).is_err());
-        assert!(args.current(None, None, &reg).is_err());
+        assert!(SeedOrPassphrase::new(None, None).is_err());
     }
 
     #[test]
@@ -289,15 +299,18 @@ mod tests {
         let wallet = [4u8; 32];
         let make = |pw| LockSecret::from_passphrase_with(pw, &wallet, 64, 1, 1).unwrap();
         let (old, new) = (make("old horse"), make("new horse"));
-        let args = lock_args();
-        let (n0, l0) = args.next(None, Some(&old)).unwrap();
+        let (old, new) = (
+            SeedOrPassphrase::new(None, Some(&old)).unwrap(),
+            SeedOrPassphrase::new(None, Some(&new)).unwrap(),
+        );
+        let (n0, l0) = old.next();
         let reg = registry(wallet, n0, l0);
         // Opened with the old passphrase, the next lock is of the new one.
-        assert!(args.current(None, Some(&old), &reg).is_ok());
-        let (n1, l1) = args.next(None, Some(&new)).unwrap();
+        assert!(old.current(&reg).is_ok());
+        let (n1, l1) = new.next();
         let next = registry(wallet, n1, l1);
-        assert!(args.current(None, Some(&new), &next).is_ok());
-        assert!(args.current(None, Some(&old), &next).is_err());
+        assert!(new.current(&next).is_ok());
+        assert!(old.current(&next).is_err());
     }
 
     #[test]
