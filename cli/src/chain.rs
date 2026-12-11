@@ -193,10 +193,10 @@ impl Client {
                 missing,
             });
         }
-        self.confirm(&tx)
+        self.send_and_confirm_transaction(&tx)
     }
 
-    fn confirm(&self, tx: &Transaction) -> Result<Sent, String> {
+    fn send_and_confirm_transaction(&self, tx: &Transaction) -> Result<Sent, String> {
         self.rpc
             .send_and_confirm_transaction(tx)
             .map(|sig| Sent::Confirmed(sig.to_string()))
@@ -234,10 +234,11 @@ impl Client {
                 return Err(format!("missing or invalid signature of {key}"));
             }
         }
-        self.confirm(&tx).map(|sent| match sent {
-            Sent::Confirmed(sig) => sig,
-            Sent::Pending { .. } => unreachable!("confirm only sends"),
-        })
+        self.send_and_confirm_transaction(&tx)
+            .map(|sent| match sent {
+                Sent::Confirmed(sig) => sig,
+                Sent::Pending { .. } => unreachable!("send_and_confirm_transaction only sends"),
+            })
     }
 
     /// Funds the registry up to the rent-exempt minimum (lamports already at
