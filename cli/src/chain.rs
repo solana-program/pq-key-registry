@@ -2,6 +2,7 @@
 //! the registry instructions.
 
 use {
+    base64::{engine::general_purpose::STANDARD as BASE64, Engine},
     clap::Args,
     solana_commitment_config::CommitmentConfig,
     solana_instruction::Instruction,
@@ -18,6 +19,7 @@ use {
     solana_pubkey::Pubkey,
     solana_rpc_client::rpc_client::RpcClient,
     solana_rpc_client_api::client_error::Error as ClientError,
+    solana_signature::Signature,
     solana_signer::Signer,
     solana_transaction::Transaction,
     solana_transaction_error::TransactionError,
@@ -26,19 +28,26 @@ use {
 
 /// Which cluster and program to talk to.
 #[derive(Args)]
+#[command(next_help_heading = "Network")]
 pub struct NetArgs {
     /// RPC URL, or a moniker: mainnet-beta (m), devnet (d), testnet (t),
     /// localhost (l).
-    #[arg(long, short = 'u', default_value = "localhost")]
+    #[arg(
+        long,
+        short = 'u',
+        env = "PQ_REGISTRY_URL",
+        default_value = "localhost"
+    )]
     url: String,
     /// Registry program ID. Required until a real program ID is set in the
     /// interface crate (`PROGRAM_ID` is all zeros).
-    #[arg(long)]
+    #[arg(long, env = "PQ_REGISTRY_PROGRAM_ID")]
     program_id: Option<Pubkey>,
 }
 
 /// Who pays. The wallet itself signs every registry instruction.
 #[derive(Args)]
+#[command(next_help_heading = "Signing")]
 pub struct SignerArgs {
     /// Keypair file that pays the fees and, for `register`, the rent deposit.
     /// Default: the wallet.
@@ -57,6 +66,29 @@ impl SignerArgs {
     }
 }
 
+/// Who signs a registry transaction. The wallet always must; the fee payer
+/// too, if it is another account. A signer given as `None` is signed for
+/// elsewhere (for example by a hardware wallet), see [`Sent::Pending`].
+pub struct Auth<'a> {
+    pub wallet: Pubkey,
+    pub keypair: Option<&'a Keypair>,
+    /// The fee payer, if not the wallet.
+    pub payer: Option<&'a Keypair>,
+}
+
+/// The outcome of a registry transaction.
+pub enum Sent {
+    Confirmed(String),
+    /// Signatures are missing. `message` is what each missing signer signs;
+    /// `transaction` is the partially signed transaction to complete with
+    /// [`Client::submit`]. Both are base64.
+    Pending {
+        transaction: String,
+        message: String,
+        missing: Vec<Pubkey>,
+    },
+}
+
 /// An RPC connection to the registry program.
 pub struct Client {
     rpc: RpcClient,
@@ -73,15 +105,19 @@ fn rpc_url(moniker: &str) -> &str {
     }
 }
 
-/// A readable message for a failed transaction of `ixs`, naming registry
-/// errors. Custom error codes are decoded only when the failing instruction
-/// belongs to the registry program: other programs' codes overlap with it.
-fn describe_send(e: ClientError, program_id: &Pubkey, ixs: &[Instruction]) -> String {
+/// A readable message for a failed transaction `tx`, naming registry errors.
+/// Custom error codes are decoded only when the failing instruction belongs
+/// to the registry program: other programs' codes overlap with it.
+fn describe_send(e: ClientError, program_id: &Pubkey, tx: &Transaction) -> String {
+    let program_of = |index: u8| {
+        let ix = tx.message.instructions.get(usize::from(index))?;
+        tx.message
+            .account_keys
+            .get(usize::from(ix.program_id_index))
+    };
     match e.get_transaction_error() {
         Some(TransactionError::InstructionError(index, InstructionError::Custom(code)))
-            if ixs
-                .get(usize::from(index))
-                .is_some_and(|ix| ix.program_id == *program_id) =>
+            if program_of(index) == Some(program_id) =>
         {
             match RegistryError::from_u32(code) {
                 Some(re) => format!("the registry program refused: {re:?} (code {code})"),
@@ -136,24 +172,77 @@ impl Client {
         Ok(Some(reg))
     }
 
-    fn send(
-        &self,
-        ixs: &[Instruction],
-        wallet: &Keypair,
-        payer: Option<&Keypair>,
-    ) -> Result<String, String> {
-        let payer = payer.unwrap_or(wallet);
-        let mut signers = vec![payer];
-        if payer.pubkey() != wallet.pubkey() {
-            signers.push(wallet);
-        }
+    /// Builds the transaction of `ixs`, signs it with the keypairs `auth`
+    /// holds, and sends it if no other signature is missing. Otherwise it
+    /// returns the partially signed transaction for [`Self::submit`].
+    fn send(&self, ixs: &[Instruction], auth: &Auth) -> Result<Sent, String> {
+        let payer = auth.payer.map_or(auth.wallet, |p| p.pubkey());
+        let mut tx = Transaction::new_with_payer(ixs, Some(&payer));
         let blockhash = self.rpc.get_latest_blockhash().map_err(describe)?;
-        let tx =
-            Transaction::new_signed_with_payer(ixs, Some(&payer.pubkey()), &signers, blockhash);
+        let held: Vec<&Keypair> = auth.payer.into_iter().chain(auth.keypair).collect();
+        tx.try_partial_sign(&held, blockhash)
+            .map_err(|e| format!("signing: {e}"))?;
+        let required = usize::from(tx.message.header.num_required_signatures);
+        let missing: Vec<Pubkey> = tx.message.account_keys[..required]
+            .iter()
+            .zip(&tx.signatures)
+            .filter(|(_, sig)| **sig == Signature::default())
+            .map(|(key, _)| *key)
+            .collect();
+        if !missing.is_empty() {
+            let message = BASE64.encode(tx.message_data());
+            let transaction = BASE64.encode(wincode::serialize(&tx).map_err(|e| e.to_string())?);
+            return Ok(Sent::Pending {
+                transaction,
+                message,
+                missing,
+            });
+        }
+        self.confirm(&tx)
+    }
+
+    fn confirm(&self, tx: &Transaction) -> Result<Sent, String> {
         self.rpc
-            .send_and_confirm_transaction(&tx)
-            .map(|sig| sig.to_string())
-            .map_err(|e| describe_send(e, &self.program_id, ixs))
+            .send_and_confirm_transaction(tx)
+            .map(|sig| Sent::Confirmed(sig.to_string()))
+            .map_err(|e| describe_send(e, &self.program_id, tx))
+    }
+
+    /// Adds `signatures` (signer address and signature) to a partially
+    /// signed `transaction` (base64) from [`Sent::Pending`], checks that it
+    /// is fully and validly signed, and sends it. The blockhash expires after
+    /// about a minute, so this must follow soon after.
+    pub fn submit(
+        &self,
+        transaction: &str,
+        signatures: &[(Pubkey, Signature)],
+    ) -> Result<String, String> {
+        let bytes = BASE64
+            .decode(transaction)
+            .map_err(|_| "transaction is not base64")?;
+        let mut tx: Transaction =
+            wincode::deserialize(&bytes).map_err(|e| format!("transaction: {e}"))?;
+        let required = usize::from(tx.message.header.num_required_signatures);
+        for (key, sig) in signatures {
+            let at = tx.message.account_keys[..required]
+                .iter()
+                .position(|k| k == key)
+                .ok_or_else(|| format!("{key} is not a required signer of this transaction"))?;
+            tx.signatures[at] = *sig;
+        }
+        let data = tx.message_data();
+        for (key, sig) in tx.message.account_keys[..required]
+            .iter()
+            .zip(&tx.signatures)
+        {
+            if !sig.verify(key.as_ref(), &data) {
+                return Err(format!("missing or invalid signature of {key}"));
+            }
+        }
+        self.confirm(&tx).map(|sent| match sent {
+            Sent::Confirmed(sig) => sig,
+            Sent::Pending { .. } => unreachable!("confirm only sends"),
+        })
     }
 
     /// Funds the registry up to the rent-exempt minimum (lamports already at
@@ -161,13 +250,12 @@ impl Client {
     /// pays the deposit.
     pub fn create(
         &self,
-        wallet: &Keypair,
-        payer: Option<&Keypair>,
+        auth: &Auth,
         root: Hash32,
         lock_nonce: LockNonce,
         lock: Hash32,
-    ) -> Result<String, String> {
-        let registry = self.registry_address(&wallet.pubkey());
+    ) -> Result<Sent, String> {
+        let registry = self.registry_address(&auth.wallet);
         let rent = self
             .rpc
             .get_minimum_balance_for_rent_exemption(ACCOUNT_LEN)
@@ -179,44 +267,82 @@ impl Client {
             .value;
         let ixs = instruction::create_with_deposit(
             &self.program_id,
-            &payer.unwrap_or(wallet).pubkey(),
-            &wallet.pubkey(),
+            &auth.payer.map_or(auth.wallet, |p| p.pubkey()),
+            &auth.wallet,
             rent.saturating_sub(held),
             root,
             lock_nonce,
             lock,
         );
-        self.send(&ixs, wallet, payer)
+        self.send(&ixs, auth)
     }
 
     pub fn update(
         &self,
-        wallet: &Keypair,
-        payer: Option<&Keypair>,
+        auth: &Auth,
         new_root: Hash32,
         unlock: Hash32,
         next_lock_nonce: LockNonce,
         next_lock: Hash32,
-    ) -> Result<String, String> {
+    ) -> Result<Sent, String> {
         let ix = instruction::update(
             &self.program_id,
-            &wallet.pubkey(),
+            &auth.wallet,
             new_root,
             unlock,
             next_lock_nonce,
             next_lock,
         );
-        self.send(&[ix], wallet, payer)
+        self.send(&[ix], auth)
     }
 
-    pub fn close(
-        &self,
-        wallet: &Keypair,
-        payer: Option<&Keypair>,
-        destination: &Pubkey,
-        unlock: Hash32,
-    ) -> Result<String, String> {
-        let ix = instruction::close(&self.program_id, &wallet.pubkey(), destination, unlock);
-        self.send(&[ix], wallet, payer)
+    pub fn close(&self, auth: &Auth, destination: &Pubkey, unlock: Hash32) -> Result<Sent, String> {
+        let ix = instruction::close(&self.program_id, &auth.wallet, destination, unlock);
+        self.send(&[ix], auth)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A partially signed transaction survives the base64 hand-off between
+    /// `register` and `send-signed`.
+    #[test]
+    fn transaction_roundtrips_through_wincode() {
+        let payer = Keypair::new();
+        let ix = instruction::close(
+            &Pubkey::new_unique(),
+            &payer.pubkey(),
+            &payer.pubkey(),
+            [1; 32],
+        );
+        let mut tx = Transaction::new_with_payer(&[ix], Some(&payer.pubkey()));
+        tx.partial_sign(&[&payer], Default::default());
+        let bytes = wincode::serialize(&tx).unwrap();
+        let back: Transaction = wincode::deserialize(&bytes).unwrap();
+        assert_eq!(back, tx);
+    }
+
+    /// Registry error codes are named only for the registry's instructions.
+    #[test]
+    fn registry_errors_are_decoded_from_the_transaction() {
+        let payer = Keypair::new();
+        let program = Pubkey::new_unique();
+        let registry_ix = instruction::close(&program, &payer.pubkey(), &payer.pubkey(), [1; 32]);
+        let other_ix = instruction::close(
+            &Pubkey::new_unique(),
+            &payer.pubkey(),
+            &payer.pubkey(),
+            [1; 32],
+        );
+        let tx = Transaction::new_with_payer(&[other_ix, registry_ix], Some(&payer.pubkey()));
+        let fail = |index: u8| {
+            let e = TransactionError::InstructionError(index, InstructionError::Custom(6));
+            describe_send(ClientError::from(e), &program, &tx)
+        };
+        assert!(fail(1).contains("WrongUnlock"), "{}", fail(1));
+        assert!(!fail(0).contains("WrongUnlock"));
+        assert!(!fail(9).contains("WrongUnlock"));
     }
 }

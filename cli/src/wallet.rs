@@ -15,7 +15,8 @@ use {
 /// The wallet: a keypair file, or a BIP39 mnemonic and an account index. Its
 /// ed25519 seed is what the PQ keys are derived from (see docs/PROTOCOL.md).
 /// A wallet whose seed this tool cannot read is given by `--wallet-address`:
-/// every key must then be imported.
+/// every key must then be imported, the lock must come from a passphrase, and
+/// the transaction is signed elsewhere.
 ///
 /// WARNING (demo only): secrets on the command line leak into shell history
 /// and the process list. Do not use real funds' secrets with this tool.
@@ -64,14 +65,23 @@ impl WalletArgs {
         keypair_from_seed_and_derivation_path(&seed[..], Some(path)).map_err(|e| e.to_string())
     }
 
+    /// The wallet address and its keypair, or `None` for a wallet given by
+    /// address only. Loads the keypair once.
+    pub(crate) fn load(&self) -> Result<(Pubkey, Option<Keypair>), String> {
+        match self.wallet_address {
+            Some(address) => Ok((address, None)),
+            None => {
+                let keypair = self.keypair()?;
+                Ok((keypair.pubkey(), Some(keypair)))
+            }
+        }
+    }
+
     /// The wallet address and, unless it is given by address only, its seed.
     /// For commands that need no signer.
     pub(crate) fn identity(&self) -> Result<(Pubkey, Option<WalletSeed>), String> {
-        if let Some(address) = self.wallet_address {
-            return Ok((address, None));
-        }
-        let keypair = self.keypair()?;
-        Ok((keypair.pubkey(), Some(WalletSeed::from_keypair(&keypair))))
+        let (address, keypair) = self.load()?;
+        Ok((address, keypair.as_ref().map(WalletSeed::from_keypair)))
     }
 }
 
@@ -82,13 +92,8 @@ mod tests {
         solana_pq_key_registry_keygen::{
             backend::RustCryptoBackend, keyfile::encode_base64, keyset::KeySet, tree,
         },
-        solana_signer::Signer,
     };
 
-    /// Pins the whole derivation, from mnemonic to registered root, so that a
-    /// change anywhere along it (wallet path, HKDF, keygen, tree or root
-    /// hashing) fails here instead of silently changing every user's root.
-    /// The root is this implementation's own output, recorded once.
     #[test]
     fn mnemonic_to_root_vector() {
         let wallet = WalletArgs {

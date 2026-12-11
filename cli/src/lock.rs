@@ -10,7 +10,6 @@ use {
     },
     solana_pq_key_registry_keygen::derive::{new_lock_nonce, LockSecret, WalletSeed},
     solana_pubkey::Pubkey,
-    solana_signer::Signer,
     std::{fs, path::PathBuf},
     zeroize::Zeroizing,
 };
@@ -96,8 +95,8 @@ impl LockArgs {
     /// asked for once, so a typo cannot lock the wallet out: the current lock
     /// is checked against it. `update` may reuse the secret for its next lock.
     pub(crate) fn open(&self, s: &Session, reg: &Registry) -> Result<OpenedLock, String> {
-        let secret = self.secret(&s.wallet.pubkey(), false)?;
-        let unlock = self.current(Some(&s.seed), secret.as_ref(), reg)?;
+        let secret = self.secret(&s.wallet, false)?;
+        let unlock = self.current(s.seed.as_ref(), secret.as_ref(), reg)?;
         Ok(OpenedLock { unlock, secret })
     }
 

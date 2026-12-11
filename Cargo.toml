@@ -42,6 +42,7 @@ solana-pubkey = "4"
 solana-rpc-client = "4"
 solana-rpc-client-api = "4"
 solana-sha256-hasher = { version = "3.1.0", features = ["sha2"] }
+solana-signature = "3"
 solana-signer = "4"
 solana-system-interface = { version = "3.3", features = ["bincode"] }
 solana-transaction = "5.1"
@@ -69,11 +70,12 @@ zeroize = { version = "1.8", features = ["derive"] }
 
 # Utilities
 base64 = "0.22"
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.5", features = ["derive", "env"] }
 hex = "0.4"
 rpassword = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
+wincode = "0.6"
 
 # Testing
 mollusk-svm = "0.18"

@@ -472,6 +472,10 @@ and lock. `Close` reveals the current `unlock`.
   the wallet must send an `Update` with a fresh lock (it may keep the same
   root) and retry until one is finalized. A wallet must not treat itself as
   protected while the replacing transaction is unconfirmed.
+  A transaction that is built but left unsent, for example to be signed on
+  another device, already contains its unlock: a client must say so, and
+  the unlock is as exposed as if it had been broadcast once the transaction
+  is shown or stored anywhere others can read it.
 - Cost: 48 bytes in the account and one SHA-256 per `Update` or `Close`. The
   chain verifies no PQ signature.
 

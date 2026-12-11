@@ -15,9 +15,6 @@ mod wallet;
 use {
     chain::{Client, NetArgs, SignerArgs},
     clap::{Args, Parser, Subcommand},
-    keys::KeyArgs,
-    lock::{LockArgs, NewLockArgs},
-    session::Session,
     solana_pq_key_registry_interface::{merkle::Hash32, scheme::SchemeId},
     solana_pq_key_registry_keygen::{
         backend::RustCryptoBackend,
@@ -25,8 +22,14 @@ use {
         keyfile::{decode_hash, encode_base64, KeyFile},
     },
     solana_pubkey::Pubkey,
-    solana_signer::Signer,
+    solana_signature::Signature,
     std::{fs, path::PathBuf, process::ExitCode},
+};
+
+use crate::{
+    keys::KeyArgs,
+    lock::{LockArgs, NewLockArgs},
+    session::{report, Kind, Session},
     wallet::WalletArgs,
 };
 
@@ -72,8 +75,8 @@ enum Command {
         #[command(flatten)]
         keys: KeyArgs,
         /// Expected root, base64.
-        #[arg(long)]
-        root: String,
+        #[arg(long, value_parser = parse_root)]
+        root: Hash32,
     },
     /// Self-check every key, then register the resulting root for the
     /// wallet.
@@ -100,6 +103,24 @@ enum Command {
         #[command(flatten)]
         lock: LockArgs,
     },
+    /// Complete a transaction that an earlier command left unsent for lack of
+    /// signatures, and send it.
+    SendSigned {
+        #[command(flatten)]
+        net: NetArgs,
+        /// The partially signed transaction the earlier command printed.
+        #[arg(long)]
+        transaction: String,
+        /// `ADDRESS=SIGNATURE` of a missing signer, the signature in base58;
+        /// repeatable.
+        #[arg(
+            long = "signature",
+            value_name = "ADDRESS=SIGNATURE",
+            required = true,
+            value_parser = parse_signer_signature
+        )]
+        signatures: Vec<(Pubkey, Signature)>,
+    },
     /// Show a wallet's registered root. Needs no secret. With `--key-file`
     /// or `--root`, fails unless the registered root matches.
     Status {
@@ -112,8 +133,8 @@ enum Command {
         #[arg(long)]
         key_file: Option<PathBuf>,
         /// Root to compare against, base64 (e.g. from `root`).
-        #[arg(long)]
-        root: Option<String>,
+        #[arg(long, value_parser = parse_root)]
+        root: Option<Hash32>,
     },
     /// Check a key file offline: rebuild the root from its keys. Needs no
     /// secret.
@@ -121,6 +142,15 @@ enum Command {
         /// Path to the key file.
         path: PathBuf,
     },
+}
+
+/// `ADDRESS=SIGNATURE`, the signature in base58.
+fn parse_signer_signature(s: &str) -> Result<(Pubkey, Signature), String> {
+    let (key, sig) = s.split_once('=').ok_or("expected ADDRESS=SIGNATURE")?;
+    Ok((
+        key.parse().map_err(|e| format!("{key}: {e}"))?,
+        sig.parse().map_err(|e| format!("{sig}: {e}"))?,
+    ))
 }
 
 fn parse_root(s: &str) -> Result<Hash32, String> {
@@ -142,25 +172,20 @@ fn unlock_revealed(e: String) -> String {
 
 fn register(args: SendArgs) -> Result<(), String> {
     let s = Session::open(&args.net, &args.keys.wallet, &args.signer)?;
-    if let Some(reg) = s.client.fetch(&s.wallet.pubkey())? {
+    if let Some(reg) = s.client.fetch(&s.wallet)? {
         return Err(format!(
             "already registered (root {}); use `update`",
             encode_base64(&reg.root)
         ));
     }
-    let c = args
-        .keys
-        .checked_commitment(&s.wallet.pubkey(), Some(&s.seed))?;
+    let c = args.keys.checked_commitment(&s.wallet, s.seed.as_ref())?;
     let root = c.root();
     println!("root:     {}", encode_base64(&root));
     println!("keys:     {}", args.keys.keys);
-    let secret = args.lock.secret(&s.wallet.pubkey(), true)?;
-    let (nonce, lock) = args.lock.next(Some(&s.seed), secret.as_ref())?;
-    let sig = s
-        .client
-        .create(&s.wallet, s.payer.as_ref(), root, nonce, lock)?;
-    println!("registered: {sig}");
-    args.keys.write_key_file(&c)
+    let secret = args.lock.secret(&s.wallet, true)?;
+    let (nonce, lock) = args.lock.next(s.seed.as_ref(), secret.as_ref())?;
+    let sent = s.client.create(&s.auth(), root, nonce, lock)?;
+    args.keys.finish(sent, Kind::Register, "registered", &c)
 }
 
 fn update(
@@ -172,12 +197,10 @@ fn update(
     let s = Session::open(&args.net, &args.keys.wallet, &args.signer)?;
     let current = s
         .client
-        .fetch(&s.wallet.pubkey())?
+        .fetch(&s.wallet)?
         .ok_or("not registered; use `register`")?;
     let opened = args.lock.open(&s, &current)?;
-    let c = args
-        .keys
-        .checked_commitment(&s.wallet.pubkey(), Some(&s.seed))?;
+    let c = args.keys.checked_commitment(&s.wallet, s.seed.as_ref())?;
     let root = c.root();
     println!("old root: {}", encode_base64(&current.root));
     println!("new root: {}", encode_base64(&root));
@@ -185,24 +208,16 @@ fn update(
     if root == current.root {
         println!("root unchanged; rotating the update lock");
     }
-    let new_secret = new_lock.secret(&s.wallet.pubkey())?;
+    let new_secret = new_lock.secret(&s.wallet)?;
     let (nonce, next_lock) = args.lock.next(
-        Some(&s.seed),
+        s.seed.as_ref(),
         new_secret.as_ref().or(opened.secret.as_ref()),
     )?;
-    let sig = s
+    let sent = s
         .client
-        .update(
-            &s.wallet,
-            s.payer.as_ref(),
-            root,
-            *opened.unlock,
-            nonce,
-            next_lock,
-        )
+        .update(&s.auth(), root, *opened.unlock, nonce, next_lock)
         .map_err(unlock_revealed)?;
-    println!("updated: {sig}");
-    args.keys.write_key_file(&c)
+    args.keys.finish(sent, Kind::Update, "updated", &c)
 }
 
 fn run(cli: Cli) -> Result<(), String> {
@@ -230,10 +245,9 @@ fn run(cli: Cli) -> Result<(), String> {
             args.write_key_file(&c)
         }
         Command::SelfCheck { keys, root } => {
-            let expected = parse_root(&root)?;
             let (address, seed) = keys.wallet.identity()?;
             let c = keys.checked_commitment(&address, seed.as_ref())?;
-            if c.root() != expected {
+            if c.root() != root {
                 return Err("rebuilt root does not match expected root".into());
             }
             println!("ok");
@@ -249,15 +263,27 @@ fn run(cli: Cli) -> Result<(), String> {
             lock,
         } => {
             let s = Session::open(&net, &wallet, &signer)?;
-            let address = s.wallet.pubkey();
-            let current = s.client.fetch(&address)?.ok_or("not registered")?;
+            let current = s.client.fetch(&s.wallet)?.ok_or("not registered")?;
             let opened = lock.open(&s, &current)?;
-            let destination = destination.unwrap_or(address);
-            let sig = s
+            let destination = destination.unwrap_or(s.wallet);
+            let sent = s
                 .client
-                .close(&s.wallet, s.payer.as_ref(), &destination, *opened.unlock)
+                .close(&s.auth(), &destination, *opened.unlock)
                 .map_err(unlock_revealed)?;
-            println!("closed, deposit sent to {destination}: {sig}");
+            report(
+                sent,
+                Kind::Close,
+                &format!("closed, deposit sent to {destination}"),
+            );
+            Ok(())
+        }
+        Command::SendSigned {
+            net,
+            transaction,
+            signatures,
+        } => {
+            let sig = Client::new(&net)?.submit(&transaction, &signatures)?;
+            println!("sent: {sig}");
             Ok(())
         }
         Command::Status {
@@ -296,7 +322,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 ));
             }
             if let Some(r) = &root {
-                expected.push(("--root".to_string(), parse_root(r)?));
+                expected.push(("--root".to_string(), *r));
             }
             for (what, want) in expected {
                 if registered != Some(want) {
@@ -322,5 +348,53 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Malformed roots and signatures are refused by clap, before any work.
+    #[test]
+    fn roots_and_signatures_are_parsed_by_clap() {
+        let a = "11111111111111111111111111111112";
+        let root = encode_base64(&[7; 32]);
+        let ok = |args: &[&str]| Cli::try_parse_from(args.iter()).is_ok();
+        assert!(ok(&["x", "status", "--wallet", a, "--root", &root]));
+        assert!(!ok(&["x", "status", "--wallet", a, "--root", "AAAA"]));
+        assert!(!ok(&[
+            "x",
+            "status",
+            "--wallet",
+            a,
+            "--root",
+            "not base64!"
+        ]));
+        assert!(ok(&[
+            "x",
+            "self-check",
+            "--wallet-address",
+            a,
+            "--root",
+            &root
+        ]));
+        assert!(!ok(&[
+            "x",
+            "self-check",
+            "--wallet-address",
+            a,
+            "--root",
+            "AAAA"
+        ]));
+
+        let sig = Signature::default().to_string();
+        let send = |s: &str| ok(&["x", "send-signed", "--transaction", "t", "--signature", s]);
+        assert!(send(&format!("{a}={sig}")));
+        assert!(!send(a));
+        assert!(!send(&format!("nope={sig}")));
+        assert!(!send(&format!("{a}=nope")));
+        // At least one signature.
+        assert!(!ok(&["x", "send-signed", "--transaction", "t"]));
     }
 }

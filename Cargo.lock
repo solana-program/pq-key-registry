@@ -3991,6 +3991,7 @@ dependencies = [
  "bip39",
  "clap",
  "rpassword",
+ "serde_json",
  "solana-commitment-config",
  "solana-derivation-path",
  "solana-instruction 4.0.0",
@@ -4001,9 +4002,11 @@ dependencies = [
  "solana-pubkey 4.4.0",
  "solana-rpc-client",
  "solana-rpc-client-api",
+ "solana-signature",
  "solana-signer",
  "solana-transaction",
  "solana-transaction-error",
+ "wincode",
  "zeroize",
 ]
 

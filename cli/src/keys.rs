@@ -1,7 +1,10 @@
 //! The keys a command commits, and the key file.
 
 use {
-    crate::{import::ImportSpec, wallet::WalletArgs},
+    crate::chain::Sent,
+    crate::import::ImportSpec,
+    crate::session::{report, Kind},
+    crate::wallet::WalletArgs,
     clap::Args,
     solana_pq_key_registry_interface::scheme::SchemeId,
     solana_pq_key_registry_keygen::{
@@ -36,7 +39,7 @@ pub(crate) struct KeyArgs {
     /// Write the wallet, key set, root and every public key to this JSON
     /// file (no secrets; proofs follow from the keys). Refuses to overwrite
     /// an existing file.
-    #[arg(long)]
+    #[arg(long, help_heading = "Keys")]
     pub(crate) key_file: Option<PathBuf>,
 }
 
@@ -94,6 +97,29 @@ impl KeyArgs {
         f.write_all(KeyFile::from_commitment(c).to_json().as_bytes())
             .map_err(io)?;
         eprintln!("wrote key file {}", path.display());
+        Ok(())
+    }
+}
+
+impl KeyArgs {
+    /// Writes the key file once `sent` is confirmed. An unsent root is not
+    /// in use, so its key file would describe a root that is not on chain.
+    pub(crate) fn finish(
+        &self,
+        sent: Sent,
+        kind: Kind,
+        done: &str,
+        c: &Commitment,
+    ) -> Result<(), String> {
+        if report(sent, kind, done) {
+            return self.write_key_file(c);
+        }
+        if self.key_file.is_some() {
+            println!(
+                "no key file written: the root is not registered yet. After `send-signed`, \
+                 rebuild it with `root --key-file` and the same keys"
+            );
+        }
         Ok(())
     }
 }

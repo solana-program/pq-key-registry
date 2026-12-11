@@ -1,4 +1,4 @@
-50
+52
 ACVP
 Argon2id
 argv
@@ -7,6 +7,7 @@ backends
 base58
 base64
 BIP39
+blockhash
 CLI
 CSPRNG
 devnet
@@ -22,6 +23,7 @@ Keygen
 keygen
 Keypair
 keypair
+keypairs
 Lamports
 lamports
 localhost

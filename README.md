@@ -84,6 +84,11 @@ funds a fee payer, and then, for the wallet of a public BIP39 test mnemonic:
 4. `close`: deletes the registry and refunds the deposit; `status` then shows
    no registered root.
 
+5. A second wallet whose seed the tool never reads, as with a hardware
+   wallet: its key is imported, its update lock comes from a passphrase, and
+   its transaction is signed in a separate step (see
+   [Wallets without a readable seed](#wallets-without-a-readable-seed)).
+
 Each command is printed before it runs. The key files and the validator log
 stay in the work directory printed at the end. Set `RPC_PORT` to use another
 port, or `KEEP=1` to leave the validator running.
@@ -103,10 +108,14 @@ cargo install --path cli        # installs `solana-pq-key-registry`
 | `root` | yes | Self-checks every key and prints the root, offline. |
 | `self-check --root <BASE64>` | yes | Self-checks every key and compares against a root, offline. |
 | `check-key-file <PATH>` | no | Rebuilds the root from the keys in a key file, offline. |
+| `send-signed` | no | Completes a transaction that `register`, `update` or `close` left unsent for lack of a signature, and sends it. |
 | `kat` | no | Checks the signature backend against every known-answer vector. |
 | `schemes` | no | Lists scheme IDs and key and signature sizes. |
 
 Roots are printed and read as base64, as in key files.
+
+`--url` and `--program-id` can also be set once in the environment, as
+`PQ_REGISTRY_URL` and `PQ_REGISTRY_PROGRAM_ID`.
 
 Example against devnet, with the program deployed at `$PROGRAM_ID`:
 
@@ -139,8 +148,7 @@ a new lock is confirmed.
 
 A hardware wallet, a remote signer or a threshold (MPC) key does not give out
 its ed25519 seed, so the tool cannot derive PQ keys from it. Such a wallet is
-given by `--wallet-address` instead. Its keys must all be imported, and the
-commands that need no signer, `root` and `self-check`, accept it:
+given by `--wallet-address` instead, and then:
 
 - **Every key is imported**: generated elsewhere, for example in an HSM.
   `--import-key SCHEME_ID:KEY_INDEX:PUBLIC_KEY_FILE:SIGNATURE_FILE` (repeat
@@ -161,6 +169,22 @@ commands that need no signer, `root` and `self-check`, accept it:
   --new-lock-passphrase[=FILE]` changes it, and also moves a seed-derived lock to a
   passphrase. A lock is never taken as given, so there is no way to register
   one derived elsewhere.
+- **The wallet signs elsewhere.** `register`, `update` and `close` sign what
+  they can, and if the wallet's signature is missing they print the message
+  to sign and a partially signed transaction instead of sending. Sign the
+  message with the wallet, then within about a minute (the blockhash
+  expires) run `send-signed --transaction <BASE64> --signature
+  ADDRESS=SIGNATURE`, the signature in base58. No key file is written until
+  the transaction is confirmed.
+
+```sh
+# DEMO ONLY, an example that is not part of the released tool: fn.pk, fn.sig, fn.sk
+cargo run --release -p solana-pq-key-registry --example holder_key -- 0x0201 fn
+solana-pq-key-registry register --wallet-address $WALLET $NET --keys 0x0201=1 \
+    --import-key 0x0201:0:fn.pk:fn.sig --lock-passphrase --key-file keys.json
+# ... prints the message and the transaction; sign the message with the wallet ...
+solana-pq-key-registry send-signed $NET --transaction "$TX" --signature "$WALLET=$SIG"
+```
 
 ### Key sets and key files
 
@@ -190,6 +214,7 @@ There is no way to register a root computed elsewhere: `register` and
 ```sh
 cargo build-sbf --manifest-path program/Cargo.toml   # the program tests load this .so
 cargo test --workspace --release                     # includes the known-answer tests
+cargo test -p solana-pq-key-registry --release                  # CLI end to end, against a mock RPC
 scripts/demo.sh                                      # end to end on a local validator
 ```
 
@@ -220,6 +245,8 @@ scripts/demo.sh                                      # end to end on a local val
 - Production secret handling: read the mnemonic and BIP39 passphrase from a
   file, stdin or a prompt instead of argv, and zeroize every copy. (The lock
   passphrase already comes from a prompt or a private file.)
+- Signing through a hardware wallet directly (for example `usb://ledger`) and
+  durable nonces, so the offline signature does not race the blockhash.
 
 ## License
 
