@@ -20,6 +20,9 @@ config = "scripts/spellcheck.toml"
 [workspace.metadata.cli]
 solana = "4.4.2"
 
+[workspace.metadata.toolchains]
+nightly = "nightly-2026-07-16"
+
 [workspace.dependencies]
 # Workspace crates
 solana-pq-key-registry-interface = { path = "interface", version = "0.1.0", default-features = false }

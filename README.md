@@ -226,7 +226,11 @@ scripts/demo.sh                                      # end to end on a local val
   (mollusk-svm 0.18) needs. `cargo build-sbf` uses its own toolchain.
 - CI runs `fmt`, `clippy -D warnings`, the tests, the known-answer tests
   through the CLI, and `cargo audit` (ignored advisories are listed with
-  reasons in [`.cargo/audit.toml`](.cargo/audit.toml)).
+  reasons in [`.cargo/audit.toml`](.cargo/audit.toml)). `fmt`, `clippy` and
+  `doc` use the nightly pinned in `Cargo.toml`
+  (`workspace.metadata.toolchains.nightly`), as in the other
+  `solana-program` repositories: run them through `make`, for example
+  `make clippy-keygen`.
 - The signature crates are pinned exactly (`=x.y.z`), because registered
   roots commit to their keygen output. Upgrading one, or replacing it, is
   only allowed if [`keygen/kat/`](keygen/kat) still passes unchanged.
