@@ -6,27 +6,28 @@
 //! zeroize every copy.
 
 mod chain;
+mod keys;
+mod lock;
+mod session;
+mod wallet;
 
 use {
-    chain::{read_keypair, Client, NetArgs, SignerArgs},
+    chain::{Client, NetArgs, SignerArgs},
     clap::{Args, Parser, Subcommand},
-    solana_derivation_path::DerivationPath,
-    solana_keypair::{seed_derivable::keypair_from_seed_and_derivation_path, Keypair},
-    solana_pq_key_registry_interface::{
-        lock::lock_of, merkle::Hash32, scheme::SchemeId, state::Registry,
-    },
+    keys::KeyArgs,
+    lock::current_unlock,
+    session::Session,
+    solana_pq_key_registry_interface::{merkle::Hash32, scheme::SchemeId},
     solana_pq_key_registry_keygen::{
         backend::RustCryptoBackend,
-        derive::{new_lock_nonce, WalletSeed},
+        derive::new_lock_nonce,
         kat,
         keyfile::{decode_hash, encode_base64, KeyFile},
-        keyset::KeySet,
-        tree::{self, Commitment},
     },
     solana_pubkey::Pubkey,
     solana_signer::Signer,
-    std::{fs, io::Write, path::PathBuf, process::ExitCode, time::Instant},
-    zeroize::Zeroizing,
+    std::{fs, path::PathBuf, process::ExitCode},
+    wallet::WalletArgs,
 };
 
 #[derive(Parser)]
@@ -34,145 +35,6 @@ use {
 struct Cli {
     #[command(subcommand)]
     command: Command,
-}
-
-/// The wallet: a keypair file, or a BIP39 mnemonic and an account index. Its
-/// ed25519 seed is what the PQ keys are derived from (see docs/PROTOCOL.md).
-///
-/// WARNING (demo only): secrets on the command line leak into shell history
-/// and the process list. Do not use real funds' secrets with this tool.
-#[derive(Args)]
-struct WalletArgs {
-    /// Wallet keypair file (`solana-keygen` JSON). Use this for wallets
-    /// without a derivation path, such as those from `solana-keygen new`.
-    #[arg(
-        long,
-        required_unless_present = "mnemonic",
-        conflicts_with = "mnemonic"
-    )]
-    keypair: Option<PathBuf>,
-    /// The wallet's BIP39 mnemonic (English); the wallet is derived at Solana
-    /// path `m/44'/501'/<account-index>'/0'`. DEMO ONLY: leaks via argv.
-    #[arg(long)]
-    mnemonic: Option<String>,
-    /// BIP39 passphrase ("25th word"), if the wallet uses one. DEMO ONLY:
-    /// leaks via argv.
-    #[arg(long, requires = "mnemonic")]
-    bip39_passphrase: Option<String>,
-    /// Account index of the derivation path, with `--mnemonic`.
-    #[arg(long, default_value_t = 0)]
-    account_index: u32,
-}
-
-impl WalletArgs {
-    /// The wallet keypair: `--keypair`, else derived from `--mnemonic`.
-    fn keypair(&self) -> Result<Keypair, String> {
-        if let Some(path) = &self.keypair {
-            return read_keypair(path);
-        }
-        let words = self
-            .mnemonic
-            .as_deref()
-            .expect("clap requires --keypair or --mnemonic");
-        let m = bip39::Mnemonic::parse_in(bip39::Language::English, words)
-            .map_err(|e| format!("invalid mnemonic: {e}"))?;
-        let passphrase = self.bip39_passphrase.as_deref().unwrap_or("");
-        let seed = Zeroizing::new(m.to_seed(passphrase));
-        let path = DerivationPath::new_bip44(Some(self.account_index), Some(0));
-        keypair_from_seed_and_derivation_path(&seed[..], Some(path)).map_err(|e| e.to_string())
-    }
-
-    /// The wallet's seed, for commands that need no signer.
-    fn seed(&self) -> Result<WalletSeed, String> {
-        Ok(WalletSeed::from_keypair(&self.keypair()?))
-    }
-}
-
-/// Which keys to derive, and for which wallet.
-#[derive(Args)]
-struct KeyArgs {
-    #[command(flatten)]
-    wallet: WalletArgs,
-    /// Keys to commit: comma-separated `scheme_id=count`, IDs in hex
-    /// (e.g. `0x0101=1,0x0301=4`). Defaults to one ML-DSA-44, one
-    /// FN-DSA-R3-512 and one SLH-DSA-SHA2-128s key. Back up a non-default value
-    /// with the wallet: it is needed to rebuild the root.
-    #[arg(long, default_value_t = KeySet::default())]
-    keys: KeySet,
-    /// Write the wallet, key set, root and every public key to this JSON
-    /// file (no secrets; proofs follow from the keys). Refuses to overwrite
-    /// an existing file.
-    #[arg(long)]
-    key_file: Option<PathBuf>,
-}
-
-impl KeyArgs {
-    /// The only way this tool produces a root: derive and self-check every
-    /// key of the wallet of `seed`. Fails first if the key file to write
-    /// exists already, so that is found before anything is sent; the caller
-    /// writes it with [`Self::write_key_file`] once the root is in use.
-    fn checked_commitment(&self, seed: &WalletSeed) -> Result<Commitment, String> {
-        if let Some(path) = self.key_file.as_ref().filter(|p| p.exists()) {
-            return Err(format!("{}: key file exists already", path.display()));
-        }
-        let schemes: Vec<SchemeId> = self.keys.entries().map(|(s, _)| s).collect();
-        kat::check(&RustCryptoBackend, &schemes).map_err(|e| e.to_string())?;
-        eprintln!("self-checking {} keys ({})...", self.keys.len(), self.keys);
-        let start = Instant::now();
-        let c = tree::checked_commitment(&RustCryptoBackend, seed, &self.keys)
-            .map_err(|e| format!("self-check failed: {e}"))?;
-        eprintln!("self-check ok ({:.2?})", start.elapsed());
-        Ok(c)
-    }
-
-    /// Writes the key file of `c`, if one was requested. Never overwrites.
-    fn write_key_file(&self, c: &Commitment) -> Result<(), String> {
-        let Some(path) = &self.key_file else {
-            return Ok(());
-        };
-        let io = |e: std::io::Error| {
-            format!(
-                "{}: {e}. Rebuild it with `root --key-file`.",
-                path.display()
-            )
-        };
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        // The key file is as sensitive as a wallet backup: owner-only.
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut f = options.open(path).map_err(io)?;
-        f.write_all(KeyFile::from_commitment(c).to_json().as_bytes())
-            .map_err(io)?;
-        eprintln!("wrote key file {}", path.display());
-        Ok(())
-    }
-}
-
-/// The connection and signers of an on-chain command.
-struct Session {
-    client: Client,
-    wallet: Keypair,
-    /// The seed of `wallet`.
-    seed: WalletSeed,
-    payer: Option<Keypair>,
-}
-
-impl Session {
-    /// Loads the signers, connects, and prints the wallet and its registry.
-    fn open(net: &NetArgs, wallet: &WalletArgs, signer: &SignerArgs) -> Result<Self, String> {
-        let wallet = wallet.keypair()?;
-        let payer = signer.fee_payer()?;
-        let client = Client::new(net)?;
-        println!("wallet:   {}", wallet.pubkey());
-        println!("registry: {}", client.registry_address(&wallet.pubkey()));
-        Ok(Self {
-            client,
-            seed: WalletSeed::from_keypair(&wallet),
-            wallet,
-            payer,
-        })
-    }
 }
 
 /// Arguments of `register` and `update`.
@@ -255,15 +117,6 @@ fn parse_root(s: &str) -> Result<Hash32, String> {
 fn read_key_file(path: &PathBuf) -> Result<KeyFile, String> {
     let json = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     KeyFile::from_json(&json).map_err(|e| e.to_string())
-}
-
-/// The unlock of `reg`'s current lock, checked before anything is sent.
-fn current_unlock(seed: &WalletSeed, reg: &Registry) -> Result<Zeroizing<Hash32>, String> {
-    let unlock = seed.unlock(&reg.lock_nonce);
-    if lock_of(&unlock) != reg.lock {
-        return Err("the registered update lock does not open with this wallet's seed".into());
-    }
-    Ok(unlock)
 }
 
 /// Adds what to do to the error of a transaction that revealed an unlock.
@@ -434,42 +287,5 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Pins the whole derivation, from mnemonic to registered root, so that a
-    /// change anywhere along it (wallet path, HKDF, keygen, tree or root
-    /// hashing) fails here instead of silently changing every user's root.
-    /// The root is this implementation's own output, recorded once.
-    #[test]
-    fn mnemonic_to_root_vector() {
-        let wallet = WalletArgs {
-            keypair: None,
-            mnemonic: Some(
-                "abandon abandon abandon abandon abandon abandon abandon abandon abandon \
-                 abandon abandon about"
-                    .into(),
-            ),
-            bip39_passphrase: None,
-            account_index: 0,
-        }
-        .keypair()
-        .unwrap();
-        let seed = WalletSeed::from_keypair(&wallet);
-        let commitment =
-            tree::checked_commitment(&RustCryptoBackend, &seed, &KeySet::default()).unwrap();
-        // The well-known address of this mnemonic at m/44'/501'/0'/0'.
-        assert_eq!(
-            wallet.pubkey().to_string(),
-            "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk"
-        );
-        assert_eq!(
-            encode_base64(&commitment.root()),
-            "6N1aOfrehWgbhKtEpKh4l4RdCbKB9EuUz4fcudR44uU="
-        );
     }
 }
