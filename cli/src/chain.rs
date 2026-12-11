@@ -218,6 +218,14 @@ impl Client {
         let mut tx: Transaction =
             wincode::deserialize(&bytes).map_err(|e| format!("transaction: {e}"))?;
         let required = usize::from(tx.message.header.num_required_signatures);
+        if required > tx.message.account_keys.len() || tx.signatures.len() != required {
+            return Err(format!(
+                "malformed transaction: {required} required signatures, {} signature slots, \
+                 {} account keys",
+                tx.signatures.len(),
+                tx.message.account_keys.len()
+            ));
+        }
         for (key, sig) in signatures {
             let at = tx.message.account_keys[..required]
                 .iter()
