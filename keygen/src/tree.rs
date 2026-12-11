@@ -125,20 +125,24 @@ pub fn checked_commitment_with(
     imported: &[ImportedKey],
 ) -> Result<Commitment, Error> {
     if seed.is_some_and(|s| s.address() != address) {
-        return Err(Error::Imported(
+        return Err(Error::InconsistentImportedKey(
             "the seed does not belong to the wallet".into(),
         ));
     }
     for (n, i) in imported.iter().enumerate() {
         let at = format!("{} key {}", i.scheme.name(), i.key_index);
         if key_set.leaf_index(i.scheme, i.key_index).is_none() {
-            return Err(Error::Imported(format!("{at} is not in the key set")));
+            return Err(Error::InconsistentImportedKey(format!(
+                "{at} is not in the key set"
+            )));
         }
         if imported[..n]
             .iter()
             .any(|j| (j.scheme, j.key_index) == (i.scheme, i.key_index))
         {
-            return Err(Error::Imported(format!("{at} is given twice")));
+            return Err(Error::InconsistentImportedKey(format!(
+                "{at} is given twice"
+            )));
         }
     }
     let mut leaves = vec![EMPTY_LEAF; NUM_LEAVES];
@@ -159,7 +163,7 @@ pub fn checked_commitment_with(
                 (kp.public_key, sig)
             }
             (None, None) => {
-                return Err(Error::Imported(format!(
+                return Err(Error::InconsistentImportedKey(format!(
                     "{} key {k} is neither imported nor derivable: no wallet seed",
                     scheme.name()
                 )))
