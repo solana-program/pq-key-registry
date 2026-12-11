@@ -13,7 +13,7 @@
 //! - [`state`]: the registry account layout.
 //! - [`instruction`]: instruction encoding and, with `std`, builders.
 //!
-//! See `docs/PROTOCOL.md` in the repository for the full protocol.
+//! See [`docs/PROTOCOL.md`](https://github.com/solana-program/pq-key-registry/blob/main/docs/PROTOCOL.md) for the full protocol.
 
 pub mod error;
 pub mod instruction;

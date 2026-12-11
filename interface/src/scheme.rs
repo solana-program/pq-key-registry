@@ -117,7 +117,7 @@ impl SchemeId {
     ///   `PK.seed` of FIPS 205 `slh_keygen_internal`.
     /// - FN-DSA-R3: 48 bytes, injected into the round-3 reference's SHAKE256
     ///   PRNG, which is the only randomness in key generation, as in its
-    ///   `crypto_sign_keypair` (see docs/PROTOCOL.md).
+    ///   `crypto_sign_keypair` (see [`docs/PROTOCOL.md`](https://github.com/solana-program/pq-key-registry/blob/main/docs/PROTOCOL.md#signature-schemes)).
     pub const fn keygen_seed_len(self) -> usize {
         match self {
             SchemeId::MlDsa44 | SchemeId::MlDsa65 | SchemeId::MlDsa87 => 32,
