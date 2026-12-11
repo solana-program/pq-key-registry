@@ -167,7 +167,7 @@ printf '%s\n' "demo only passphrase, use seven random words instead" > passphras
 chmod 600 passphrase.txt
 HW_KEYS=(--wallet-address "$HW" --keys 0x0101=1,0x0201=1
     --import-key 0x0101:0:hsm-ml.pk:hsm-ml.sig --import-key 0x0201:0:hsm-fn.pk:hsm-fn.sig)
-run "$CLI" register "${HW_KEYS[@]}" --lock-passphrase=passphrase.txt --fee-payer payer.json "${NET[@]}" | tee hw-register.out
+run "$CLI" register "${HW_KEYS[@]}" --lock-passphrase passphrase.txt --fee-payer payer.json "${NET[@]}" | tee hw-register.out
 MESSAGE="$(awk '/^message to sign/ {print $5}' hw-register.out)"
 TRANSACTION="$(awk '/^transaction \(base64\):/ {print $3}' hw-register.out)"
 

@@ -234,7 +234,8 @@ fn register(f: &Fixture, key_file: &Path) -> Output {
         "0x0101=1",
         "--import-key",
         &import,
-        &format!("--lock-passphrase={}", f.path("pass").display()),
+        "--lock-passphrase",
+        &f.path("pass").display().to_string(),
         "--key-file",
         key_file.to_str().unwrap(),
     ])
@@ -371,7 +372,8 @@ fn an_unsent_update_warns_that_it_contains_the_unlock() {
             f.path("key.pk").display(),
             f.path("key.sig").display()
         ),
-        &format!("--lock-passphrase={}", pass.display()),
+        "--lock-passphrase",
+        &pass.display().to_string(),
     ]);
     let printed = text(&update);
     assert!(update.status.success(), "{printed}");
@@ -382,7 +384,8 @@ fn an_unsent_update_warns_that_it_contains_the_unlock() {
         "close",
         "--wallet-address",
         &address,
-        &format!("--lock-passphrase={}", pass.display()),
+        "--lock-passphrase",
+        &pass.display().to_string(),
     ]);
     assert!(
         text(&close).contains("contains the current unlock"),

@@ -159,14 +159,14 @@ given by `--wallet-address` instead, and then:
   ([Imported keys](docs/PROTOCOL.md#imported-keys)).
 - **The update lock comes from a passphrase**, like an ssh key's. (A wallet
   whose seed the tool can read may use one too, instead of the seed.)
-  `--lock-passphrase` asks for it on the terminal (twice when it is set),
-  and `--lock-passphrase=FILE` reads the first line of a file that only you
-  can read (the `=` is required).
+  `--lock-passphrase ASK` asks for it on the terminal (twice when it is
+  set), and `--lock-passphrase FILE` reads the first line of a file that
+  only you can read (write `./ASK` for a file named `ASK`).
   Nothing is stored locally: the passphrase and the nonce on chain are
   enough to open the lock. The lock is public, so the passphrase must have
   real entropy (about 80 bits, such as seven random words); see
   [Passphrase lock](docs/PROTOCOL.md#passphrase-lock). `update
-  --new-lock-passphrase[=FILE]` changes it, and also moves a seed-derived lock to a
+  --new-lock-passphrase ASK|FILE` changes it, and also moves a seed-derived lock to a
   passphrase. A lock is never taken as given, so there is no way to register
   one derived elsewhere.
 - **The wallet signs elsewhere.** `register`, `update` and `close` sign what
@@ -181,7 +181,7 @@ given by `--wallet-address` instead, and then:
 # DEMO ONLY, an example that is not part of the released tool: fn.pk, fn.sig, fn.sk
 cargo run --release -p solana-pq-key-registry --example holder_key -- 0x0201 fn
 solana-pq-key-registry register --wallet-address $WALLET $NET --keys 0x0201=1 \
-    --import-key 0x0201:0:fn.pk:fn.sig --lock-passphrase --key-file keys.json
+    --import-key 0x0201:0:fn.pk:fn.sig --lock-passphrase ASK --key-file keys.json
 # ... prints the message and the transaction; sign the message with the wallet ...
 solana-pq-key-registry send-signed $NET --transaction "$TX" --signature "$WALLET=$SIG"
 ```

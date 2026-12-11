@@ -20,29 +20,44 @@ use {
 #[derive(Args)]
 #[command(next_help_heading = "Lock")]
 pub(crate) struct LockArgs {
-    /// Derive the lock from a passphrase, asked for on the terminal, or
-    /// with `=FILE` read from the first line of a file only you can read. It
-    /// must have real entropy (see docs/PROTOCOL.md, "Passphrase lock"): the
-    /// lock is public, so it can be guessed against offline.
-    #[arg(long, num_args = 0..=1, require_equals = true, value_name = "FILE")]
-    pub(crate) lock_passphrase: Option<Option<PathBuf>>,
+    /// Derive the lock from a passphrase: `ASK` asks for it on the terminal,
+    /// anything else is a file whose first line is read (only you can read
+    /// it). It must have real entropy (see docs/PROTOCOL.md, "Passphrase
+    /// lock"): the lock is public, so it can be guessed against offline.
+    #[arg(long, value_name = "ASK|FILE")]
+    pub(crate) lock_passphrase: Option<PassphraseArg>,
 }
 
-/// A passphrase flag as clap parses it: absent, given alone (ask on the
-/// terminal), or given with `=FILE` (read the file). The fields use the
-/// spelled-out type, which clap's derive needs to see.
-type PassphraseFlag = Option<Option<PathBuf>>;
+/// The value of a passphrase flag: the word `ASK` for the terminal, else the
+/// path of a file. A file named `ASK` is written `./ASK`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PassphraseArg {
+    Ask,
+    File(PathBuf),
+}
+
+impl std::str::FromStr for PassphraseArg {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "" => Err("expected ASK or a file path".into()),
+            "ASK" => Ok(Self::Ask),
+            path => Ok(Self::File(path.into())),
+        }
+    }
+}
 
 /// What `update` adds to [`LockArgs`]: a new passphrase for the next lock.
 #[derive(Args)]
 #[command(next_help_heading = "Lock")]
 pub(crate) struct NewLockArgs {
-    /// Set the lock of a new passphrase, asked for twice on the terminal or
-    /// with `=FILE` read from a file, in place of the current lock. The
-    /// current one is still opened as usual, so this also moves a
+    /// Set the lock of a new passphrase, in place of the current lock: `ASK`
+    /// asks for it twice on the terminal, anything else is a file to read.
+    /// The current lock is still opened as usual, so this also moves a
     /// seed-derived lock to a passphrase.
-    #[arg(long, num_args = 0..=1, require_equals = true, value_name = "FILE")]
-    pub(crate) new_lock_passphrase: Option<Option<PathBuf>>,
+    #[arg(long, value_name = "ASK|FILE")]
+    pub(crate) new_lock_passphrase: Option<PassphraseArg>,
 }
 
 impl NewLockArgs {
@@ -59,7 +74,7 @@ impl NewLockArgs {
 }
 
 impl LockArgs {
-    /// The lock secret of the passphrase given by `--lock-passphrase[=FILE]`,
+    /// The lock secret of the passphrase given by `--lock-passphrase`,
     /// if any. `confirm` asks for it twice, for a lock
     /// set from scratch (`register`).
     pub(crate) fn secret(
@@ -128,7 +143,7 @@ impl<'a> SeedOrPassphrase<'a> {
             return Err(
                 "the registered update lock does not open with this passphrase or \
                         wallet seed (a lock set with a passphrase needs it, with \
-                        --lock-passphrase)"
+                        --lock-passphrase ASK or FILE)"
                     .into(),
             );
         }
@@ -146,7 +161,7 @@ pub(crate) struct OpenedLock {
 /// Where a lock passphrase comes from: the first line of a file, the
 /// terminal, or nowhere, as the flag says.
 pub(crate) struct PassphraseSource<'a> {
-    pub(crate) given: &'a PassphraseFlag,
+    pub(crate) given: &'a Option<PassphraseArg>,
     /// The question asked on the terminal.
     pub(crate) label: &'static str,
     /// Ask twice, for a lock that is being set from scratch.
@@ -158,13 +173,13 @@ impl PassphraseSource<'_> {
     pub(crate) fn secret(&self, wallet: &Pubkey) -> Result<Option<LockSecret>, String> {
         let passphrase = match self.given {
             None => return Ok(None),
-            Some(Some(path)) => {
+            Some(PassphraseArg::File(path)) => {
                 check_private(path)?;
                 let text =
                     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
                 Zeroizing::new(text.lines().next().unwrap_or("").to_string())
             }
-            Some(None) => {
+            Some(PassphraseArg::Ask) => {
                 let ask = |what: &str| rpassword::prompt_password(what).map(Zeroizing::new);
                 let first = ask(self.label).map_err(|e| e.to_string())?;
                 if self.confirm && *first != *ask("Repeat it: ").map_err(|e| e.to_string())? {
@@ -206,7 +221,7 @@ pub(crate) fn check_private(_: &std::path::Path) -> Result<(), String> {
 }
 
 pub(crate) const NO_LOCK_SOURCE: &str = "this wallet has no seed to derive the update lock from: \
-    give --lock-passphrase";
+    give --lock-passphrase ASK or FILE";
 
 #[cfg(test)]
 mod tests {
@@ -274,7 +289,7 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             let args = LockArgs {
-                lock_passphrase: Some(Some(file.clone())),
+                lock_passphrase: Some(PassphraseArg::File(file.clone())),
             };
             let wallet = Pubkey::new_from_array([4; 32]);
             fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
@@ -282,7 +297,7 @@ mod tests {
             fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
         }
         let args = LockArgs {
-            lock_passphrase: Some(Some(file.clone())),
+            lock_passphrase: Some(PassphraseArg::File(file.clone())),
         };
         let wallet = Pubkey::new_from_array([4; 32]);
         let got = args.secret(&wallet, true).unwrap().unwrap();
@@ -292,6 +307,14 @@ mod tests {
         assert!(args.secret(&wallet, true).is_err());
         assert!(lock_args().secret(&wallet, true).unwrap().is_none());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ask_is_the_terminal_and_anything_else_a_file() {
+        assert_eq!("ASK".parse(), Ok(PassphraseArg::Ask));
+        assert_eq!("./ASK".parse(), Ok(PassphraseArg::File("./ASK".into())));
+        assert_eq!("ask".parse(), Ok(PassphraseArg::File("ask".into())));
+        assert!("".parse::<PassphraseArg>().is_err());
     }
 
     #[test]
@@ -319,17 +342,18 @@ mod tests {
         let ok = |cmd: &str, extra: &[&str]| {
             Cli::try_parse_from(["x", cmd, "--wallet-address", a].iter().chain(extra)).is_ok()
         };
-        assert!(ok("update", &["--new-lock-passphrase"]));
+        assert!(ok("update", &["--new-lock-passphrase", "ASK"]));
         assert!(ok("update", &["--new-lock-passphrase=f"]));
-        // A file needs `=`: a bare word is not taken as its value.
-        assert!(!ok("update", &["--new-lock-passphrase", "f"]));
-        assert!(ok("register", &["--lock-passphrase=f"]));
-        assert!(!ok("register", &["--lock-passphrase", "f"]));
+        assert!(ok("register", &["--lock-passphrase", "f"]));
+        assert!(ok("register", &["--lock-passphrase=ASK"]));
+        // The flag needs a value: a bare flag no longer means "ask".
+        assert!(!ok("register", &["--lock-passphrase"]));
+        assert!(!ok("update", &["--new-lock-passphrase"]));
         // The old file flags are gone.
         assert!(!ok("register", &["--passphrase-file", "f"]));
         // `register` and `close` have no lock to replace.
         for cmd in ["register", "close"] {
-            assert!(!ok(cmd, &["--new-lock-passphrase"]), "{cmd}");
+            assert!(!ok(cmd, &["--new-lock-passphrase", "ASK"]), "{cmd}");
             assert!(!ok(cmd, &["--new-lock-passphrase=f"]), "{cmd}");
         }
         // The imported lock flags are gone.
