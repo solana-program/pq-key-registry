@@ -58,17 +58,20 @@ slh-dsa = "=0.2.0-rc.5"
 
 # Other cryptography
 aes = "0.8"
+argon2 = "0.5"
 bip39 = "2.2"
 hkdf = "0.13.0"
 hmac = "0.13"
 rand_core = "0.6"
 sha2 = "0.11"
+unicode-normalization = "0.1"
 zeroize = { version = "1.8", features = ["derive"] }
 
 # Utilities
 base64 = "0.22"
 clap = { version = "4.5", features = ["derive"] }
 hex = "0.4"
+rpassword = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 

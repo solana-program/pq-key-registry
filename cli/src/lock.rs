@@ -1,19 +1,327 @@
-//! The update lock.
+//! The update lock: derived from the wallet seed or a passphrase.
 
 use {
-    solana_pq_key_registry_interface::{lock::lock_of, merkle::Hash32, state::Registry},
-    solana_pq_key_registry_keygen::derive::WalletSeed,
+    crate::session::Session,
+    clap::Args,
+    solana_pq_key_registry_interface::{
+        lock::{lock_of, LockNonce},
+        merkle::Hash32,
+        state::Registry,
+    },
+    solana_pq_key_registry_keygen::derive::{new_lock_nonce, LockSecret, WalletSeed},
+    solana_pubkey::Pubkey,
+    solana_signer::Signer,
+    std::{fs, path::PathBuf},
     zeroize::Zeroizing,
 };
 
-/// The unlock of `reg`'s current lock, checked before anything is sent.
-pub(crate) fn current_unlock(
-    seed: &WalletSeed,
-    reg: &Registry,
-) -> Result<Zeroizing<Hash32>, String> {
-    let unlock = seed.unlock(&reg.lock_nonce);
-    if lock_of(&unlock) != reg.lock {
-        return Err("the registered update lock does not open with this wallet's seed".into());
+/// Where the update lock comes from: the wallet seed by default, or a
+/// passphrase (like an ssh key's), which a wallet without a readable seed
+/// needs. A lock is never taken as given (see docs/PROTOCOL.md).
+#[derive(Args)]
+#[command(next_help_heading = "Lock")]
+pub(crate) struct LockArgs {
+    /// Derive the lock from a passphrase, asked for on the terminal, or
+    /// with `=FILE` read from the first line of a file only you can read. It
+    /// must have real entropy (see docs/PROTOCOL.md, "Passphrase lock"): the
+    /// lock is public, so it can be guessed against offline.
+    #[arg(long, num_args = 0..=1, require_equals = true, value_name = "FILE")]
+    pub(crate) lock_passphrase: Option<Option<PathBuf>>,
+}
+
+/// A passphrase flag as clap parses it: absent, given alone (ask on the
+/// terminal), or given with `=FILE` (read the file). The fields use the
+/// spelled-out type, which clap's derive needs to see.
+type PassphraseFlag = Option<Option<PathBuf>>;
+
+/// What `update` adds to [`LockArgs`]: a new passphrase for the next lock.
+#[derive(Args)]
+#[command(next_help_heading = "Lock")]
+pub(crate) struct NewLockArgs {
+    /// Set the lock of a new passphrase, asked for twice on the terminal or
+    /// with `=FILE` read from a file, in place of the current lock. The
+    /// current one is still opened as usual, so this also moves a
+    /// seed-derived lock to a passphrase.
+    #[arg(long, num_args = 0..=1, require_equals = true, value_name = "FILE")]
+    pub(crate) new_lock_passphrase: Option<Option<PathBuf>>,
+}
+
+impl NewLockArgs {
+    /// The lock secret of the new passphrase, if one is given: the one
+    /// `update` sets in place of the current one. Always asked for twice.
+    pub(crate) fn secret(&self, wallet: &Pubkey) -> Result<Option<LockSecret>, String> {
+        PassphraseSource {
+            given: &self.new_lock_passphrase,
+            label: "New lock passphrase: ",
+            confirm: true,
+        }
+        .secret(wallet)
     }
-    Ok(unlock)
+}
+
+impl LockArgs {
+    /// The lock secret of the passphrase given by `--lock-passphrase[=FILE]`,
+    /// if any. `confirm` asks for it twice, for a lock
+    /// set from scratch (`register`).
+    pub(crate) fn secret(
+        &self,
+        wallet: &Pubkey,
+        confirm: bool,
+    ) -> Result<Option<LockSecret>, String> {
+        PassphraseSource {
+            given: &self.lock_passphrase,
+            label: "Lock passphrase: ",
+            confirm,
+        }
+        .secret(wallet)
+    }
+
+    /// The nonce and lock to set: from the passphrase, else the seed, with a
+    /// fresh random nonce.
+    pub(crate) fn next(
+        &self,
+        seed: Option<&WalletSeed>,
+        secret: Option<&LockSecret>,
+    ) -> Result<(LockNonce, Hash32), String> {
+        let nonce = new_lock_nonce();
+        match (secret, seed) {
+            (Some(s), _) => Ok((nonce, s.lock(&nonce))),
+            (None, Some(s)) => Ok((nonce, s.lock(&nonce))),
+            (None, None) => Err(NO_LOCK_SOURCE.into()),
+        }
+    }
+
+    /// Opens `reg`'s lock for `update` or `close`: asks for the passphrase if
+    /// one is used, and derives and checks the unlock. The passphrase is
+    /// asked for once, so a typo cannot lock the wallet out: the current lock
+    /// is checked against it. `update` may reuse the secret for its next lock.
+    pub(crate) fn open(&self, s: &Session, reg: &Registry) -> Result<OpenedLock, String> {
+        let secret = self.secret(&s.wallet.pubkey(), false)?;
+        let unlock = self.current(Some(&s.seed), secret.as_ref(), reg)?;
+        Ok(OpenedLock { unlock, secret })
+    }
+
+    /// The unlock of `reg`'s lock, from the passphrase, else the seed.
+    /// Checked before anything is sent.
+    pub(crate) fn current(
+        &self,
+        seed: Option<&WalletSeed>,
+        secret: Option<&LockSecret>,
+        reg: &Registry,
+    ) -> Result<Zeroizing<Hash32>, String> {
+        let unlock = match (secret, seed) {
+            (Some(s), _) => s.unlock(&reg.lock_nonce),
+            (None, Some(s)) => s.unlock(&reg.lock_nonce),
+            (None, None) => return Err(NO_LOCK_SOURCE.into()),
+        };
+        if lock_of(&unlock) != reg.lock {
+            return Err(
+                "the registered update lock does not open with this passphrase or \
+                        wallet seed (a lock set with a passphrase needs it, with \
+                        --lock-passphrase)"
+                    .into(),
+            );
+        }
+        Ok(unlock)
+    }
+}
+
+/// A registered lock, opened.
+pub(crate) struct OpenedLock {
+    pub(crate) unlock: Zeroizing<Hash32>,
+    /// The lock secret of the passphrase, if one is used.
+    pub(crate) secret: Option<LockSecret>,
+}
+
+/// Where a lock passphrase comes from: the first line of a file, the
+/// terminal, or nowhere, as the flag says.
+pub(crate) struct PassphraseSource<'a> {
+    pub(crate) given: &'a PassphraseFlag,
+    /// The question asked on the terminal.
+    pub(crate) label: &'static str,
+    /// Ask twice, for a lock that is being set from scratch.
+    pub(crate) confirm: bool,
+}
+
+impl PassphraseSource<'_> {
+    /// The lock secret of the passphrase, or `None` if there is no source.
+    pub(crate) fn secret(&self, wallet: &Pubkey) -> Result<Option<LockSecret>, String> {
+        let passphrase = match self.given {
+            None => return Ok(None),
+            Some(Some(path)) => {
+                check_private(path)?;
+                let text =
+                    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                Zeroizing::new(text.lines().next().unwrap_or("").to_string())
+            }
+            Some(None) => {
+                let ask = |what: &str| rpassword::prompt_password(what).map(Zeroizing::new);
+                let first = ask(self.label).map_err(|e| e.to_string())?;
+                if self.confirm && *first != *ask("Repeat it: ").map_err(|e| e.to_string())? {
+                    return Err("the passphrases differ".into());
+                }
+                first
+            }
+        };
+        if passphrase.is_empty() {
+            return Err("the passphrase is empty".into());
+        }
+        eprintln!("deriving the lock secret (Argon2id)...");
+        LockSecret::from_passphrase(&passphrase, &wallet.to_bytes()).map(Some)
+    }
+}
+
+/// Refuses a passphrase file that other users can read, as ssh does for a
+/// private key.
+#[cfg(unix)]
+pub(crate) fn check_private(path: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::metadata(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .permissions()
+        .mode();
+    if mode & 0o077 != 0 {
+        return Err(format!(
+            "{}: permissions {:03o} are too open; run `chmod 600` on it",
+            path.display(),
+            mode & 0o777
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn check_private(_: &std::path::Path) -> Result<(), String> {
+    Ok(())
+}
+
+pub(crate) const NO_LOCK_SOURCE: &str = "this wallet has no seed to derive the update lock from: \
+    give --lock-passphrase";
+
+#[cfg(test)]
+mod tests {
+    use {super::*, crate::Cli, clap::Parser};
+
+    fn lock_args() -> LockArgs {
+        LockArgs {
+            lock_passphrase: None,
+        }
+    }
+
+    fn registry(wallet: [u8; 32], lock_nonce: LockNonce, lock: Hash32) -> Registry {
+        Registry {
+            account_version: 1,
+            bump: 0,
+            wallet,
+            root: [1; 32],
+            lock_nonce,
+            lock,
+        }
+    }
+
+    #[test]
+    fn a_seed_lock_is_derived_fresh_and_its_unlock_is_checked() {
+        let seed = WalletSeed::new([7; 32]);
+        let args = lock_args();
+        let (n1, l1) = args.next(Some(&seed), None).unwrap();
+        assert_eq!(l1, seed.lock(&n1));
+        assert_ne!(n1, args.next(Some(&seed), None).unwrap().0);
+
+        // The unlock is derived from the nonce on chain and checked against
+        // the registered lock.
+        let reg = registry(seed.address(), n1, l1);
+        assert_eq!(
+            *args.current(Some(&seed), None, &reg).unwrap(),
+            *seed.unlock(&n1)
+        );
+        let other = registry(seed.address(), [5; 16], l1);
+        assert!(args.current(Some(&seed), None, &other).is_err());
+    }
+
+    #[test]
+    fn a_wallet_without_a_seed_locks_with_a_passphrase() {
+        let wallet = [4u8; 32];
+        let secret = LockSecret::from_passphrase_with("correct horse", &wallet, 64, 1, 1).unwrap();
+        let args = lock_args();
+        // Setting and opening use the passphrase's secret, and the nonce on
+        // chain is all that is needed to open the lock again.
+        let (nonce, lock) = args.next(None, Some(&secret)).unwrap();
+        let reg = registry(wallet, nonce, lock);
+        assert!(args.current(None, Some(&secret), &reg).is_ok());
+        let other = LockSecret::from_passphrase_with("wrong horse", &wallet, 64, 1, 1).unwrap();
+        assert!(args.current(None, Some(&other), &reg).is_err());
+        // Neither a seed nor a passphrase: refused.
+        assert!(args.next(None, None).is_err());
+        assert!(args.current(None, None, &reg).is_err());
+    }
+
+    #[test]
+    fn passphrase_file_gives_the_first_line() {
+        let dir = std::env::temp_dir().join(format!("pq-reg-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("pass");
+        fs::write(&file, "correct horse\nsecond line\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let args = LockArgs {
+                lock_passphrase: Some(Some(file.clone())),
+            };
+            let wallet = Pubkey::new_from_array([4; 32]);
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(args.secret(&wallet, true).is_err());
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let args = LockArgs {
+            lock_passphrase: Some(Some(file.clone())),
+        };
+        let wallet = Pubkey::new_from_array([4; 32]);
+        let got = args.secret(&wallet, true).unwrap().unwrap();
+        let want = LockSecret::from_passphrase("correct horse", &wallet.to_bytes()).unwrap();
+        assert_eq!(got.lock(&[0; 16]), want.lock(&[0; 16]));
+        fs::write(&file, "\n").unwrap();
+        assert!(args.secret(&wallet, true).is_err());
+        assert!(lock_args().secret(&wallet, true).unwrap().is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_passphrase_replaces_the_current_one_in_update() {
+        let wallet = [4u8; 32];
+        let make = |pw| LockSecret::from_passphrase_with(pw, &wallet, 64, 1, 1).unwrap();
+        let (old, new) = (make("old horse"), make("new horse"));
+        let args = lock_args();
+        let (n0, l0) = args.next(None, Some(&old)).unwrap();
+        let reg = registry(wallet, n0, l0);
+        // Opened with the old passphrase, the next lock is of the new one.
+        assert!(args.current(None, Some(&old), &reg).is_ok());
+        let (n1, l1) = args.next(None, Some(&new)).unwrap();
+        let next = registry(wallet, n1, l1);
+        assert!(args.current(None, Some(&new), &next).is_ok());
+        assert!(args.current(None, Some(&old), &next).is_err());
+    }
+
+    #[test]
+    fn new_passphrase_flags_only_fit_update() {
+        let a = "11111111111111111111111111111112";
+        let ok = |cmd: &str, extra: &[&str]| {
+            Cli::try_parse_from(["x", cmd, "--wallet-address", a].iter().chain(extra)).is_ok()
+        };
+        assert!(ok("update", &["--new-lock-passphrase"]));
+        assert!(ok("update", &["--new-lock-passphrase=f"]));
+        // A file needs `=`: a bare word is not taken as its value.
+        assert!(!ok("update", &["--new-lock-passphrase", "f"]));
+        assert!(ok("register", &["--lock-passphrase=f"]));
+        assert!(!ok("register", &["--lock-passphrase", "f"]));
+        // The old file flags are gone.
+        assert!(!ok("register", &["--passphrase-file", "f"]));
+        // `register` and `close` have no lock to replace.
+        for cmd in ["register", "close"] {
+            assert!(!ok(cmd, &["--new-lock-passphrase"]), "{cmd}");
+            assert!(!ok(cmd, &["--new-lock-passphrase=f"]), "{cmd}");
+        }
+        // The imported lock flags are gone.
+        assert!(!ok("update", &["--lock-nonce", "a", "--lock", "b"]));
+        assert!(!ok("update", &["--unlock", "a"]));
+    }
 }

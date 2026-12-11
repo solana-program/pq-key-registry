@@ -149,6 +149,18 @@ commands that need no signer, `root` and `self-check`, accept it:
   mixed with derived ones when the seed is readable. The wallet backup does
   not cover an imported key, so keep the key file
   ([Imported keys](docs/PROTOCOL.md#imported-keys)).
+- **The update lock comes from a passphrase**, like an ssh key's. (A wallet
+  whose seed the tool can read may use one too, instead of the seed.)
+  `--lock-passphrase` asks for it on the terminal (twice when it is set),
+  and `--lock-passphrase=FILE` reads the first line of a file that only you
+  can read (the `=` is required).
+  Nothing is stored locally: the passphrase and the nonce on chain are
+  enough to open the lock. The lock is public, so the passphrase must have
+  real entropy (about 80 bits, such as seven random words); see
+  [Passphrase lock](docs/PROTOCOL.md#passphrase-lock). `update
+  --new-lock-passphrase[=FILE]` changes it, and also moves a seed-derived lock to a
+  passphrase. A lock is never taken as given, so there is no way to register
+  one derived elsewhere.
 
 ### Key sets and key files
 
@@ -205,8 +217,9 @@ scripts/demo.sh                                      # end to end on a local val
 - Our own Falcon (FN-DSA-R3) wrapper in place of `tide-fn-dsa`, then
   replacing every RustCrypto PQ dependency. Each replacement must pass
   `kat::check_all` unchanged.
-- Production secret handling: read the mnemonic and passphrase from a file,
-  stdin or a prompt instead of argv, and zeroize every copy.
+- Production secret handling: read the mnemonic and BIP39 passphrase from a
+  file, stdin or a prompt instead of argv, and zeroize every copy. (The lock
+  passphrase already comes from a prompt or a private file.)
 
 ## License
 

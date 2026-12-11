@@ -69,9 +69,7 @@ impl WalletSeed {
     }
 
     fn hkdf(&self) -> Hkdf<Sha256> {
-        // The salt is a public constant: nothing to zeroize.
-        let salt = [&tag_len(SALT)[..], SALT].concat();
-        Hkdf::<Sha256>::new(Some(&salt), &self.seed)
+        prk(&self.seed)
     }
 
     /// Derives the seed fed to `scheme`'s deterministic key generation.
@@ -90,12 +88,74 @@ impl WalletSeed {
 
     /// The unlock of the lock set with `nonce`.
     pub fn unlock(&self, nonce: &LockNonce) -> Zeroizing<Hash32> {
-        let info = [&tag_len(UNLOCK_TAG)[..], UNLOCK_TAG, nonce].concat();
+        unlock_of(&self.hkdf(), nonce)
+    }
+
+    /// The lock set with `nonce`: what `Create` and `Update` store.
+    pub fn lock(&self, nonce: &LockNonce) -> Hash32 {
+        lock_of(&self.unlock(nonce))
+    }
+}
+
+/// `HKDF-Extract(salt = tag(SALT), IKM = secret)`.
+fn prk(secret: &[u8; 32]) -> Hkdf<Sha256> {
+    // The salt is a public constant: nothing to zeroize.
+    let salt = [&tag_len(SALT)[..], SALT].concat();
+    Hkdf::<Sha256>::new(Some(&salt), secret)
+}
+
+fn unlock_of(prk: &Hkdf<Sha256>, nonce: &LockNonce) -> Zeroizing<Hash32> {
+    let info = [&tag_len(UNLOCK_TAG)[..], UNLOCK_TAG, nonce].concat();
+    let mut out = Zeroizing::new([0u8; 32]);
+    prk.expand(&info, &mut out[..])
+        .expect("32 bytes is far below the HKDF-SHA256 limit");
+    out
+}
+
+pub const PASSPHRASE_SALT: &[u8] = b"solana-pq-key-registry/v1/passphrase";
+
+/// Argon2id cost of a [passphrase lock](LockSecret::from_passphrase):
+/// frozen, like the tags, because a passphrase must open its lock years
+/// later. Tests use cheaper parameters through
+/// [`LockSecret::from_passphrase_with`].
+pub const PASSPHRASE_PARAMS: (u32, u32, u32) = (65_536, 3, 1);
+
+/// The secret of a passphrase lock: it takes the wallet seed's place in the
+/// unlock derivation, for a wallet whose seed the client cannot read.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct LockSecret([u8; 32]);
+
+impl LockSecret {
+    /// The secret of `passphrase` for the lock of `wallet`: Argon2id of the
+    /// NFKC-normalized passphrase, salted with the wallet address.
+    pub fn from_passphrase(passphrase: &str, wallet: &[u8; 32]) -> Result<Self, String> {
+        let (m, t, p) = PASSPHRASE_PARAMS;
+        Self::from_passphrase_with(passphrase, wallet, m, t, p)
+    }
+
+    pub fn from_passphrase_with(
+        passphrase: &str,
+        wallet: &[u8; 32],
+        m_cost_kib: u32,
+        t_cost: u32,
+        lanes: u32,
+    ) -> Result<Self, String> {
+        use unicode_normalization::UnicodeNormalization;
+        let password = Zeroizing::new(passphrase.nfkc().collect::<String>());
+        let salt = [&tag_len(PASSPHRASE_SALT)[..], PASSPHRASE_SALT, wallet].concat();
+        let params =
+            argon2::Params::new(m_cost_kib, t_cost, lanes, Some(32)).map_err(|e| e.to_string())?;
+        // Zeroized if the hash fails half way.
         let mut out = Zeroizing::new([0u8; 32]);
-        self.hkdf()
-            .expand(&info, &mut out[..])
-            .expect("32 bytes is far below the HKDF-SHA256 limit");
-        out
+        argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
+            .hash_password_into(password.as_bytes(), &salt, &mut *out)
+            .map_err(|e| e.to_string())?;
+        Ok(Self(*out))
+    }
+
+    /// The unlock of the lock set with `nonce`.
+    pub fn unlock(&self, nonce: &LockNonce) -> Zeroizing<Hash32> {
+        unlock_of(&prk(&self.0), nonce)
     }
 
     /// The lock set with `nonce`: what `Create` and `Update` store.
@@ -143,6 +203,36 @@ mod tests {
             hex::encode(w.lock(&nonce)),
             "9a08104f66c8bfdc4b2ef92710cdcaa9ceaeb68ecaf6e0bdb402f21cf4df69ae"
         );
+    }
+
+    /// Pins the frozen Argon2id parameters, salt layout and normalization.
+    /// The value was cross-checked against the reference C implementation:
+    /// `printf 'correct horse battery staple' | argon2 "$SALT" -id -t 3
+    /// -m 16 -p 1 -l 32 -v 13 -r`, with `$SALT` the byte `0x24`,
+    /// `solana-pq-key-registry/v1/passphrase` and 32 bytes `0x01`.
+    #[test]
+    fn passphrase_secret_vector() {
+        let s = LockSecret::from_passphrase("correct horse battery staple", &[1; 32]).unwrap();
+        assert_eq!(
+            hex::encode(s.0),
+            "0fbe834a891580a583de98b592c542c852d86108215065b29b5fcf5dc6956468"
+        );
+    }
+
+    #[test]
+    fn passphrase_secret_binds_passphrase_wallet_and_normalization() {
+        let (a, b) = ([1u8; 32], [2u8; 32]);
+        // Cheap parameters; the frozen ones are in `PASSPHRASE_PARAMS`.
+        let f = |pw: &str, w: &[u8; 32]| {
+            LockSecret::from_passphrase_with(pw, w, 64, 1, 1)
+                .unwrap()
+                .lock(&[0; 16])
+        };
+        assert_eq!(f("correct horse", &a), f("correct horse", &a));
+        assert_ne!(f("correct horse", &a), f("correct horse ", &a));
+        assert_ne!(f("correct horse", &a), f("correct horse", &b));
+        // NFKC: composed and decomposed forms are one passphrase.
+        assert_eq!(f("caf\u{e9}", &a), f("cafe\u{301}", &a));
     }
 
     #[test]

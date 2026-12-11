@@ -50,6 +50,7 @@ All domain tags of v1:
 | `solana-pq-key-registry/v1/leaf` | `H` | Tree leaf |
 | `solana-pq-key-registry/v1/node` | `H` | Inner tree node |
 | `solana-pq-key-registry/v1/root` | `H` | Registered root from wallet, key set and tree root |
+| `solana-pq-key-registry/v1/passphrase` | Argon2id salt | Lock secret from a passphrase |
 
 Two more strings are fixed but are not tags and are never hashed with
 `tag()`: `solana-pq-key-registry/v1/self-check`, the message signed in
@@ -196,9 +197,14 @@ keys, so a client must not import unless the user asks for it explicitly.
   alone. A wallet that needs a threshold after Q-day keeps it in a multisig
   program whose members each register, or holds its imported key under a
   custody scheme that enforces the threshold itself.
-- Imported keys do not change the [update lock](#update-lock). A wallet
-  whose client can read the seed derives it from the seed, even if every key
-  it commits is imported.
+- Imported keys do not change the [update lock](#update-lock). A wallet whose
+  client can read the seed derives it from the seed, even if every key it
+  commits is imported. One whose client cannot uses a
+  [passphrase lock](#passphrase-lock). With imported keys and a passphrase
+  lock the client holds no secret of the wallet: it builds the root from the
+  wallet address, the key set, the public keys and their self-check
+  signatures, and the wallet's signer only signs the transaction with
+  ed25519.
 
 ## Key tree
 
@@ -427,8 +433,10 @@ says which registry to compare against.
 ## Update lock
 
 `Update` and `Close` need, on top of the wallet's ed25519 signature, a secret
-that only the holder of the wallet seed can derive. A forged ed25519
-signature alone cannot change or delete a registered root.
+that only the holder of the wallet seed or of a passphrase can produce. A
+forged ed25519 signature alone cannot change or delete a registered root. A
+wallet whose client cannot read the seed uses a
+[passphrase lock](#passphrase-lock): the same `lock` and `unlock` on chain.
 
 ```text
 unlock = HKDF-Expand(PRK, info = tag("solana-pq-key-registry/v1/unlock") ‖ lock_nonce:[16], L = 32)
@@ -448,11 +456,14 @@ and lock. `Close` reveals the current `unlock`.
   nonce and derives the current unlock.
 - The program cannot check that the next lock was derived correctly. A
   wallet that stores a lock it cannot open loses `Update` and `Close`, and
-  the root it registered stays. The program refuses only the all-zero lock,
-  which, like the all-zero root, catches a client that sends an unset
-  buffer, and, in `Update`, the lock being opened, whose unlock the same
-  transaction reveals. A client derives the lock exactly as above,
-  and only from the wallet seed.
+  the root it registered stays. The program refuses only two locks:
+  - the all-zero lock (`ZeroLock`), which, like the all-zero root, catches a
+    client that sends an unset buffer;
+  - in `Update`, the lock being opened (`LockReused`), whose unlock the same
+    transaction reveals.
+
+  A client sets only a lock derived exactly as above, from the wallet seed or
+  from a [passphrase](#passphrase-lock), never one it was handed.
 - The lock protects a root only while its unlock is secret, and an unlock is
   public from the moment its transaction is broadcast, whether or not it
   lands. From then until a transaction that sets a new lock is finalized,
@@ -463,6 +474,36 @@ and lock. `Close` reveals the current `unlock`.
   protected while the replacing transaction is unconfirmed.
 - Cost: 48 bytes in the account and one SHA-256 per `Update` or `Close`. The
   chain verifies no PQ signature.
+
+### Passphrase lock
+
+A wallet whose client cannot read the seed derives the lock secret from a
+passphrase instead, as an ssh key is protected by one. A wallet whose client
+can read the seed should derive the lock from the seed and use a passphrase
+only when there is none: a seed has 256 bits of entropy and needs no further
+backup, while a passphrase has far less and is one more secret to keep. The
+secret replaces `wallet_seed` in the derivation above, so the wallet needs
+only the passphrase and the nonce on chain to open its current lock:
+
+```text
+salt   = tag("solana-pq-key-registry/v1/passphrase") ‖ wallet:[32]
+secret = Argon2id(password = NFKC(passphrase) as UTF-8, salt,
+                  m = 65536 KiB, t = 3, p = 1, version = 0x13, L = 32)
+PRK    = HKDF-Extract(salt = tag("solana-pq-key-registry/v1/master"), IKM = secret)
+```
+
+`unlock` and `lock` follow from `PRK` and `lock_nonce` as above. The
+parameters are frozen like the tags: a passphrase must open its lock years
+later.
+
+- The stored lock and its nonce are public, so anyone who can forge the
+  wallet's ed25519 signature can test passphrases against them offline.
+  Argon2id only slows that down. The passphrase needs real entropy, at
+  least about 80 bits: seven words picked at random from a list of 7776, not
+  a phrase a person chose.
+- Whoever knows the passphrase opens every lock of this wallet. A forgotten
+  passphrase loses `Update` and `Close`, and the root stays.
+- It protects the lock only. Keys are never derived from a passphrase.
 
 ## Registry account
 
@@ -560,12 +601,12 @@ There is no feature gate, no on-chain cutoff and no timelock. Once attackers
 can forge ed25519 signatures:
 
 - **Registered wallets keep their roots.** `Update` and `Close` need the
-  current unlock, which comes from the wallet seed, and an attacker who
-  recovers the signing scalar from the address still cannot get the seed. A
-  wallet whose last change came before the attack has the same root in every
-  later snapshot, so for it the choice of snapshot slot does not matter.
-  Registering early protects a wallet whether or not that slot is guessed
-  right.
+  current unlock, which comes from the wallet seed or from a passphrase, and
+  an attacker who recovers the signing scalar from the
+  address gets neither. A wallet whose last change came before the attack
+  has the same root in every later snapshot, so for it the choice of
+  snapshot slot does not matter. Registering early protects a wallet whether
+  or not that slot is guessed right.
 - **Unregistered wallets are open.** `Create` needs only the wallet's
   signature, so an attacker can register its own root, with its own lock,
   for a wallet that has none. Only the rollback undoes that, so for these
@@ -623,8 +664,11 @@ A wallet or SDK that registers roots must:
    a key of.
 3. [Self-check](#self-check) every key and register only the root built from
    that check, never a root received from elsewhere.
-4. Set every [update lock](#update-lock) from a fresh random nonce, and
-   rotate the lock if a transaction that revealed an unlock fails to land,
-   treating the registry as unprotected until the rotation is finalized.
+4. Derive every [update lock](#update-lock) from the wallet seed and a fresh
+   random nonce, or, for a wallet without a readable seed, from a
+   [passphrase](#passphrase-lock) the same way, never setting a lock it was
+   handed, and rotate the lock if a transaction that revealed an unlock
+   fails to land, treating the registry as unprotected until the rotation is
+   finalized.
 5. Keep the key file, or at least the key set if it is not the default. With
    imported keys, always keep the key file.

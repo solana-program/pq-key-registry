@@ -16,12 +16,11 @@ use {
     chain::{Client, NetArgs, SignerArgs},
     clap::{Args, Parser, Subcommand},
     keys::KeyArgs,
-    lock::current_unlock,
+    lock::{LockArgs, NewLockArgs},
     session::Session,
     solana_pq_key_registry_interface::{merkle::Hash32, scheme::SchemeId},
     solana_pq_key_registry_keygen::{
         backend::RustCryptoBackend,
-        derive::new_lock_nonce,
         kat,
         keyfile::{decode_hash, encode_base64, KeyFile},
     },
@@ -47,6 +46,17 @@ struct SendArgs {
     net: NetArgs,
     #[command(flatten)]
     signer: SignerArgs,
+    #[command(flatten)]
+    lock: LockArgs,
+}
+
+/// Arguments of `update`: those of `register`, and a new passphrase.
+#[derive(Args)]
+struct UpdateArgs {
+    #[command(flatten)]
+    send: SendArgs,
+    #[command(flatten)]
+    new_lock: NewLockArgs,
 }
 
 #[derive(Subcommand)]
@@ -74,7 +84,7 @@ enum Command {
     /// Self-check every key, then replace the wallet's registered root with
     /// the resulting one and set a fresh update lock. Takes no root as input,
     /// like `register`. With the same keys, it only rotates the lock.
-    Update(SendArgs),
+    Update(UpdateArgs),
     /// Delete the wallet's registry and reclaim its rent deposit. The wallet
     /// then has no registered root.
     Close {
@@ -87,6 +97,8 @@ enum Command {
         /// Where the rent deposit goes. Default: the wallet.
         #[arg(long)]
         destination: Option<Pubkey>,
+        #[command(flatten)]
+        lock: LockArgs,
     },
     /// Show a wallet's registered root. Needs no secret. With `--key-file`
     /// or `--root`, fails unless the registered root matches.
@@ -124,7 +136,7 @@ fn read_key_file(path: &PathBuf) -> Result<KeyFile, String> {
 fn unlock_revealed(e: String) -> String {
     format!(
         "{e}\nwarning: the transaction revealed the current unlock. If it did not land, \
-         run `update` (the same keys are fine) until a new lock is confirmed"
+         run `update` (the same keys are fine, with a new lock) until a new lock is confirmed"
     )
 }
 
@@ -142,8 +154,8 @@ fn register(args: SendArgs) -> Result<(), String> {
     let root = c.root();
     println!("root:     {}", encode_base64(&root));
     println!("keys:     {}", args.keys.keys);
-    let nonce = new_lock_nonce();
-    let lock = s.seed.lock(&nonce);
+    let secret = args.lock.secret(&s.wallet.pubkey(), true)?;
+    let (nonce, lock) = args.lock.next(Some(&s.seed), secret.as_ref())?;
     let sig = s
         .client
         .create(&s.wallet, s.payer.as_ref(), root, nonce, lock)?;
@@ -151,13 +163,18 @@ fn register(args: SendArgs) -> Result<(), String> {
     args.keys.write_key_file(&c)
 }
 
-fn update(args: SendArgs) -> Result<(), String> {
+fn update(
+    UpdateArgs {
+        send: args,
+        new_lock,
+    }: UpdateArgs,
+) -> Result<(), String> {
     let s = Session::open(&args.net, &args.keys.wallet, &args.signer)?;
     let current = s
         .client
         .fetch(&s.wallet.pubkey())?
         .ok_or("not registered; use `register`")?;
-    let unlock = current_unlock(&s.seed, &current)?;
+    let opened = args.lock.open(&s, &current)?;
     let c = args
         .keys
         .checked_commitment(&s.wallet.pubkey(), Some(&s.seed))?;
@@ -168,11 +185,21 @@ fn update(args: SendArgs) -> Result<(), String> {
     if root == current.root {
         println!("root unchanged; rotating the update lock");
     }
-    let nonce = new_lock_nonce();
-    let next_lock = s.seed.lock(&nonce);
+    let new_secret = new_lock.secret(&s.wallet.pubkey())?;
+    let (nonce, next_lock) = args.lock.next(
+        Some(&s.seed),
+        new_secret.as_ref().or(opened.secret.as_ref()),
+    )?;
     let sig = s
         .client
-        .update(&s.wallet, s.payer.as_ref(), root, *unlock, nonce, next_lock)
+        .update(
+            &s.wallet,
+            s.payer.as_ref(),
+            root,
+            *opened.unlock,
+            nonce,
+            next_lock,
+        )
         .map_err(unlock_revealed)?;
     println!("updated: {sig}");
     args.keys.write_key_file(&c)
@@ -219,15 +246,16 @@ fn run(cli: Cli) -> Result<(), String> {
             wallet,
             signer,
             destination,
+            lock,
         } => {
             let s = Session::open(&net, &wallet, &signer)?;
             let address = s.wallet.pubkey();
             let current = s.client.fetch(&address)?.ok_or("not registered")?;
-            let unlock = current_unlock(&s.seed, &current)?;
+            let opened = lock.open(&s, &current)?;
             let destination = destination.unwrap_or(address);
             let sig = s
                 .client
-                .close(&s.wallet, s.payer.as_ref(), &destination, *unlock)
+                .close(&s.wallet, s.payer.as_ref(), &destination, *opened.unlock)
                 .map_err(unlock_revealed)?;
             println!("closed, deposit sent to {destination}: {sig}");
             Ok(())
