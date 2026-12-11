@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn new_passphrase_flags_only_fit_update() {
-        let a = "11111111111111111111111111111112";
+        let a = "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk";
         let ok = |cmd: &str, extra: &[&str]| {
             Cli::try_parse_from(["x", cmd, "--wallet-address", a].iter().chain(extra)).is_ok()
         };

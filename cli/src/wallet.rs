@@ -32,7 +32,7 @@ pub(crate) struct WalletArgs {
     pub(crate) keypair: Option<PathBuf>,
     /// The address of a wallet whose seed this tool cannot read, such as a
     /// hardware wallet. Needs `--import-key` for every key.
-    #[arg(long)]
+    #[arg(long, value_parser = parse_wallet_address)]
     pub(crate) wallet_address: Option<Pubkey>,
     /// The wallet's BIP39 mnemonic (English); the wallet is derived at Solana
     /// path `m/44'/501'/<account-index>'/0'`. DEMO ONLY: leaks via argv.
@@ -45,6 +45,18 @@ pub(crate) struct WalletArgs {
     /// Account index of the derivation path, with `--mnemonic`.
     #[arg(long, default_value_t = 0, conflicts_with_all = ["keypair", "wallet_address"])]
     pub(crate) account_index: u32,
+}
+
+/// A wallet address is an ed25519 public key. An off-curve address, such as a
+/// PDA, cannot sign, so the transaction could never be completed.
+fn parse_wallet_address(s: &str) -> Result<Pubkey, String> {
+    let address: Pubkey = s.parse().map_err(|e| format!("{e}"))?;
+    if !address.is_on_curve() {
+        return Err(format!(
+            "{address} is off the ed25519 curve, so it cannot sign"
+        ));
+    }
+    Ok(address)
 }
 
 impl WalletArgs {
@@ -123,13 +135,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn wallet_address_must_be_on_curve() {
+        let on_curve = Keypair::new().pubkey();
+        assert_eq!(parse_wallet_address(&on_curve.to_string()), Ok(on_curve));
+        let (pda, _) = Pubkey::find_program_address(&[b"x"], &Pubkey::new_unique());
+        assert!(parse_wallet_address(&pda.to_string()).is_err());
+        assert!(parse_wallet_address("not an address").is_err());
+    }
+
     /// Exactly one wallet source, and the mnemonic-only flags only with a
     /// mnemonic.
     #[test]
     fn wallet_source_flags_exclude_each_other() {
         use crate::Cli;
         use clap::Parser;
-        let a = "11111111111111111111111111111112";
+        let a = "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk";
         let ok = |args: &[&str]| Cli::try_parse_from(["x", "root"].iter().chain(args)).is_ok();
         assert!(ok(&["--keypair", "k"]));
         assert!(ok(&["--wallet-address", a]));

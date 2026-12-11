@@ -392,7 +392,7 @@ mod tests {
     /// Malformed roots and signatures are refused by clap, before any work.
     #[test]
     fn roots_and_signatures_are_parsed_by_clap() {
-        let a = "11111111111111111111111111111112";
+        let a = "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk";
         let root = encode_base64(&[7; 32]);
         let ok = |args: &[&str]| Cli::try_parse_from(args.iter()).is_ok();
         assert!(ok(&["x", "status", "--wallet", a, "--root", &root]));
