@@ -29,7 +29,6 @@ rustc-ice-*.txt
 *-keypair.json
 id.json
 test-ledger/
-.anchor/
 
 # Secrets used with the demo CLI. Key files written with --key-file hold no
 # secrets and may be committed.
