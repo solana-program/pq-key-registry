@@ -2,9 +2,9 @@
 
 //! Test fixture: a program that forwards an instruction through CPI.
 //!
-//! Accounts: two or three accounts for the callee, then the callee program.
-//! Invokes the callee with this instruction's data and those accounts, keeping
-//! their signer and writable flags. The registry program tests use it to send
+//! Accounts: two or three accounts for the target program, then the target
+//! program itself. Invokes it with this instruction's data and those
+//! accounts, keeping their signer and writable flags. The registry program tests use it to send
 //! registry instructions through CPI with the wallet's signature, as any
 //! program a wallet signs a transaction for could.
 
