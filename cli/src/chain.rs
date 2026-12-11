@@ -242,11 +242,28 @@ impl Client {
                 return Err(format!("missing or invalid signature of {key}"));
             }
         }
-        self.send_and_confirm_transaction(&tx)
-            .map(|sent| match sent {
-                Sent::Confirmed(sig) => sig,
-                Sent::Pending { .. } => unreachable!("send_and_confirm_transaction only sends"),
-            })
+        let reveals_unlock = self.reveals_unlock(&tx);
+        match self.send_and_confirm_transaction(&tx) {
+            Ok(Sent::Confirmed(sig)) => Ok(sig),
+            Ok(Sent::Pending { .. }) => unreachable!("send_and_confirm_transaction only sends"),
+            Err(e) if reveals_unlock => Err(crate::unlock_revealed(e)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Whether `tx` holds an `Update` or `Close` of this program, which
+    /// carries the current unlock.
+    fn reveals_unlock(&self, tx: &Transaction) -> bool {
+        tx.message.instructions.iter().any(|ix| {
+            tx.message
+                .account_keys
+                .get(usize::from(ix.program_id_index))
+                == Some(&self.program_id)
+                && matches!(
+                    ix.data.first(),
+                    Some(&(instruction::tag::UPDATE | instruction::tag::CLOSE))
+                )
+        })
     }
 
     /// Funds the registry up to the rent-exempt minimum (lamports already at
