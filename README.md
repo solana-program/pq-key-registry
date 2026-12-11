@@ -114,9 +114,6 @@ cargo install --path cli        # installs `solana-pq-key-registry`
 
 Roots are printed and read as base64, as in key files.
 
-`--url` and `--program-id` can also be set once in the environment, as
-`PQ_REGISTRY_URL` and `PQ_REGISTRY_PROGRAM_ID`.
-
 Example against devnet, with the program deployed at `$PROGRAM_ID`:
 
 ```sh

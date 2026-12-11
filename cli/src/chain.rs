@@ -32,16 +32,11 @@ use {
 pub struct NetArgs {
     /// RPC URL, or a moniker: mainnet-beta (m), devnet (d), testnet (t),
     /// localhost (l).
-    #[arg(
-        long,
-        short = 'u',
-        env = "PQ_REGISTRY_URL",
-        default_value = "localhost"
-    )]
+    #[arg(long, short = 'u', default_value = "localhost")]
     url: String,
     /// Registry program ID. Required until a real program ID is set in the
     /// interface crate (`PROGRAM_ID` is all zeros).
-    #[arg(long, env = "PQ_REGISTRY_PROGRAM_ID")]
+    #[arg(long)]
     program_id: Option<Pubkey>,
 }
 
