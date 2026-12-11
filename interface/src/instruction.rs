@@ -1,5 +1,5 @@
 //! Instruction encoding: a one-byte discriminator followed by fixed-layout
-//! fields. See `docs/PROTOCOL.md` for the account lists.
+//! fields. See [`docs/PROTOCOL.md`](https://github.com/solana-program/pq-key-registry/blob/main/docs/PROTOCOL.md#instructions) for the account lists.
 //!
 //! With the `std` feature, [`create`], [`update`] and [`close`] build the
 //! complete instructions, with the account lists the program expects, and
