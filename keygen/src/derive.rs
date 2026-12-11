@@ -118,6 +118,12 @@ pub const PASSPHRASE_SALT: &[u8] = b"solana-pq-key-registry/v1/passphrase";
 /// frozen, like the tags, because a passphrase must open its lock years
 /// later. Tests use cheaper parameters through
 /// [`LockSecret::from_passphrase_with`].
+///
+/// Memory (64 MiB) and passes (3) are the second recommended option of
+/// RFC 9106, section 4, for Argon2id, the one for memory-constrained
+/// settings. The RFC sets four lanes; this uses one, so the cost does not
+/// depend on how many threads a client has and a lock opens the same way
+/// everywhere.
 pub const PASSPHRASE_PARAMS: (u32, u32, u32) = (65_536, 3, 1);
 
 /// The secret of a passphrase lock: it takes the wallet seed's place in the

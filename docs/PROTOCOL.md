@@ -498,7 +498,10 @@ PRK    = HKDF-Extract(salt = tag("solana-pq-key-registry/v1/master"), IKM = secr
 
 `unlock` and `lock` follow from `PRK` and `lock_nonce` as above. The
 parameters are frozen like the tags: a passphrase must open its lock years
-later.
+later. Memory and passes are the second recommended Argon2id option of
+RFC 9106, section 4 (64 MiB, 3 passes), meant for memory-constrained
+clients. One lane is used instead of the RFC's four, so that the cost does
+not depend on the client's thread count.
 
 - The stored lock and its nonce are public, so anyone who can forge the
   wallet's ed25519 signature can test passphrases against them offline.
