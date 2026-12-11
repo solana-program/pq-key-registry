@@ -690,6 +690,19 @@ is expected to work as follows:
 
 ## Requirements for other clients
 
+[`clients/keys/vectors/protocol_v1.json`](../clients/keys/vectors/protocol_v1.json)
+walks every step of this spec for a few fixed wallets: the PRK, each key's
+keygen seed, public key and `H(pk)`, the leaves, every key's Merkle proof,
+`tree_root` and the registered root, for the default key set, a key set
+with every scheme and one that fills the tree; plus update locks, valid and
+invalid key set encodings and the tree of empty leaves. It also covers
+[imported keys](#imported-keys) (a tree with derived and imported keys, and
+one of a wallet without a readable seed), [passphrase locks](#passphrase-lock)
+with every intermediate value of the Argon2id step, and
+[key files](#key-file) a client must accept or reject. A client should
+reproduce all of it. A test in `clients/keys` rebuilds the file from this
+implementation, so the two cannot drift apart.
+
 A wallet or SDK that registers roots must:
 
 1. Derive seeds and keys from the wallet's ed25519 seed exactly as in
