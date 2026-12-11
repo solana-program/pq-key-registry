@@ -1,11 +1,13 @@
-48
+52
 ACVP
+Argon2id
 argv
 backend
 backends
 base58
 base64
 BIP39
+blockhash
 CLI
 CSPRNG
 devnet
@@ -13,6 +15,7 @@ DRBG
 ed25519
 FIPS
 HKDF
+HSM
 JSON
 KAT
 keyGen
@@ -20,6 +23,7 @@ Keygen
 keygen
 Keypair
 keypair
+keypairs
 Lamports
 lamports
 localhost

@@ -19,6 +19,9 @@
 #             (same PDA, same deposit).
 #   close     Close:  opens the lock, deletes the PDA and refunds the deposit.
 #
+# A last section registers a second wallet, whose seed the tool never reads,
+# with imported keys, a passphrase lock and a separately signed transaction.
+#
 # Every state change is a transaction signed by the wallet's ed25519 key;
 # the program refuses it otherwise. Update and Close also reveal the lock's
 # secret, which only the wallet seed can derive. The keys themselves never go
@@ -43,6 +46,7 @@ MNEMONIC="abandon abandon abandon abandon abandon abandon abandon abandon abando
 PROGRAM_SO="$REPO/target/deploy/solana_pq_key_registry_program.so"
 PROGRAM_KEYPAIR="$REPO/target/deploy/solana_pq_key_registry_program-keypair.json"
 CLI="$REPO/target/release/solana-pq-key-registry"
+EXAMPLES="$REPO/target/release/examples"
 TMP_ROOT="${TMPDIR:-/tmp}"
 WORK="$(mktemp -d "${TMP_ROOT%/}/pq-key-registry-demo.XXXXXX")"
 VALIDATOR_PID=""
@@ -70,7 +74,8 @@ fi
 
 step "Build the program and the CLI"
 run cargo build-sbf --manifest-path "$REPO/program/Cargo.toml"
-run cargo build --release --manifest-path "$REPO/Cargo.toml" -p solana-pq-key-registry
+# The examples are the stand-ins for an HSM and a hardware wallet, used at the end.
+run cargo build --release --manifest-path "$REPO/Cargo.toml" -p solana-pq-key-registry --bins --examples
 PROGRAM_ID="$(solana-keygen pubkey "$PROGRAM_KEYPAIR")"
 echo "program ID: $PROGRAM_ID"
 
@@ -111,7 +116,7 @@ SIGN=(--mnemonic "$MNEMONIC" --fee-payer payer.json)
 # { wallet, root, lock } in it. Registering again would fail: one PDA per
 # wallet.
 step "[Create] Register: self-check the default key set, then create the registry with its root"
-run "$CLI" register "${SIGN[@]}" "${NET[@]}" --key-file keys-v1.json | tee register.out
+run "$CLI" register --verbose "${SIGN[@]}" "${NET[@]}" --key-file keys-v1.json | tee register.out
 WALLET="$(awk '/^wallet:/ {print $2}' register.out)"
 
 # Anyone can read the PDA. Comparing it with the key file (public keys, no
@@ -140,6 +145,41 @@ step "[Close] Delete the registry and refund the deposit to the wallet"
 run "$CLI" close "${SIGN[@]}" "${NET[@]}"
 # Expect "(not registered)".
 run "$CLI" status --wallet "$WALLET" "${NET[@]}"
+
+# ── A wallet whose seed the tool never reads ────────────────────────────
+# A hardware wallet, a remote signer or an MPC key gives out only its address
+# and signatures. The tool is then given `--wallet-address`, and:
+#   - every key is imported: made elsewhere (here `holder_key` stands in
+#     for an HSM), with the holder's signature of the self-check message,
+#     which the tool verifies;
+#   - the update lock comes from a passphrase, like an ssh key's, not from the
+#     wallet seed;
+#   - the wallet signs in a separate step (here `wallet_sign` stands in
+#     for the device): `register` prints the message to sign and a partially
+#     signed transaction, and `send-signed` completes and sends it.
+# DEMO ONLY: the holder's secret keys and the passphrase are plain files.
+step "[Imported keys, passphrase lock] Register a wallet the tool knows only by its address"
+solana-keygen new --no-bip39-passphrase --silent --force -o hw-wallet.json >/dev/null
+HW="$(solana-keygen pubkey hw-wallet.json)"
+run "$EXAMPLES/holder_key" 0x0101 hsm-ml
+run "$EXAMPLES/holder_key" 0x0201 hsm-fn
+printf '%s\n' "demo only passphrase, use seven random words instead" > passphrase.txt
+chmod 600 passphrase.txt
+HW_KEYS=(--wallet-address "$HW" --keys 0x0101=1,0x0201=1
+    --import-key 0x0101:0:hsm-ml.pk:hsm-ml.sig --import-key 0x0201:0:hsm-fn.pk:hsm-fn.sig)
+run "$CLI" register "${HW_KEYS[@]}" --lock-passphrase passphrase.txt --fee-payer payer.json "${NET[@]}" | tee hw-register.out
+MESSAGE="$(awk '/^message to sign/ {print $5}' hw-register.out)"
+TRANSACTION="$(awk '/^transaction \(base64\):/ {print $3}' hw-register.out)"
+
+step "[Imported keys, passphrase lock] The wallet signs the message; send-signed completes the transaction"
+SIGNATURE="$("$EXAMPLES/wallet_sign" hw-wallet.json "$MESSAGE")"
+run "$CLI" send-signed "${NET[@]}" --transaction "$TRANSACTION" --signature "$HW=$SIGNATURE"
+
+# Nothing is written until the transaction is confirmed. `root` rebuilds the
+# key file from the same keys, and `status` compares it with the chain.
+step "[Imported keys, passphrase lock] Write the key file and check it against the chain"
+run "$CLI" root "${HW_KEYS[@]}" --key-file keys-hw.json
+run "$CLI" status "${NET[@]}" --key-file keys-hw.json
 
 step "Done"
 if [[ -n "${KEEP:-}" ]]; then

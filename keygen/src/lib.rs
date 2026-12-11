@@ -30,6 +30,8 @@ pub enum Error {
     Backend(String),
     /// A derived key failed the sign/verify round trip.
     SelfCheckFailed { scheme: SchemeId, key_index: u16 },
+    /// An imported key is inconsistent with the key set or the wallet.
+    InconsistentImportedKey(String),
     /// A key file is malformed or inconsistent.
     InvalidKeyFile(String),
     /// The backend does not reproduce a known answer.
@@ -44,6 +46,7 @@ impl std::fmt::Display for Error {
             Error::SelfCheckFailed { scheme, key_index } => {
                 write!(f, "self-check failed for {} key {key_index}", scheme.name())
             }
+            Error::InconsistentImportedKey(e) => write!(f, "imported key: {e}"),
             Error::InvalidKeyFile(e) => write!(f, "invalid key file: {e}"),
             Error::KnownAnswer(e) => write!(f, "known-answer test failed: {e}"),
         }

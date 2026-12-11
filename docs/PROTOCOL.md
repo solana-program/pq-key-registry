@@ -7,6 +7,7 @@ program and, later, the patched validator must agree on. The
 - [Conventions](#conventions)
 - [Signature schemes](#signature-schemes)
 - [Key derivation](#key-derivation)
+- [Imported keys](#imported-keys)
 - [Key tree](#key-tree)
 - [Self-check](#self-check)
 - [Key file](#key-file)
@@ -49,6 +50,7 @@ All domain tags of v1:
 | `solana-pq-key-registry/v1/leaf` | `H` | Tree leaf |
 | `solana-pq-key-registry/v1/node` | `H` | Inner tree node |
 | `solana-pq-key-registry/v1/root` | `H` | Registered root from wallet, key set and tree root |
+| `solana-pq-key-registry/v1/passphrase` | Argon2id salt | Lock secret from a passphrase |
 
 Two more strings are fixed but are not tags and are never hashed with
 `tag()`: `solana-pq-key-registry/v1/self-check`, the message signed in
@@ -58,8 +60,8 @@ the [self-check](#self-check), and `solana-pq-key-registry/v1/keys`, the
 ## Signature schemes
 
 Every parameter set has its own `u16` ID: the high byte is the family, the low
-byte the parameter set. `0` means "none". An ID fixes how a key pair is
-generated from its seed and how the public key is encoded. IDs are never
+byte the parameter set. `0` means "none". An ID fixes how a derived key pair
+is generated from its seed and how the public key is encoded. IDs are never
 reused: if either changes, the new behavior gets a new ID.
 
 Signing and verification are not part of this spec. The registry program
@@ -152,14 +154,57 @@ HKDF uses SHA-256.
   the seed, and everything derived from it here, stays secret.
 - All derivation is hardened. There is no PQ equivalent of a BIP32 xpub, so
   every key needs the wallet seed.
-- v1 supports only signers that can run this derivation. A hardware wallet
-  or remote signer that exposes just an ed25519 signing interface can
-  register only if it runs key derivation, the [self-check](#self-check) and
-  the [update lock](#update-lock) derivation internally and returns the
-  public keys, root, lock and, later, each unlock. A signer that can neither
-  do that nor export the seed cannot register in v1. This is deliberate: the
-  seed is the only wallet secret a quantum attacker cannot recover from the
-  address, and v1 defines no derivation from any other input.
+- A wallet that cannot run this derivation commits
+  [imported keys](#imported-keys) instead. That covers a hardware wallet or
+  remote signer that exposes just an ed25519 signing interface and does not
+  export the seed, and a threshold (MPC) key, which has no seed at all. v1
+  defines no derivation from any other wallet secret: the seed is the only
+  one a quantum attacker cannot recover from the address.
+
+## Imported keys
+
+Deriving every key and the update lock from the wallet seed is the default,
+and what a wallet should do whenever its client can read the seed: one backup
+covers everything, and the client can check everything it registers.
+
+Importing is for advanced users who cannot do that. A wallet may commit
+public keys that were generated elsewhere instead of deriving them from its
+seed. Such a key is *imported*. Typical cases are PQ keys generated inside
+an HSM, and any wallet whose seed the client cannot read. Importing gives up
+the single backup and moves checks from the client to whoever holds the
+keys, so a client must not import unless the user asks for it explicitly.
+
+- An imported key is any valid key pair of its scheme, with the public key
+  in the encoding of its scheme ID. How it was generated is up to its
+  holder: the keygen seed, the deterministic keygen and the
+  [known answers](#known-answers) apply to derived keys only. An FN-DSA-R3
+  key must still be a round-3 Falcon key.
+- The secret key must come from fresh randomness. It must not be computed
+  from the wallet's ed25519 scalar, from shares of it, or from anything else
+  a quantum attacker can recover from public data.
+- The [key tree](#key-tree) treats both kinds of key the same. An imported
+  key takes a `(scheme_id, key_index)` slot of the key set like any other,
+  and its leaf is built from its public key in the same way. A tree may hold
+  derived and imported keys side by side. Neither the root nor the chain
+  records which keys are imported.
+- The client cannot sign with an imported key, so in the
+  [self-check](#self-check) the key's holder signs and the client verifies.
+- The wallet backup does not cover an imported key. Its holder backs up the
+  secret key, and the root cannot be rebuilt without the public key, so the
+  [key file](#key-file) must be kept.
+- Any committed key can spend alone, so a tree is 1-of-n over its keys.
+  Committing one key per party of a threshold wallet lets each party spend
+  alone. A wallet that needs a threshold after Q-day keeps it in a multisig
+  program whose members each register, or holds its imported key under a
+  custody scheme that enforces the threshold itself.
+- Imported keys do not change the [update lock](#update-lock). A wallet whose
+  client can read the seed derives it from the seed, even if every key it
+  commits is imported. One whose client cannot uses a
+  [passphrase lock](#passphrase-lock). With imported keys and a passphrase
+  lock the client holds no secret of the wallet: it builds the root from the
+  wallet address, the key set, the public keys and their self-check
+  signatures, and the wallet's signer only signs the transaction with
+  ed25519.
 
 ## Key tree
 
@@ -220,9 +265,11 @@ tree cannot hide an extra key in an unused leaf: a spend carries the key set,
 and the runtime accepts a key only at the leaf the key set assigns to its
 scheme and key index.
 
-The root is a function of `(wallet_seed, key_set)`; the wallet address it
-binds follows from the seed. The chain stores only the root; the key set is
-needed off-chain, to rebuild the tree and produce proofs.
+With derived keys only, the root is a function of `(wallet_seed, key_set)`;
+the wallet address it binds follows from the seed. With
+[imported keys](#imported-keys) it also depends on their public keys. The
+chain stores only the root; the key set is needed off-chain, to rebuild the
+tree and produce proofs.
 
 The default key set is one key per family:
 
@@ -316,14 +363,20 @@ bytes the wallet signs. A root whose keys cannot be reproduced or do not work
 would go unnoticed until Q-day, when it can no longer be fixed. So a client
 must self-check every key before registering a root:
 
-1. Run the known-answer tests for every scheme in the key set.
-2. Derive every key in the key set.
+1. Run the known-answer tests for every scheme it derives a key of.
+2. Derive every derived key in the key set, and take the public key of every
+   [imported](#imported-keys) one.
 3. Check each public key's length against the table above.
 4. Sign `"solana-pq-key-registry/v1/self-check"` with each key and verify it.
+   For an imported key, its holder signs and the client verifies the
+   signature against the imported public key.
 5. Build the tree from those keys, and the root from the wallet, the key set
    and the tree root.
 
 Only a root obtained this way may be registered.
+
+For an imported key the check shows that the holder could sign with it at
+registration. It cannot show that the secret key is backed up.
 
 Measured on an Apple Silicon laptop (release build; derive, keygen, sign and
 verify per key):
@@ -354,7 +407,8 @@ spend needs one.
   "keySet": "0x0101=1,0x0201=1,0x0301=1",
   "root": "<base64>",
   "keys": [
-    { "schemeId": "0x0101", "scheme": "MlDsa44", "keyIndex": 0, "publicKey": "<base64>" }
+    { "schemeId": "0x0101", "scheme": "MlDsa44", "keyIndex": 0, "publicKey": "<base64>", "imported": false },
+    { "schemeId": "0x0201", "scheme": "FnDsaR3_512", "keyIndex": 0, "publicKey": "<base64>", "imported": true }
   ]
 }
 ```
@@ -367,6 +421,11 @@ the name of the scheme `schemeId` names (`MlDsa44`, `FnDsaR3_512`, ...),
 for people reading the file, and must match it. Field names are camelCase.
 Unknown fields are rejected.
 
+`imported` is `true` for an [imported key](#imported-keys) and `false` for
+a derived one. It is always present and does not enter the root. It tells the wallet which keys
+its seed cannot reproduce: for those, the key file is the record of the
+public key, and the secret key is with the key's holder.
+
 `wallet` is required: the address the root is registered for. The root
 covers it, so a key file cannot be relabeled for another wallet, and it
 says which registry to compare against.
@@ -374,8 +433,10 @@ says which registry to compare against.
 ## Update lock
 
 `Update` and `Close` need, on top of the wallet's ed25519 signature, a secret
-that only the holder of the wallet seed can derive. A forged ed25519
-signature alone cannot change or delete a registered root.
+that only the holder of the wallet seed or of a passphrase can produce. A
+forged ed25519 signature alone cannot change or delete a registered root. A
+wallet whose client cannot read the seed uses a
+[passphrase lock](#passphrase-lock): the same `lock` and `unlock` on chain.
 
 ```text
 unlock = HKDF-Expand(PRK, info = tag("solana-pq-key-registry/v1/unlock") ‖ lock_nonce:[16], L = 32)
@@ -395,11 +456,14 @@ and lock. `Close` reveals the current `unlock`.
   nonce and derives the current unlock.
 - The program cannot check that the next lock was derived correctly. A
   wallet that stores a lock it cannot open loses `Update` and `Close`, and
-  the root it registered stays. The program refuses only the all-zero lock,
-  which, like the all-zero root, catches a client that sends an unset
-  buffer, and, in `Update`, the lock being opened, whose unlock the same
-  transaction reveals. A client derives the lock exactly as above,
-  and only from the wallet seed.
+  the root it registered stays. The program refuses only two locks:
+  - the all-zero lock (`ZeroLock`), which, like the all-zero root, catches a
+    client that sends an unset buffer;
+  - in `Update`, the lock being opened (`LockReused`), whose unlock the same
+    transaction reveals.
+
+  A client sets only a lock derived exactly as above, from the wallet seed or
+  from a [passphrase](#passphrase-lock), never one it was handed.
 - The lock protects a root only while its unlock is secret, and an unlock is
   public from the moment its transaction is broadcast, whether or not it
   lands. From then until a transaction that sets a new lock is finalized,
@@ -408,8 +472,47 @@ and lock. `Close` reveals the current `unlock`.
   the wallet must send an `Update` with a fresh lock (it may keep the same
   root) and retry until one is finalized. A wallet must not treat itself as
   protected while the replacing transaction is unconfirmed.
+  A transaction that is built but left unsent, for example to be signed on
+  another device, already contains its unlock: a client must say so, and
+  the unlock is as exposed as if it had been broadcast once the transaction
+  is shown or stored anywhere others can read it.
 - Cost: 48 bytes in the account and one SHA-256 per `Update` or `Close`. The
   chain verifies no PQ signature.
+
+### Passphrase lock
+
+A wallet whose client cannot read the seed derives the lock secret from a
+passphrase instead, as an ssh key is protected by one. A wallet whose client
+can read the seed should derive the lock from the seed and use a passphrase
+only when there is none. (The CLI lets a seed wallet choose a passphrase
+anyway; the lock then stays with the passphrase.) A seed has 256 bits of
+entropy and needs no further backup, while a passphrase has far less and is
+one more secret to keep. The
+secret replaces `wallet_seed` in the derivation above, so the wallet needs
+only the passphrase and the nonce on chain to open its current lock:
+
+```text
+salt   = tag("solana-pq-key-registry/v1/passphrase") ‖ wallet:[32]
+secret = Argon2id(password = NFKC(passphrase) as UTF-8, salt,
+                  m = 65536 KiB, t = 3, p = 1, version = 0x13, L = 32)
+PRK    = HKDF-Extract(salt = tag("solana-pq-key-registry/v1/master"), IKM = secret)
+```
+
+`unlock` and `lock` follow from `PRK` and `lock_nonce` as above. The
+parameters are frozen like the tags: a passphrase must open its lock years
+later. Memory and passes are the second recommended Argon2id option of
+RFC 9106, section 4 (64 MiB, 3 passes), meant for memory-constrained
+clients. One lane is used instead of the RFC's four, so that the cost does
+not depend on the client's thread count.
+
+- The stored lock and its nonce are public, so anyone who can forge the
+  wallet's ed25519 signature can test passphrases against them offline.
+  Argon2id only slows that down. The passphrase needs real entropy, at
+  least about 80 bits: seven words picked at random from a list of 7776, not
+  a phrase a person chose.
+- Whoever knows the passphrase opens every lock of this wallet. A forgotten
+  passphrase loses `Update` and `Close`, and the root stays.
+- It protects the lock only. Keys are never derived from a passphrase.
 
 ## Registry account
 
@@ -514,12 +617,12 @@ There is no feature gate, no on-chain cutoff and no timelock. Once attackers
 can forge ed25519 signatures:
 
 - **Registered wallets keep their roots.** `Update` and `Close` need the
-  current unlock, which comes from the wallet seed, and an attacker who
-  recovers the signing scalar from the address still cannot get the seed. A
-  wallet whose last change came before the attack has the same root in every
-  later snapshot, so for it the choice of snapshot slot does not matter.
-  Registering early protects a wallet whether or not that slot is guessed
-  right.
+  current unlock, which comes from the wallet seed or from a passphrase, and
+  an attacker who recovers the signing scalar from the
+  address gets neither. A wallet whose last change came before the attack
+  has the same root in every later snapshot, so for it the choice of
+  snapshot slot does not matter. Registering early protects a wallet whether
+  or not that slot is guessed right.
 - **Unregistered wallets are open.** `Create` needs only the wallet's
   signature, so an attacker can register its own root, with its own lock,
   for a wallet that has none. Only the rollback undoes that, so for these
@@ -572,11 +675,18 @@ is expected to work as follows:
 A wallet or SDK that registers roots must:
 
 1. Derive seeds and keys from the wallet's ed25519 seed exactly as in
-   [Key derivation](#key-derivation).
-2. Run the [known-answer tests](#known-answers) for every scheme it commits.
+   [Key derivation](#key-derivation). This is the default. Commit any other
+   key only as an [imported key](#imported-keys), and only when the user
+   asks for it explicitly.
+2. Run the [known-answer tests](#known-answers) for every scheme it derives
+   a key of.
 3. [Self-check](#self-check) every key and register only the root built from
    that check, never a root received from elsewhere.
-4. Set every [update lock](#update-lock) from a fresh random nonce, and
-   rotate the lock if a transaction that revealed an unlock fails to land,
-   treating the registry as unprotected until the rotation is finalized.
-5. Keep the key file, or at least the key set if it is not the default.
+4. Derive every [update lock](#update-lock) from the wallet seed and a fresh
+   random nonce, or, for a wallet without a readable seed, from a
+   [passphrase](#passphrase-lock) the same way, never setting a lock it was
+   handed, and rotate the lock if a transaction that revealed an unlock
+   fails to land, treating the registry as unprotected until the rotation is
+   finalized.
+5. Keep the key file, or at least the key set if it is not the default. With
+   imported keys, always keep the key file.

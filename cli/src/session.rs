@@ -1,0 +1,105 @@
+//! The connection and signers of an on-chain command.
+
+use {
+    crate::chain::{Auth, Client, NetArgs, Sent, SignerArgs},
+    crate::wallet::WalletArgs,
+    solana_keypair::Keypair,
+    solana_pq_key_registry_keygen::derive::WalletSeed,
+    solana_pubkey::Pubkey,
+};
+
+/// The connection and signers of an on-chain command.
+pub(crate) struct Session {
+    pub(crate) client: Client,
+    pub(crate) wallet: Pubkey,
+    /// The wallet's keypair; `None` if it is signed for elsewhere.
+    pub(crate) keypair: Option<Keypair>,
+    /// The wallet's seed; `None` if this tool cannot read it.
+    pub(crate) seed: Option<WalletSeed>,
+    pub(crate) payer: Option<Keypair>,
+}
+
+impl Session {
+    /// Loads the signers and connects. With `--verbose` it prints the wallet and
+    /// its registry.
+    pub(crate) fn open(
+        net: &NetArgs,
+        wallet: &WalletArgs,
+        signer: &SignerArgs,
+    ) -> Result<Self, String> {
+        let (address, keypair) = wallet.load()?;
+        let seed = keypair.as_ref().map(WalletSeed::from_keypair);
+        let payer = signer.fee_payer()?;
+        let client = Client::new(net)?;
+        vprintln!("wallet:   {address}");
+        vprintln!("registry: {}", client.registry_address(&address));
+        Ok(Self {
+            client,
+            wallet: address,
+            keypair,
+            seed,
+            payer,
+        })
+    }
+
+    pub(crate) fn auth(&self) -> Auth<'_> {
+        Auth {
+            wallet: self.wallet,
+            keypair: self.keypair.as_ref(),
+            payer: self.payer.as_ref(),
+        }
+    }
+}
+
+/// The registry instruction a command sends.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Kind {
+    Register,
+    Update,
+    Close,
+}
+
+impl Kind {
+    /// `update` and `close` contain the current unlock, which the protocol
+    /// counts as public from the moment the transaction is broadcast. An
+    /// unsent one already carries it, so it is exposed wherever the printed
+    /// transaction goes, yet the lock is not rotated.
+    pub(crate) fn reveals_unlock(self) -> bool {
+        self != Kind::Register
+    }
+}
+
+/// Prints the result of a transaction and tells whether it was sent. One
+/// that lacks signatures is for `send-signed`.
+pub(crate) fn report(sent: Sent, kind: Kind, done: &str) -> bool {
+    match sent {
+        Sent::Confirmed(sig) => {
+            println!("{done}: {sig}");
+            true
+        }
+        Sent::Pending {
+            transaction,
+            message,
+            missing,
+        } => {
+            println!("not sent: signatures of the following are missing");
+            for key in &missing {
+                println!("  {key}");
+            }
+            println!("message to sign (base64): {message}");
+            println!("transaction (base64):     {transaction}");
+            println!(
+                "Sign the message with each, then within 30 seconds run `send-signed` with \
+                 the transaction and one `--signature ADDRESS=SIGNATURE` (base58) per signer."
+            );
+            if kind.reveals_unlock() {
+                println!(
+                    "warning: this transaction contains the current unlock. Keep it private \
+                     until it is sent; if it is shown, logged or lost unsent, run `update` with \
+                     a new lock to rotate it"
+                );
+            }
+            false
+        }
+    }
+}
