@@ -155,8 +155,9 @@ run "$CLI" status --wallet "$WALLET" "${NET[@]}"
 #   - the update lock comes from a passphrase, like an ssh key's, not from the
 #     wallet seed;
 #   - the wallet signs in a separate step (here `wallet_sign` stands in
-#     for the device): `register` prints the message to sign and a partially
-#     signed transaction, and `send-signed` completes and sends it.
+#     for the device): `register --sign-only` prints the blockhash and the
+#     message to sign, and the same command with `--blockhash`, `--lock-nonce`
+#     and `--signer ADDRESS=SIGNATURE` rebuilds the transaction and sends it.
 # DEMO ONLY: the holder's secret keys and the passphrase are plain files.
 step "[Imported keys, passphrase lock] Register a wallet the tool knows only by its address"
 solana-keygen new --no-bip39-passphrase --silent --force -o hw-wallet.json >/dev/null
@@ -167,13 +168,15 @@ printf '%s\n' "demo only passphrase, use seven random words instead" > passphras
 chmod 600 passphrase.txt
 HW_KEYS=(--wallet-address "$HW" --keys 0x0101=1,0x0201=1
     --import-key 0x0101:0:hsm-ml.pk:hsm-ml.sig --import-key 0x0201:0:hsm-fn.pk:hsm-fn.sig)
-run "$CLI" register "${HW_KEYS[@]}" --lock-passphrase passphrase.txt --fee-payer payer.json "${NET[@]}" | tee hw-register.out
+HW_REGISTER=(register "${HW_KEYS[@]}" --lock-passphrase passphrase.txt --fee-payer payer.json "${NET[@]}")
+run "$CLI" "${HW_REGISTER[@]}" --sign-only | tee hw-register.out
+BLOCKHASH="$(awk '/^blockhash:/ {print $2}' hw-register.out)"
 MESSAGE="$(awk '/^message to sign/ {print $5}' hw-register.out)"
-TRANSACTION="$(awk '/^transaction \(base64\):/ {print $3}' hw-register.out)"
+LOCK_NONCE="$(grep -o -- '--lock-nonce [^ `]*' hw-register.out | awk '{print $2}')"
 
-step "[Imported keys, passphrase lock] The wallet signs the message; send-signed completes the transaction"
+step "[Imported keys, passphrase lock] The wallet signs the message; the same command with --signer sends it"
 SIGNATURE="$("$EXAMPLES/wallet_sign" hw-wallet.json "$MESSAGE")"
-run "$CLI" send-signed "${NET[@]}" --transaction "$TRANSACTION" --signature "$HW=$SIGNATURE"
+run "$CLI" "${HW_REGISTER[@]}" --blockhash "$BLOCKHASH" --lock-nonce "$LOCK_NONCE" --signer "$HW=$SIGNATURE"
 
 # Nothing is written until the transaction is confirmed. `root` rebuilds the
 # key file from the same keys, and `status` compares it with the chain.

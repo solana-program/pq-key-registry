@@ -1,6 +1,7 @@
 //! DEMO ONLY: stands in for a hardware wallet, to try `--wallet-address`
 //! without one. Prints the ed25519 signature, in base58, of the base64
-//! message that `register`, `update` or `close` printed, for `send-signed`.
+//! message that `register`, `update` or `close` printed with `--sign-only`,
+//! for `--signer`.
 //! An example, so it is never part of the released tool.
 //!
 //! Usage: cargo run --release -p solana-pq-key-registry --example wallet_sign -- KEYPAIR_FILE MESSAGE_BASE64

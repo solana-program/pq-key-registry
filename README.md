@@ -108,7 +108,6 @@ cargo install --path cli        # installs `solana-pq-key-registry`
 | `root` | yes | Self-checks every key and prints the root, offline. |
 | `self-check --root <BASE64>` | yes | Self-checks every key and compares against a root, offline. |
 | `check-key-file <PATH>` | no | Rebuilds the root from the keys in a key file, offline. |
-| `send-signed` | no | Completes a transaction that `register`, `update` or `close` left unsent for lack of a signature, and sends it. |
 | `kat` | no | Checks the signature backend against every known-answer vector. |
 | `schemes` | no | Lists scheme IDs and key and signature sizes. |
 
@@ -172,21 +171,33 @@ given by `--wallet-address` instead, and then:
   --new-lock-passphrase ASK|FILE` changes it, and also moves a seed-derived lock to a
   passphrase. A lock is never taken as given, so there is no way to register
   one derived elsewhere.
-- **The wallet signs elsewhere.** `register`, `update` and `close` sign what
-  they can, and if the wallet's signature is missing they print the message
-  to sign and a partially signed transaction instead of sending. Sign the
-  message with the wallet, then within 30 seconds (the blockhash
-  expires after 150 slots) run `send-signed --transaction <BASE64> --signature
-  ADDRESS=SIGNATURE`, the signature in base58. No key file is written until
-  the transaction is confirmed.
+- **The wallet signs elsewhere**, with the two-step flow of the Solana CLI.
+  Run `register`, `update` or `close` with `--sign-only`: it signs what it can,
+  sends nothing, and prints the blockhash, the message to sign and, for
+  `register` and `update`, the nonce of the new lock (one `label: value` line each,
+  for scripts). Sign the message with
+  the wallet, then within 30 seconds (the blockhash expires after 150 slots)
+  run the same command again, without `--sign-only` and with `--blockhash`,
+  `--lock-nonce` (`register` and `update` only) and
+  `--signer ADDRESS=SIGNATURE` (the signature in base58),
+  which rebuilds the same transaction and sends it. No key file is written
+  until the transaction is confirmed.
+  The 30 seconds include the second run's passphrase prompt (twice, for a
+  new lock) and the wallet's confirmation, so use a passphrase file there,
+  or be ready. `--lock-nonce` is only for the nonce that the `--sign-only`
+  run just printed: never pass one that an earlier transaction used, because
+  the unlock of every used nonce is public and a lock built on it is open.
+  The tool refuses only the current one.
 
 ```sh
 # DEMO ONLY, an example that is not part of the released tool: fn.pk, fn.sig, fn.sk
 cargo run --release -p solana-pq-key-registry --example holder_key -- 0x0201 fn
-solana-pq-key-registry register --wallet-address $WALLET $NET --keys 0x0201=1 \
-    --import-key 0x0201:0:fn.pk:fn.sig --lock-passphrase ASK --key-file keys.json
-# ... prints the message and the transaction; sign the message with the wallet ...
-solana-pq-key-registry send-signed $NET --transaction "$TX" --signature "$WALLET=$SIG"
+REGISTER="register --wallet-address $WALLET $NET --keys 0x0201=1 \
+    --import-key 0x0201:0:fn.pk:fn.sig --lock-passphrase ASK --key-file keys.json"
+solana-pq-key-registry $REGISTER --sign-only
+# ... prints BLOCKHASH, the message and NONCE; sign the message with the wallet ...
+solana-pq-key-registry $REGISTER --blockhash "$BLOCKHASH" --lock-nonce "$NONCE" \
+    --signer "$WALLET=$SIG"
 ```
 
 ### Key sets and key files
