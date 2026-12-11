@@ -86,7 +86,7 @@ impl LockArgs {
     }
 }
 
-/// What a lock is derived from: the passphrase's secret if one is used,
+/// What a lock is derived from: the secret of the passphrase if one is used,
 /// else the wallet seed.
 #[derive(Clone, Copy)]
 pub(crate) enum SeedOrPassphrase<'a> {

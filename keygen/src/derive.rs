@@ -119,7 +119,7 @@ pub const PASSPHRASE_SALT: &[u8] = b"solana-pq-key-registry/v1/passphrase";
 /// later. Tests use cheaper parameters through
 /// [`LockSecret::from_passphrase_with`].
 ///
-/// Memory (64 MiB) and passes (3) are the second recommended option of
+/// Memory (`64 MiB`) and passes (3) are the second recommended option of
 /// RFC 9106, section 4, for Argon2id, the one for memory-constrained
 /// settings. The RFC sets four lanes; this uses one, so the cost does not
 /// depend on how many threads a client has and a lock opens the same way
