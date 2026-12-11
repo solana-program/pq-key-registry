@@ -21,7 +21,7 @@ pub enum RegistryError {
     ZeroLock = 7,
     /// `Update` would store the lock it opens, whose unlock it reveals.
     LockReused = 8,
-    /// `Create` was invoked through CPI, not as an instruction of the
+    /// The instruction was invoked through CPI, not as an instruction of the
     /// transaction itself.
     NotTopLevel = 9,
 }

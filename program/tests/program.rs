@@ -288,31 +288,36 @@ fn create_rejects_bad_input() {
 }
 
 #[test]
-fn create_must_be_top_level() {
+fn instructions_must_be_top_level() {
     let mut env = setup();
-    // A program the wallet signs a transaction for. It sends `Create` on
-    // through CPI with the wallet's signature, which carries into the CPI.
+    // A program the wallet signs a transaction for. It sends a registry
+    // instruction on through CPI with the wallet's signature, which carries
+    // into the CPI.
     let caller = Pubkey::new_unique();
     env.mollusk
         .add_program(&caller, "solana_pq_key_registry_cpi_caller");
-    let create = env.create_ix(env.wallet, [7; 32]);
-    let mut accounts = create.accounts.clone();
-    accounts.push(AccountMeta::new_readonly(env.program_id, false));
-    let via_cpi = Instruction {
-        program_id: caller,
-        accounts,
-        data: create.data.clone(),
+    let program = (
+        env.program_id,
+        create_program_account_loader_v3(&env.program_id),
+    );
+    let via_cpi = |ix: &Instruction| {
+        let mut accounts = ix.accounts.clone();
+        accounts.push(AccountMeta::new_readonly(env.program_id, false));
+        Instruction {
+            program_id: caller,
+            accounts,
+            data: ix.data.clone(),
+        }
     };
+
+    // `Create`.
     let r = env.mollusk.process_instruction(
-        &via_cpi,
+        &via_cpi(&env.create_ix(env.wallet, [7; 32])),
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, env.funded()),
             keyed_account_for_system_program(),
-            (
-                env.program_id,
-                create_program_account_loader_v3(&env.program_id),
-            ),
+            program.clone(),
         ],
     );
     assert_eq!(r.program_result, custom(RegistryError::NotTopLevel));
@@ -320,10 +325,51 @@ fn create_must_be_top_level() {
     assert_eq!(acct.owner, SYSTEM_PROGRAM_ID);
     assert!(acct.data.is_empty());
 
-    // The same `Create` as an instruction of the transaction.
-    let (r, acct) = env.create(env.funded(), [7; 32]);
-    assert_eq!(r, ProgramResult::Success);
-    assert_eq!(acct.owner, env.program_id);
+    // `Update` and `Close` with the right unlock, as one leaked by an expired
+    // or dropped transaction.
+    let registered = env.registered([7; 32]);
+    let r = env.mollusk.process_instruction(
+        &via_cpi(&env.update_ix(env.wallet, [8; 32], UNLOCK_0)),
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, registered.clone()),
+            program.clone(),
+        ],
+    );
+    assert_eq!(r.program_result, custom(RegistryError::NotTopLevel));
+    assert_eq!(r.get_account(&env.registry).unwrap(), &registered);
+
+    let dest = Pubkey::new_unique();
+    let r = env.mollusk.process_instruction(
+        &via_cpi(&env.close_ix(env.wallet, dest, UNLOCK_0)),
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, registered.clone()),
+            (dest, system_account(5)),
+            program,
+        ],
+    );
+    assert_eq!(r.program_result, custom(RegistryError::NotTopLevel));
+    assert_eq!(r.get_account(&env.registry).unwrap(), &registered);
+
+    // The same instructions as instructions of the transaction.
+    let r = env.mollusk.process_instruction(
+        &env.update_ix(env.wallet, [8; 32], UNLOCK_0),
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, registered),
+        ],
+    );
+    assert_eq!(r.program_result, ProgramResult::Success);
+    let r = env.mollusk.process_instruction(
+        &env.close_ix(env.wallet, dest, UNLOCK_1),
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, r.get_account(&env.registry).unwrap().clone()),
+            (dest, system_account(5)),
+        ],
+    );
+    assert_eq!(r.program_result, ProgramResult::Success);
 }
 
 #[test]

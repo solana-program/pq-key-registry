@@ -2,11 +2,11 @@
 
 //! Test fixture: a program that forwards an instruction through CPI.
 //!
-//! Accounts: three accounts for the callee, then the callee program. Invokes
-//! the callee with this instruction's data and the three accounts, keeping
+//! Accounts: two or three accounts for the callee, then the callee program.
+//! Invokes the callee with this instruction's data and those accounts, keeping
 //! their signer and writable flags. The registry program tests use it to send
-//! `Create` through CPI with the wallet's signature, as any program a wallet
-//! signs a transaction for could.
+//! registry instructions through CPI with the wallet's signature, as any
+//! program a wallet signs a transaction for could.
 
 use pinocchio::{
     cpi::invoke,
@@ -26,17 +26,26 @@ pub fn process_instruction(
     accounts: &mut [AccountView],
     instruction_data: &[u8],
 ) -> ProgramResult {
-    let [a, b, c, callee] = accounts else {
-        return Err(ProgramError::NotEnoughAccountKeys);
-    };
-    let metas = [&*a, &*b, &*c]
+    match accounts {
+        [a, b, callee] => forward(callee, [&*a, &*b], instruction_data),
+        [a, b, c, callee] => forward(callee, [&*a, &*b, &*c], instruction_data),
+        _ => Err(ProgramError::NotEnoughAccountKeys),
+    }
+}
+
+fn forward<const N: usize>(
+    callee: &AccountView,
+    accounts: [&AccountView; N],
+    data: &[u8],
+) -> ProgramResult {
+    let metas = accounts
         .map(|acct| InstructionAccount::new(acct.address(), acct.is_writable(), acct.is_signer()));
     invoke(
         &InstructionView {
             program_id: callee.address(),
-            data: instruction_data,
+            data,
             accounts: &metas,
         },
-        &[&*a, &*b, &*c],
+        &accounts,
     )
 }

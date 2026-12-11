@@ -40,6 +40,14 @@ pub fn process_instruction(
     accounts: &mut [AccountView],
     instruction_data: &[u8],
 ) -> ProgramResult {
+    // The wallet's signature carries into CPI, so without this any program
+    // the wallet signs a transaction for could register its own root and
+    // lock for the wallet, in an inner instruction that wallet previews may
+    // not show, or use an unlock leaked by an expired or dropped transaction
+    // to replace the root or close the registry.
+    if stack_height() != TRANSACTION_LEVEL_STACK_HEIGHT {
+        return Err(err(RegistryError::NotTopLevel));
+    }
     let ix = RegistryInstruction::unpack(instruction_data)
         .ok_or(ProgramError::InvalidInstructionData)?;
     match ix {
@@ -137,8 +145,6 @@ fn load(
 /// Allocates and assigns the PDA with one System Program
 /// `CreateAccountAllowPrefund` CPI, which needs the runtime feature
 /// `create_account_allow_prefund`.
-///
-/// Must be an instruction of the transaction itself, not a CPI.
 fn process_create(
     program_id: &Address,
     accounts: &mut [AccountView],
@@ -146,14 +152,6 @@ fn process_create(
     lock_nonce: &LockNonce,
     lock: &Hash32,
 ) -> ProgramResult {
-    // The wallet's signature carries into CPI, so without this any program
-    // the wallet signs a transaction for could register its own root and
-    // lock for the wallet, in an inner instruction that wallet previews may
-    // not show. Neither `Update` nor `Close` could undo that without the
-    // unlock.
-    if stack_height() != TRANSACTION_LEVEL_STACK_HEIGHT {
-        return Err(err(RegistryError::NotTopLevel));
-    }
     let [wallet, registry, system_program, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
