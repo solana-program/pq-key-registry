@@ -67,31 +67,22 @@ Needs Rust and the Solana CLI 4.4 or later (`solana`,
 `solana-test-validator`, `cargo build-sbf`): `Create` uses the System
 Program's `CreateAccountAllowPrefund`, which older validators reject.
 
+Three scripts in [`examples/`](examples), one per use case, each build the
+program and the CLI, start a local validator with the program deployed at the
+ID of `target/deploy/solana_pq_key_registry_program-keypair.json`, and run the
+matching [recipe](#registering-your-keys) end to end:
+
 ```sh
-scripts/demo.sh
+examples/a-imported-keys.sh   # your own PQ keys, wallet seed unreadable
+examples/b-keypair-file.sh    # a dedicated keypair file
+examples/c-mnemonic.sh        # a mnemonic you hold: register, update, close
 ```
 
-It builds the program and the CLI, starts a local validator with the program
-deployed at the ID of `target/deploy/solana_pq_key_registry_program-keypair.json`,
-funds a fee payer, and then, for the wallet of a public BIP39 test mnemonic:
-
-1. `register`: derives and self-checks the default key set, writes a key
-   file, and registers its root.
-2. `status --key-file`: confirms, with no secret, that the registered root
-   matches the key file.
-3. `update`: rotates to a different key set, then checks it with `status`
-   and `check-key-file`.
-4. `close`: deletes the registry and refunds the deposit; `status` then shows
-   no registered root.
-
-5. A second wallet whose seed the tool never reads, as with a hardware
-   wallet: its key is imported, its update lock comes from a passphrase, and
-   its transaction is signed in a separate step (see
-   [Wallets without a readable seed](#wallets-without-a-readable-seed)).
-
 Each command is printed before it runs. The key files and the validator log
-stay in the work directory printed at the end. Set `RPC_PORT` to use another
-port, or `KEEP=1` to leave the validator running.
+stay in the work directory printed at the end (they hold secret keys in the
+clear: delete it when done). The first run builds for a few minutes. Set
+`RPC_PORT` to use another port, `SKIP_BUILD=1` to reuse an earlier build, or
+`KEEP=1` to leave the validator running and try the commands below by hand.
 
 ## CLI
 
@@ -126,7 +117,11 @@ required) and use devnet; replace `-u devnet` for another cluster.
 NET="-u devnet --program-id <PROGRAM_ID>"
 ```
 
-Every recipe writes a key file. Back it up with the wallet backup: it lists
+Each recipe has a script in [`examples/`](examples) that runs it on a local
+validator ([`a-imported-keys.sh`](examples/a-imported-keys.sh),
+[`b-keypair-file.sh`](examples/b-keypair-file.sh),
+[`c-mnemonic.sh`](examples/c-mnemonic.sh)); see the
+[Quickstart](#quickstart). Every recipe writes a key file. Back it up with the wallet backup: it lists
 the key set and every public key, and `status --key-file` checks it against
 the chain at any time.
 
@@ -260,9 +255,9 @@ given by `--wallet-address` instead, and then:
   the unlock of every used nonce is public and a lock built on it is open.
   The tool refuses only the current one.
 
-Recipe A above shows the whole flow. To try it without a hardware wallet,
-`scripts/demo.sh` stands in for the key holder and the wallet with the
-`holder_key` and `wallet_sign` examples, which are not part of the released tool.
+[`examples/a-imported-keys.sh`](examples/a-imported-keys.sh) runs recipe A on a
+local validator, with the `holder_key` and `wallet_sign` examples standing in
+for the key holder and the wallet. They are not part of the released tool.
 
 ### Key sets and key files
 
@@ -294,7 +289,8 @@ cargo build-sbf --manifest-path program/Cargo.toml   # the program tests load th
 cargo build-sbf --manifest-path program/tests/fixtures/cpi-caller/Cargo.toml
 cargo test --workspace --release                     # includes the known-answer tests
 cargo test -p solana-pq-key-registry --release                  # CLI end to end, against a mock RPC
-scripts/demo.sh                                      # end to end on a local validator
+examples/a-imported-keys.sh                          # end to end on a local validator
+# (also b-keypair-file.sh and c-mnemonic.sh; CI runs all three)
 ```
 
 - `rust-toolchain.toml` pins rustc 1.98.1, which the program tests' harness
