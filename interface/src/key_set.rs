@@ -7,7 +7,9 @@
 //! For each entry, keys `0..count` of that scheme are committed. Leaves are
 //! packed from index 0 in canonical order (by scheme ID, then key index), so
 //! the key set fixes which key sits at each leaf and that every other leaf is
-//! empty. The default key set encodes to `03 | 01 01 01 | 01 02 01 | 01 03 01`.
+//! empty. ML-DSA-44 is mandatory: it is always the first entry, so its key 0
+//! always sits at leaf 0. The default key set encodes to
+//! `03 | 01 01 01 | 01 02 01 | 01 03 01`.
 
 use crate::scheme::{SchemeId, NUM_LEAVES};
 
@@ -31,6 +33,8 @@ pub enum KeySetError {
     BadLength,
     /// An entry names an unknown scheme ID.
     UnknownScheme(u16),
+    /// The first entry is not ML-DSA-44, which every key set must start with.
+    MissingMlDsa44,
     /// A scheme repeats, or IDs are out of order.
     NotIncreasing(SchemeId),
     /// A scheme has a zero count.
@@ -45,6 +49,9 @@ impl core::fmt::Display for KeySetError {
             Self::Empty => f.write_str("key set is empty"),
             Self::BadLength => f.write_str("length does not match the entry count"),
             Self::UnknownScheme(id) => write!(f, "unknown scheme ID 0x{id:04x}"),
+            Self::MissingMlDsa44 => {
+                f.write_str("the first key must be ML-DSA-44 (0x0101); add 0x0101=1")
+            }
             Self::NotIncreasing(s) => write!(f, "{s} is listed twice or out of order"),
             Self::ZeroCount(s) => write!(f, "{s} has zero keys"),
             Self::TooManyKeys(n) => write!(f, "{n} keys exceed the tree's {NUM_LEAVES} leaves"),
@@ -59,7 +66,8 @@ pub struct EncodedKeySet<'a>(&'a [u8]);
 impl<'a> EncodedKeySet<'a> {
     /// Accepts only the canonical encoding: at least one entry, known
     /// schemes in strictly increasing ID order, non-zero counts, and at most
-    /// [`NUM_LEAVES`] keys in all.
+    /// [`NUM_LEAVES`] keys in all. The first entry must be ML-DSA-44, the
+    /// lowest ID, so leaf 0 always holds an ML-DSA-44 key.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, KeySetError> {
         let (&n, entries) = bytes.split_first().ok_or(KeySetError::Empty)?;
         if n == 0 {
@@ -86,6 +94,10 @@ impl<'a> EncodedKeySet<'a> {
         }
         if total > NUM_LEAVES {
             return Err(KeySetError::TooManyKeys(total));
+        }
+        // IDs increase, so ML-DSA-44 (the lowest) can only be the first entry.
+        if entry(&entries[..ENTRY_LEN]).0 != SchemeId::MlDsa44.to_u16() {
+            return Err(KeySetError::MissingMlDsa44);
         }
         Ok(Self(bytes))
     }
@@ -155,6 +167,8 @@ mod tests {
             (&[2, 1, 2, 1, 1, 1, 1], NotIncreasing(SchemeId::MlDsa44)), // out of order
             (&[2, 1, 1, 1, 1, 1, 1], NotIncreasing(SchemeId::MlDsa44)), // duplicate
             (&[2, 1, 1, 30, 1, 2, 3], TooManyKeys(33)),
+            (&[1, 2, 1, 1], MissingMlDsa44), // ML-DSA-65 only
+            (&[2, 1, 2, 1, 1, 3, 1], MissingMlDsa44), // no ML-DSA-44
         ] {
             assert_eq!(EncodedKeySet::parse(bad), Err(why), "{bad:?}");
         }

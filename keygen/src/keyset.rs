@@ -173,6 +173,9 @@ mod tests {
         assert!(KeySet::new([(SchemeId::MlDsa44, 1), (SchemeId::MlDsa44, 2)]).is_err());
         assert!(KeySet::new([(SchemeId::MlDsa44, 33)]).is_err());
         assert!(KeySet::new([(SchemeId::MlDsa44, 32)]).is_ok());
+        // ML-DSA-44 is mandatory.
+        assert!(KeySet::new([(SchemeId::FnDsaR3_512, 1)]).is_err());
+        assert!("0x0201=1,0x0301=1".parse::<KeySet>().is_err());
         assert!("0x9999=1".parse::<KeySet>().is_err());
         assert!("0x0101".parse::<KeySet>().is_err());
     }
