@@ -193,7 +193,8 @@ impl KeyArgs {
                 }
             };
             let text = zeroize::Zeroizing::new(encode_base64(&secret) + "\n");
-            create_private(&path, text.as_bytes())?;
+            create_private(&path, text.as_bytes())
+                .map_err(|e| format!("{}: {e}", path.display()))?;
         }
         eprintln!("wrote {} secret files to {}", names.len(), dir.display());
         Ok(())
@@ -204,20 +205,13 @@ impl KeyArgs {
         let Some(path) = &self.key_file else {
             return Ok(());
         };
-        let io = |e: std::io::Error| {
+        // The key file is as sensitive as a wallet backup: owner-only.
+        create_private(path, KeyFile::from_commitment(c).to_json().as_bytes()).map_err(|e| {
             format!(
                 "{}: {e}. Rebuild it with `root --key-file`.",
                 path.display()
             )
-        };
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        // The key file is as sensitive as a wallet backup: owner-only.
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut f = options.open(path).map_err(io)?;
-        f.write_all(KeyFile::from_commitment(c).to_json().as_bytes())
-            .map_err(io)?;
+        })?;
         eprintln!("wrote key file {}", path.display());
         Ok(())
     }
@@ -225,15 +219,12 @@ impl KeyArgs {
 
 /// Creates `path` readable by its owner only and writes `bytes`. Never
 /// overwrites.
-fn create_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+fn create_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(path)
-        .and_then(|mut f| f.write_all(bytes))
-        .map_err(|e| format!("{}: {e}", path.display()))
+    options.open(path)?.write_all(bytes)
 }
 
 impl KeyArgs {
