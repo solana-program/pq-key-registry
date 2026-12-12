@@ -339,7 +339,8 @@ mod tests {
             [1; 32],
         );
         let mut tx = Transaction::new_with_payer(&[ix], Some(&payer.pubkey()));
-        tx.partial_sign(&[&payer], Default::default());
+        let blockhash = tx.message.recent_blockhash;
+        tx.partial_sign(&[&payer], blockhash);
         let bytes = wincode::serialize(&tx).unwrap();
         let back: Transaction = wincode::deserialize(&bytes).unwrap();
         assert_eq!(back, tx);

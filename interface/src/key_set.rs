@@ -82,7 +82,9 @@ impl<'a> EncodedKeySet<'a> {
                 return Err(KeySetError::ZeroCount(scheme));
             }
             prev = id;
-            total += count as usize;
+            // Cannot overflow (at most 255 entries of at most 255 keys), and
+            // a saturated total still fails the bound check below.
+            total = total.saturating_add(count as usize);
         }
         if total > NUM_LEAVES {
             return Err(KeySetError::TooManyKeys(total));
@@ -114,12 +116,15 @@ impl<'a> EncodedKeySet<'a> {
 
     /// The leaf index of `(scheme, key_index)`, if the key set commits to it.
     pub fn leaf_index(&self, scheme: SchemeId, key_index: u16) -> Option<usize> {
-        let mut offset = 0;
+        let mut offset = 0usize;
         for (s, n) in self.entries() {
             if s == scheme {
-                return (key_index < n as u16).then_some(offset + key_index as usize);
+                if key_index >= n as u16 {
+                    return None;
+                }
+                return offset.checked_add(key_index as usize);
             }
-            offset += n as usize;
+            offset = offset.checked_add(n as usize)?;
         }
         None
     }

@@ -17,7 +17,7 @@
 use {
     crate::Error,
     solana_pq_key_registry_interface::{
-        key_set::{EncodedKeySet, ENTRY_LEN},
+        key_set::{EncodedKeySet, MAX_ENCODED_LEN},
         scheme::SchemeId,
     },
     std::{fmt, str::FromStr},
@@ -49,7 +49,7 @@ impl KeySet {
         entries.sort_by_key(|(s, _)| s.to_u16());
         let n = u8::try_from(entries.len())
             .map_err(|_| Error::InvalidKeySet(format!("{} entries", entries.len())))?;
-        let mut encoded = Vec::with_capacity(1 + ENTRY_LEN * entries.len());
+        let mut encoded = Vec::with_capacity(MAX_ENCODED_LEN);
         encoded.push(n);
         for (s, count) in &entries {
             encoded.extend_from_slice(&s.to_u16().to_le_bytes());

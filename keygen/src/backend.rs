@@ -139,9 +139,9 @@ mod slhdsa {
             if !seed.len().is_multiple_of(3) {
                 return Err(bad("SLH-DSA seed length"));
             }
-            let n = seed.len() / 3;
-            let sk =
-                SigningKey::<P>::slh_keygen_internal(&seed[..n], &seed[n..2 * n], &seed[2 * n..]);
+            let (sk_seed, rest) = seed.split_at(seed.len() / 3);
+            let (sk_prf, pk_seed) = rest.split_at(sk_seed.len());
+            let sk = SigningKey::<P>::slh_keygen_internal(sk_seed, sk_prf, pk_seed);
             Ok(KeyPair {
                 public_key: sk.verifying_key().to_bytes().to_vec(),
                 secret_key: Zeroizing::new(sk.to_bytes().to_vec()),
