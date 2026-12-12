@@ -9,6 +9,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
+authors = ["Anza Maintainers <maintainers@anza.xyz>"]
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/solana-program/pq-key-registry"
@@ -28,6 +29,11 @@ solana = "4.4.2"
 
 [workspace.metadata.toolchains]
 nightly = "nightly-2026-07-16"
+
+[workspace.metadata.release]
+pre-release-commit-message = "Publish {{crate_name}} v{{version}}"
+tag-message = "Publish {{crate_name}} v{{version}}"
+consolidate-commits = false
 
 [workspace.dependencies]
 # Workspace crates
