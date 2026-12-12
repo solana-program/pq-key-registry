@@ -174,20 +174,7 @@ impl PassphraseSource<'_> {
     pub(crate) fn secret(&self, wallet: &Pubkey) -> Result<Option<LockSecret>, String> {
         let passphrase = match self.given {
             None => return Ok(None),
-            Some(PassphraseArg::File(path)) => {
-                check_private(path)?;
-                let text =
-                    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                Zeroizing::new(text.lines().next().unwrap_or("").to_string())
-            }
-            Some(PassphraseArg::Ask) => {
-                let ask = |what: &str| rpassword::prompt_password(what).map(Zeroizing::new);
-                let first = ask(self.label).map_err(|e| e.to_string())?;
-                if self.confirm && *first != *ask("Repeat it: ").map_err(|e| e.to_string())? {
-                    return Err("the passphrases differ".into());
-                }
-                first
-            }
+            Some(arg) => read_line_secret(arg, self.label, self.confirm)?,
         };
         if passphrase.is_empty() {
             return Err("the passphrase is empty".into());
@@ -195,6 +182,39 @@ impl PassphraseSource<'_> {
         veprintln!("deriving the lock secret (Argon2id)...");
         LockSecret::from_passphrase(&passphrase, &wallet.to_bytes()).map(Some)
     }
+}
+
+/// The one-line secret `arg` names: the first line of a private file, or what
+/// the terminal returns (twice, if `confirm`).
+pub(crate) fn read_line_secret(
+    arg: &PassphraseArg,
+    label: &str,
+    confirm: bool,
+) -> Result<Zeroizing<String>, String> {
+    match arg {
+        PassphraseArg::File(path) => {
+            let text = read_private_file(path)?;
+            Ok(Zeroizing::new(
+                text.lines().next().unwrap_or("").to_string(),
+            ))
+        }
+        PassphraseArg::Ask => {
+            let ask = |what: &str| rpassword::prompt_password(what).map(Zeroizing::new);
+            let first = ask(label).map_err(|e| e.to_string())?;
+            if confirm && *first != *ask("Repeat it: ").map_err(|e| e.to_string())? {
+                return Err("the entries differ".into());
+            }
+            Ok(first)
+        }
+    }
+}
+
+/// The text of a file only its owner can read.
+pub(crate) fn read_private_file(path: &std::path::Path) -> Result<Zeroizing<String>, String> {
+    check_private(path)?;
+    fs::read_to_string(path)
+        .map(Zeroizing::new)
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Refuses a passphrase file that other users can read, as ssh does for a

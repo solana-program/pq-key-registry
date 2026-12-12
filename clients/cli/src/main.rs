@@ -1,9 +1,8 @@
 //! `solana-pq-key-registry` command line tool.
 //!
-//! DEMO ONLY: secrets (`--mnemonic`, `--bip39-passphrase`) are passed as
+//! Secrets (`--mnemonic`, `--bip39-passphrase`, `--lock-passphrase`) are never
 //! command-line arguments, which leak into shell history and the process
-//! list. A production tool must read them from a file, stdin or a prompt, and
-//! zeroize every copy.
+//! list: each is asked for on the terminal or read from a private file.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

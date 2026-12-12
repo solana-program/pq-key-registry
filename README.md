@@ -23,12 +23,6 @@ root, and the on-chain registry.
 > of the round-3 Falcon reference keygen, checked against every key pair of
 > the round-3 KAT files; we plan to replace it with our own Falcon wrapper.
 
-> [!WARNING]
-> **Demo only: secrets on the command line.** The CLI takes the mnemonic and
-> the BIP39 passphrase as arguments. They end up in
-> shell history and are visible to other processes. Do not use it with a
-> wallet that holds real funds.
-
 ## How it works
 
 ```text
@@ -119,12 +113,13 @@ the wallet and registry addresses, the roots and the self-check progress.
 Example against devnet, with the program deployed at `$PROGRAM_ID`:
 
 ```sh
-M="word1 word2 ... word24"      # demo only, see the warning above
 NET="-u devnet --program-id $PROGRAM_ID"
-solana-pq-key-registry register --mnemonic "$M" $NET --key-file keys.json
+solana-pq-key-registry register --mnemonic ASK $NET --key-file keys.json
 solana-pq-key-registry status   $NET --key-file keys.json    # wallet read from the key file
-solana-pq-key-registry update   --mnemonic "$M" $NET --keys 0x0101=2,0x0201=2 --key-file keys-2.json
-solana-pq-key-registry close    --mnemonic "$M" $NET
+solana-pq-key-registry update   --mnemonic ASK $NET --keys 0x0101=2,0x0201=2 --key-file keys-2.json
+solana-pq-key-registry close    --mnemonic ASK $NET
+# or read the words from a file only you can read (chmod 600):
+# solana-pq-key-registry register --mnemonic ./wallet.mnemonic $NET --key-file keys.json
 ```
 
 ### Which wallet signs
@@ -132,7 +127,7 @@ solana-pq-key-registry close    --mnemonic "$M" $NET
 The PQ keys are derived from the ed25519 seed of the wallet that signs, so
 every address has its own tree.
 
-- With `--mnemonic`, the wallet is derived at `m/44'/501'/<account-index>'/0'`
+- With `--mnemonic ASK|FILE`, the wallet is derived at `m/44'/501'/<account-index>'/0'`
   (default index 0), the path most Solana wallets, such as Phantom, use.
 - With `--keypair <file>`, the wallet is that keypair. Use this for wallets
   without a derivation path, such as those from `solana-keygen new`.

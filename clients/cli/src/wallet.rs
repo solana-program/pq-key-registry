@@ -1,7 +1,10 @@
 //! The wallet: a keypair file, a mnemonic, or an address only.
 
 use {
-    crate::chain::read_keypair,
+    crate::{
+        chain::read_keypair,
+        lock::{read_line_secret, read_private_file, PassphraseArg},
+    },
     clap::{ArgGroup, Args},
     solana_derivation_path::DerivationPath,
     solana_keypair::{seed_derivable::keypair_from_seed_and_derivation_path, Keypair},
@@ -18,8 +21,9 @@ use {
 /// every key must then be imported, the lock must come from a passphrase, and
 /// the transaction is signed elsewhere.
 ///
-/// WARNING (demo only): secrets on the command line leak into shell history
-/// and the process list. Do not use real funds' secrets with this tool.
+/// The mnemonic and the BIP39 passphrase are never command-line arguments,
+/// which would leak into shell history and the process list: each is asked for
+/// on the terminal (`ASK`) or read from a file only its owner can read.
 #[derive(Args)]
 #[command(next_help_heading = "Wallet")]
 #[command(group = ArgGroup::new("wallet_source")
@@ -34,14 +38,16 @@ pub(crate) struct WalletArgs {
     /// hardware wallet. Needs `--import-key` for every key.
     #[arg(long, value_parser = parse_wallet_address)]
     pub(crate) wallet_address: Option<Pubkey>,
-    /// The wallet's BIP39 mnemonic (English); the wallet is derived at Solana
-    /// path `m/44'/501'/<account-index>'/0'`. DEMO ONLY: leaks via argv.
-    #[arg(long)]
-    pub(crate) mnemonic: Option<String>,
-    /// BIP39 passphrase ("25th word"), if the wallet uses one. DEMO ONLY:
-    /// leaks via argv.
-    #[arg(long, conflicts_with_all = ["keypair", "wallet_address"])]
-    bip39_passphrase: Option<String>,
+    /// The wallet's BIP39 mnemonic (English): `ASK` asks for it on the
+    /// terminal, anything else is a file that holds the words (only you can
+    /// read it). The wallet is derived at Solana path
+    /// `m/44'/501'/<account-index>'/0'`.
+    #[arg(long, value_name = "ASK|FILE")]
+    pub(crate) mnemonic: Option<PassphraseArg>,
+    /// BIP39 passphrase ("25th word"), if the wallet uses one: `ASK` or the
+    /// file whose first line it is. Without it, the passphrase is empty.
+    #[arg(long, value_name = "ASK|FILE", conflicts_with_all = ["keypair", "wallet_address"])]
+    bip39_passphrase: Option<PassphraseArg>,
     /// Account index of the derivation path, with `--mnemonic`.
     #[arg(long, default_value_t = 0, conflicts_with_all = ["keypair", "wallet_address"])]
     pub(crate) account_index: u32,
@@ -65,14 +71,28 @@ impl WalletArgs {
         if let Some(path) = &self.keypair {
             return read_keypair(path);
         }
-        let words = self
+        let source = self
             .mnemonic
-            .as_deref()
+            .as_ref()
             .ok_or("this wallet is given by address only: it has no keypair")?;
-        let m = bip39::Mnemonic::parse_in(bip39::Language::English, words)
+        // A file may break the words over lines: only the words count.
+        let words = Zeroizing::new(match source {
+            PassphraseArg::File(path) => read_private_file(path)?
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            PassphraseArg::Ask => {
+                let words = read_line_secret(source, "Mnemonic: ", false)?;
+                words.split_whitespace().collect::<Vec<_>>().join(" ")
+            }
+        });
+        let m = bip39::Mnemonic::parse_in(bip39::Language::English, &*words)
             .map_err(|e| format!("invalid mnemonic: {e}"))?;
-        let passphrase = self.bip39_passphrase.as_deref().unwrap_or("");
-        let seed = Zeroizing::new(m.to_seed(passphrase));
+        let passphrase = match &self.bip39_passphrase {
+            Some(arg) => read_line_secret(arg, "BIP39 passphrase: ", false)?,
+            None => Zeroizing::new(String::new()),
+        };
+        let seed = Zeroizing::new(m.to_seed(&*passphrase));
         let path = DerivationPath::new_bip44(Some(self.account_index), Some(0));
         keypair_from_seed_and_derivation_path(&seed[..], Some(path)).map_err(|e| e.to_string())
     }
@@ -106,15 +126,30 @@ mod tests {
         },
     };
 
+    fn private_file(name: &str, text: &str, mode: u32) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("pq-wallet-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(&path, text).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(mode))
+            .unwrap();
+        #[cfg(not(unix))]
+        let _ = mode;
+        path
+    }
+
     #[test]
     fn mnemonic_to_root_vector() {
+        // The words may span lines in the file.
+        let file = private_file(
+            "mnemonic",
+            "abandon abandon abandon abandon abandon abandon\nabandon abandon abandon abandon \
+             abandon about\n",
+            0o600,
+        );
         let wallet = WalletArgs {
             keypair: None,
-            mnemonic: Some(
-                "abandon abandon abandon abandon abandon abandon abandon abandon abandon \
-                 abandon abandon about"
-                    .into(),
-            ),
+            mnemonic: Some(PassphraseArg::File(file.clone())),
             bip39_passphrase: None,
             account_index: 0,
             wallet_address: None,
@@ -133,6 +168,41 @@ mod tests {
             encode_base64(&commitment.root()),
             "6N1aOfrehWgbhKtEpKh4l4RdCbKB9EuUz4fcudR44uU="
         );
+        let _ = std::fs::remove_file(file);
+    }
+
+    /// A mnemonic file others can read is refused, and a BIP39 passphrase
+    /// file changes the wallet.
+    #[cfg(unix)]
+    #[test]
+    fn mnemonic_file_must_be_private_and_the_passphrase_counts() {
+        let words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon \
+                     abandon abandon about\n";
+        let args = |m: PathBuf, p: Option<PathBuf>| WalletArgs {
+            keypair: None,
+            mnemonic: Some(PassphraseArg::File(m)),
+            bip39_passphrase: p.map(PassphraseArg::File),
+            account_index: 0,
+            wallet_address: None,
+        };
+        let open = private_file("open", words, 0o644);
+        assert!(args(open.clone(), None)
+            .keypair()
+            .unwrap_err()
+            .contains("too open"));
+        let m = private_file("words", words, 0o600);
+        let p = private_file("pass", "TREZOR\n", 0o600);
+        let plain = args(m.clone(), None).keypair().unwrap().pubkey();
+        let with = args(m.clone(), Some(p.clone())).keypair().unwrap().pubkey();
+        assert_ne!(plain, with);
+        let bad = private_file("bad", "not a mnemonic\n", 0o600);
+        assert!(args(bad.clone(), None)
+            .keypair()
+            .unwrap_err()
+            .contains("invalid mnemonic"));
+        for f in [open, m, p, bad] {
+            let _ = std::fs::remove_file(f);
+        }
     }
 
     #[test]
@@ -160,7 +230,7 @@ mod tests {
             "--account-index",
             "1",
             "--bip39-passphrase",
-            "p"
+            "ASK"
         ]));
         assert!(!ok(&[]));
         assert!(!ok(&["--keypair", "k", "--wallet-address", a]));
