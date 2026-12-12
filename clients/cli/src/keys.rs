@@ -5,19 +5,40 @@ use {
     crate::import::ImportSpec,
     crate::session::{report, Kind},
     crate::wallet::WalletArgs,
-    clap::Args,
+    clap::{Args, ValueEnum},
     solana_pq_key_registry_interface::{lock::LockNonce, scheme::SchemeId},
     solana_pq_key_registry_keygen::{
-        backend::RustCryptoBackend,
+        backend::{RustCryptoBackend, SignatureBackend},
         derive::WalletSeed,
         kat,
-        keyfile::KeyFile,
+        keyfile::{encode_base64, KeyFile},
         keyset::KeySet,
         tree::{self, Commitment},
     },
     solana_pubkey::Pubkey,
     std::{fs, io::Write, path::PathBuf, time::Instant},
 };
+
+/// What `--secret-dir` stores for each derived key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub(crate) enum SecretFormat {
+    /// The seed that the scheme's deterministic key generation takes (the
+    /// HKDF output of docs/PROTOCOL.md): small, and it regenerates the secret
+    /// key and the public key.
+    #[default]
+    Seed,
+    /// The scheme's expanded secret key, ready to sign with.
+    Sk,
+}
+
+impl SecretFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Seed => "seed",
+            Self::Sk => "sk",
+        }
+    }
+}
 
 /// Which keys to derive, and for which wallet.
 #[derive(Args)]
@@ -41,6 +62,23 @@ pub(crate) struct KeyArgs {
     /// an existing file.
     #[arg(long, help_heading = "Keys")]
     pub(crate) key_file: Option<PathBuf>,
+    /// Also write the secret of every derived key to this directory, one
+    /// base64 file `SCHEME-INDEX.seed` or `.sk` each (see `--secret-format`),
+    /// so a key can be used without the wallet seed. Created owner-only; never
+    /// overwrites. Imported keys are skipped: this tool never held them. These
+    /// files are secrets: whoever reads one can sign with that key.
+    #[arg(long, value_name = "DIR", help_heading = "Keys")]
+    pub(crate) secret_dir: Option<PathBuf>,
+    /// What `--secret-dir` stores: `seed`, the input of the scheme's
+    /// deterministic key generation, or `sk`, the expanded secret key.
+    #[arg(
+        long,
+        value_enum,
+        default_value_t,
+        requires = "secret_dir",
+        help_heading = "Keys"
+    )]
+    pub(crate) secret_format: SecretFormat,
 }
 
 impl KeyArgs {
@@ -55,6 +93,11 @@ impl KeyArgs {
     ) -> Result<Commitment, String> {
         if let Some(path) = self.key_file.as_ref().filter(|p| p.exists()) {
             return Err(format!("{}: key file exists already", path.display()));
+        }
+        for path in self.secret_files(&self.committed_names()?) {
+            if path.exists() {
+                return Err(format!("{}: secret file exists already", path.display()));
+            }
         }
         let schemes: Vec<SchemeId> = self.keys.entries().map(|(s, _)| s).collect();
         kat::check(&RustCryptoBackend, &schemes).map_err(|e| e.to_string())?;
@@ -75,6 +118,85 @@ impl KeyArgs {
         .map_err(|e| format!("self-check failed: {e}"))?;
         veprintln!("self-check ok ({:.2?})", start.elapsed());
         Ok(c)
+    }
+
+    /// The `(scheme, key index)` of every key this tool derives: all of the
+    /// key set but the imported ones.
+    fn committed_names(&self) -> Result<Vec<(SchemeId, u16)>, String> {
+        let imported = self
+            .import_keys
+            .iter()
+            .map(|i| (i.scheme, i.key_index))
+            .collect::<Vec<_>>();
+        Ok(self
+            .keys
+            .leaves()
+            .map(|(_, scheme, k)| (scheme, k))
+            .filter(|key| !imported.contains(key))
+            .collect())
+    }
+
+    /// The file of each key of `names` under `--secret-dir`; none without it.
+    fn secret_files(&self, names: &[(SchemeId, u16)]) -> Vec<PathBuf> {
+        let Some(dir) = &self.secret_dir else {
+            return Vec::new();
+        };
+        names
+            .iter()
+            .map(|(scheme, k)| {
+                dir.join(format!(
+                    "{}-{k}.{}",
+                    scheme.name(),
+                    self.secret_format.extension()
+                ))
+            })
+            .collect()
+    }
+
+    /// Writes what was asked for: the key file of `c`, and the secrets of
+    /// its derived keys.
+    pub(crate) fn write_outputs(
+        &self,
+        c: &Commitment,
+        seed: Option<&WalletSeed>,
+    ) -> Result<(), String> {
+        self.write_key_file(c)?;
+        self.write_secrets(seed)
+    }
+
+    /// Writes `--secret-dir`, if one was requested. Never overwrites.
+    fn write_secrets(&self, seed: Option<&WalletSeed>) -> Result<(), String> {
+        let Some(dir) = &self.secret_dir else {
+            return Ok(());
+        };
+        let names = self.committed_names()?;
+        if names.is_empty() {
+            return Ok(());
+        }
+        let seed = seed.ok_or("--secret-dir needs the wallet seed to derive the keys from")?;
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+            .create(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        for ((scheme, k), path) in names.iter().zip(self.secret_files(&names)) {
+            let keygen_seed = seed.keygen_seed(*scheme, *k);
+            let secret = match self.secret_format {
+                SecretFormat::Seed => keygen_seed,
+                SecretFormat::Sk => {
+                    RustCryptoBackend
+                        .keypair_from_seed(*scheme, &keygen_seed)
+                        .map_err(|e| e.to_string())?
+                        .secret_key
+                }
+            };
+            let text = zeroize::Zeroizing::new(encode_base64(&secret) + "\n");
+            create_private(&path, text.as_bytes())?;
+        }
+        eprintln!("wrote {} secret files to {}", names.len(), dir.display());
+        Ok(())
     }
 
     /// Writes the key file of `c`, if one was requested. Never overwrites.
@@ -101,6 +223,19 @@ impl KeyArgs {
     }
 }
 
+/// Creates `path` readable by its owner only and writes `bytes`. Never
+/// overwrites.
+fn create_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(path)
+        .and_then(|mut f| f.write_all(bytes))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 impl KeyArgs {
     /// Writes the key file once `sent` is confirmed. An unsent root is not
     /// in use, so its key file would describe a root that is not on chain.
@@ -111,9 +246,10 @@ impl KeyArgs {
         done: &str,
         c: &Commitment,
         nonce: Option<&LockNonce>,
+        seed: Option<&WalletSeed>,
     ) -> Result<(), String> {
         if report(sent, kind, done, nonce) {
-            return self.write_key_file(c);
+            return self.write_outputs(c, seed);
         }
         if self.key_file.is_some() {
             println!(
@@ -121,6 +257,96 @@ impl KeyArgs {
                  is sent, rebuild it with `root --key-file` and the same keys"
             );
         }
+        if self.secret_dir.is_some() {
+            println!(
+                "no secret files written: the root is not registered yet. After the transaction \
+                 is sent, write them with `root --secret-dir` and the same keys"
+            );
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::*,
+        crate::{Cli, Command},
+        clap::Parser,
+        solana_pq_key_registry_keygen::keyfile::decode_base64,
+    };
+
+    /// `--secret-dir` writes one owner-only file per derived key. A seed file
+    /// regenerates exactly the secret key and public key of the `sk` file and
+    /// the committed key, and nothing is overwritten.
+    #[test]
+    fn secret_dir_seed_regenerates_the_secret_key() {
+        let base = std::env::temp_dir().join(format!("pq-keys-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let words = base.join("words");
+        fs::write(
+            &words,
+            "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon \
+             abandon about",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(&words, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        let args = |format: &str, dir: &str| {
+            let cli = Cli::try_parse_from([
+                "x",
+                "root",
+                "--mnemonic",
+                words.to_str().unwrap(),
+                "--keys",
+                "0x0101=2",
+                "--secret-dir",
+                base.join(dir).to_str().unwrap(),
+                "--secret-format",
+                format,
+            ])
+            .unwrap();
+            let Command::Root(args) = cli.command else {
+                unreachable!()
+            };
+            args
+        };
+        let run = |args: &KeyArgs| {
+            let (address, seed) = args.wallet.identity().unwrap();
+            let c = args.checked_commitment(&address, seed.as_ref()).unwrap();
+            args.write_outputs(&c, seed.as_ref()).unwrap();
+            c
+        };
+        let c = run(&args("seed", "seeds"));
+        run(&args("sk", "sks"));
+        for (k, key) in c.keys.iter().enumerate() {
+            let read = |dir: &str, ext: &str| {
+                let path = base.join(dir).join(format!("MlDsa44-{k}.{ext}"));
+                #[cfg(unix)]
+                assert_eq!(
+                    std::os::unix::fs::PermissionsExt::mode(
+                        &fs::metadata(&path).unwrap().permissions()
+                    ) & 0o777,
+                    0o600
+                );
+                decode_base64(fs::read_to_string(path).unwrap().trim()).unwrap()
+            };
+            let seed = read("seeds", "seed");
+            assert_eq!(seed.len(), 32);
+            let kp = RustCryptoBackend
+                .keypair_from_seed(key.scheme, &seed)
+                .unwrap();
+            assert_eq!(kp.public_key, key.public_key);
+            assert_eq!(*kp.secret_key, read("sks", "sk"));
+        }
+        // A second run refuses to overwrite, before anything is derived.
+        let again = args("seed", "seeds");
+        let (address, seed) = again.wallet.identity().unwrap();
+        assert!(again
+            .checked_commitment(&address, seed.as_ref())
+            .err()
+            .is_some_and(|e| e.contains("exists already")));
+        let _ = fs::remove_dir_all(&base);
     }
 }

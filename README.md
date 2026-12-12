@@ -127,6 +127,33 @@ solana-pq-key-registry close    --mnemonic ASK $NET
 The PQ keys are derived from the ed25519 seed of the wallet that signs, so
 every address has its own tree.
 
+### Storing the secret keys
+
+By default the tool stores no secret: every PQ key is derived from the wallet
+seed when needed. To keep the secrets of the derived keys on their own, for
+example to hand one to a signer that must not see the wallet seed, add
+`--secret-dir DIR` to `root`, `self-check`, `register` or `update`. It writes
+one base64 file per derived key, `SCHEME-INDEX.seed`, to `DIR` (created
+owner-only, never overwriting). `--secret-format` picks what is in it:
+
+- `seed` (the default): the 32 to 96 bytes (by scheme) that the scheme's deterministic key
+  generation takes, the output of the HKDF step in
+  [docs/PROTOCOL.md](docs/PROTOCOL.md). It is small, and it regenerates both
+  the secret key and the public key with any backend that passes the
+  known-answer tests.
+- `sk`: the expanded secret key, ready to sign with (`SCHEME-INDEX.sk`). Larger
+  (about 1.7 KB for FN-DSA-R3-512), but it needs no key generation.
+
+```sh
+solana-pq-key-registry root --mnemonic ASK --secret-dir ./pq-secrets --secret-format seed
+```
+
+Each file is a secret: whoever reads it can sign with that key, so keep the
+directory as private as the wallet backup. A file holds one key only, not the
+wallet seed. Imported keys are skipped, as this tool never held them. With
+`register` and `update`, the files are written once the transaction is
+confirmed, like the key file.
+
 - With `--mnemonic ASK|FILE`, the wallet is derived at `m/44'/501'/<account-index>'/0'`
   (default index 0), the path most Solana wallets, such as Phantom, use.
 - With `--keypair <file>`, the wallet is that keypair. Use this for wallets
@@ -256,9 +283,8 @@ scripts/demo.sh                                      # end to end on a local val
 - Our own Falcon (FN-DSA-R3) wrapper in place of `tide-fn-dsa`, then
   replacing every RustCrypto PQ dependency. Each replacement must pass
   `kat::check_all` unchanged.
-- Production secret handling: read the mnemonic and BIP39 passphrase from a
-  file, stdin or a prompt instead of argv, and zeroize every copy. (The lock
-  passphrase already comes from a prompt or a private file.)
+- Read secrets from stdin too, for pipelines, and encrypt the secret files
+  that `--secret-dir` writes.
 - Signing through a hardware wallet directly (for example `usb://ledger`) and
   durable nonces, so the offline signature does not race the blockhash.
 
