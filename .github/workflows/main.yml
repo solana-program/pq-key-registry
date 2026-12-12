@@ -45,3 +45,26 @@ jobs:
       clippy-toolchain: ${{ needs.set_env.outputs.RUST_TOOLCHAIN }}
       rustfmt-toolchain: ${{ needs.set_env.outputs.RUST_TOOLCHAIN }}
       generate-clients: false
+
+  examples:
+    name: Example ${{ matrix.example }}
+    needs: set_env
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [a-imported-keys, b-keypair-file, c-mnemonic]
+    steps:
+      - name: Git Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Environment
+        uses: solana-program/actions/setup-ubuntu@main
+        with:
+          default-toolchain: true
+          cli: true
+          solana: ${{ needs.set_env.outputs.SOLANA_CLI_VERSION }}
+          cargo-cache-key: cargo-examples-${{ matrix.example }}
+
+      - name: Run the example on a local validator
+        run: examples/${{ matrix.example }}.sh

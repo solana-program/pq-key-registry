@@ -42,6 +42,7 @@ solana-pubkey = "4"
 solana-rpc-client = "4"
 solana-rpc-client-api = "4"
 solana-sha256-hasher = { version = "3.1.0", features = ["sha2"] }
+solana-hash = "4"
 solana-signature = "3"
 solana-signer = "4"
 solana-system-interface = { version = "3.3", features = ["bincode"] }

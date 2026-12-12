@@ -122,9 +122,10 @@ impl<'a> SeedOrPassphrase<'a> {
         }
     }
 
-    /// A lock to set, with a fresh random nonce.
-    pub(crate) fn next(self) -> (LockNonce, Hash32) {
-        let nonce = new_lock_nonce();
+    /// A lock to set, with `nonce` if given (to rebuild a transaction that
+    /// `--sign-only` printed), else a fresh random one.
+    pub(crate) fn next(self, nonce: Option<LockNonce>) -> (LockNonce, Hash32) {
+        let nonce = nonce.unwrap_or_else(new_lock_nonce);
         let lock = match self {
             Self::Seed(s) => s.lock(&nonce),
             Self::Passphrase(s) => s.lock(&nonce),
@@ -248,9 +249,9 @@ mod tests {
     fn a_seed_lock_is_derived_fresh_and_its_unlock_is_checked() {
         let seed = WalletSeed::new([7; 32]);
         let source = SeedOrPassphrase::new(Some(&seed), None).unwrap();
-        let (n1, l1) = source.next();
+        let (n1, l1) = source.next(None);
         assert_eq!(l1, seed.lock(&n1));
-        assert_ne!(n1, source.next().0);
+        assert_ne!(n1, source.next(None).0);
 
         // The unlock is derived from the nonce on chain and checked against
         // the registered lock.
@@ -267,7 +268,7 @@ mod tests {
         // Setting and opening use the passphrase's secret, and the nonce on
         // chain is all that is needed to open the lock again.
         let source = SeedOrPassphrase::new(None, Some(&secret)).unwrap();
-        let (nonce, lock) = source.next();
+        let (nonce, lock) = source.next(None);
         let reg = registry(wallet, nonce, lock);
         assert!(source.current(&reg).is_ok());
         let other = LockSecret::from_passphrase_with("wrong horse", &wallet, 64, 1, 1).unwrap();
@@ -326,11 +327,11 @@ mod tests {
             SeedOrPassphrase::new(None, Some(&old)).unwrap(),
             SeedOrPassphrase::new(None, Some(&new)).unwrap(),
         );
-        let (n0, l0) = old.next();
+        let (n0, l0) = old.next(None);
         let reg = registry(wallet, n0, l0);
         // Opened with the old passphrase, the next lock is of the new one.
         assert!(old.current(&reg).is_ok());
-        let (n1, l1) = new.next();
+        let (n1, l1) = new.next(None);
         let next = registry(wallet, n1, l1);
         assert!(new.current(&next).is_ok());
         assert!(old.current(&next).is_err());

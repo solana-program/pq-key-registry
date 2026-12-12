@@ -5,6 +5,7 @@ use {
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
     clap::Args,
     solana_commitment_config::CommitmentConfig,
+    solana_hash::Hash,
     solana_instruction::Instruction,
     solana_instruction_error::InstructionError,
     solana_keypair::{read_keypair_file, Keypair},
@@ -48,6 +49,38 @@ pub struct SignerArgs {
     /// Default: the wallet.
     #[arg(long)]
     fee_payer: Option<PathBuf>,
+    #[command(flatten)]
+    pub offline: OfflineArgs,
+}
+
+/// Signing a transaction in two steps, as with the Solana CLI: the first run
+/// has `--sign-only` and prints what the missing signers sign; the second run
+/// repeats the command with `--blockhash` and one `--signer` per missing
+/// signer, and sends the transaction.
+#[derive(Args, Clone, Default)]
+pub struct OfflineArgs {
+    /// Build and sign the transaction with the keypairs held here, print the
+    /// blockhash, the message and the signatures, and do not send it. Nothing
+    /// else is written.
+    #[arg(long, conflicts_with = "signers")]
+    sign_only: bool,
+    /// Blockhash of the transaction. Default: the latest one. Pass the one
+    /// `--sign-only` printed, so that the same transaction is rebuilt.
+    #[arg(long)]
+    blockhash: Option<Hash>,
+    /// `ADDRESS=SIGNATURE` of a signer that signed elsewhere, the signature
+    /// in base58; repeatable.
+    #[arg(long = "signer", value_name = "ADDRESS=SIGNATURE", value_parser = parse_signer_signature)]
+    signers: Vec<(Pubkey, Signature)>,
+}
+
+/// `ADDRESS=SIGNATURE`, the signature in base58.
+fn parse_signer_signature(s: &str) -> Result<(Pubkey, Signature), String> {
+    let (key, sig) = s.split_once('=').ok_or("expected ADDRESS=SIGNATURE")?;
+    Ok((
+        key.parse().map_err(|e| format!("{key}: {e}"))?,
+        sig.parse().map_err(|e| format!("{sig}: {e}"))?,
+    ))
 }
 
 pub fn read_keypair(path: &Path) -> Result<Keypair, String> {
@@ -63,26 +96,33 @@ impl SignerArgs {
 
 /// Who signs a registry transaction. The wallet always must; the fee payer
 /// too, if it is another account. A signer given as `None` is signed for
-/// elsewhere (for example by a hardware wallet), see [`Sent::Pending`].
+/// elsewhere (for example by a hardware wallet), see [`OfflineArgs`].
 pub struct Auth<'a> {
     pub wallet: Pubkey,
     pub keypair: Option<&'a Keypair>,
     /// The fee payer, if not the wallet.
     pub payer: Option<&'a Keypair>,
+    pub offline: &'a OfflineArgs,
 }
 
 /// The outcome of a registry transaction.
 pub enum Sent {
     Confirmed(String),
-    /// Signatures are missing. `message` is what each missing signer signs;
-    /// `transaction` is the partially signed transaction to complete with
-    /// [`Client::submit`]. Both are base64.
-    Pending {
-        transaction: String,
+    /// `--sign-only`: nothing was sent. `message` is what each missing signer
+    /// signs, in base64; `signed` are the signatures made here.
+    SignOnly {
+        blockhash: Hash,
         message: String,
+        signed: Vec<(Pubkey, Signature)>,
         missing: Vec<Pubkey>,
     },
 }
+
+/// What to do after a failed attempt to send a transaction that contains the
+/// current unlock. Not for errors before sending, which reveal nothing.
+const UNLOCK_REVEALED: &str =
+    "warning: the transaction may have revealed the current unlock. If it did not land, \
+     run `update` (the same keys are fine, with a new lock) until a new lock is confirmed";
 
 /// An RPC connection to the registry program.
 pub struct Client {
@@ -167,33 +207,71 @@ impl Client {
         Ok(Some(reg))
     }
 
-    /// Builds the transaction of `ixs`, signs it with the keypairs `auth`
-    /// holds, and sends it if no other signature is missing. Otherwise it
-    /// returns the partially signed transaction for [`Self::submit`].
-    fn send(&self, ixs: &[Instruction], auth: &Auth) -> Result<Sent, String> {
+    /// Builds the transaction of `ixs` and signs it with the keypairs `auth`
+    /// holds and the `--signer` signatures, which must be valid. With
+    /// `--sign-only` it returns the message and the signatures instead of
+    /// sending; otherwise every signature must be there.
+    fn send(&self, ixs: &[Instruction], auth: &Auth, reveals_unlock: bool) -> Result<Sent, String> {
         let payer = auth.payer.map_or(auth.wallet, |p| p.pubkey());
         let mut tx = Transaction::new_with_payer(ixs, Some(&payer));
-        let blockhash = self.rpc.get_latest_blockhash().map_err(describe)?;
+        let blockhash = match auth.offline.blockhash {
+            Some(h) => h,
+            None => self.rpc.get_latest_blockhash().map_err(describe)?,
+        };
         let held: Vec<&Keypair> = auth.payer.into_iter().chain(auth.keypair).collect();
         tx.try_partial_sign(&held, blockhash)
             .map_err(|e| format!("signing: {e}"))?;
         let required = usize::from(tx.message.header.num_required_signatures);
-        let missing: Vec<Pubkey> = tx.message.account_keys[..required]
+        for (key, sig) in &auth.offline.signers {
+            let at = tx.message.account_keys[..required]
+                .iter()
+                .position(|k| k == key)
+                .ok_or_else(|| format!("{key} is not a required signer of this transaction"))?;
+            if tx.signatures[at] != Signature::default() {
+                return Err(format!(
+                    "{key} is already signed here, or given twice: drop its --signer"
+                ));
+            }
+            tx.signatures[at] = *sig;
+        }
+        let data = tx.message_data();
+        let signers = tx.message.account_keys[..required]
             .iter()
-            .zip(&tx.signatures)
-            .filter(|(_, sig)| **sig == Signature::default())
-            .map(|(key, _)| *key)
-            .collect();
-        if !missing.is_empty() {
-            let message = BASE64.encode(tx.message_data());
-            let transaction = BASE64.encode(wincode::serialize(&tx).map_err(|e| e.to_string())?);
-            return Ok(Sent::Pending {
-                transaction,
-                message,
-                missing,
+            .zip(&tx.signatures);
+        if auth.offline.sign_only {
+            let (signed, missing): (Vec<_>, Vec<_>) =
+                signers.partition(|(_, sig)| **sig != Signature::default());
+            return Ok(Sent::SignOnly {
+                blockhash,
+                message: BASE64.encode(&data),
+                signed: signed.into_iter().map(|(k, s)| (*k, *s)).collect(),
+                missing: missing.into_iter().map(|(k, _)| *k).collect(),
             });
         }
-        self.send_and_confirm_transaction(&tx)
+        for (key, sig) in signers {
+            if !sig.verify(key.as_ref(), &data) {
+                return Err(if auth.offline.signers.is_empty() {
+                    format!(
+                        "missing signature of {key}: sign the message elsewhere, after \
+                         `--sign-only`, and pass `--signer {key}=SIGNATURE`"
+                    )
+                } else {
+                    format!(
+                        "invalid signature of {key}: it must sign the message of the \
+                         `--sign-only` run, so repeat that command with the same flags and \
+                         with its `--blockhash` and `--lock-nonce`. (The registry's balance \
+                         must also be unchanged since.)"
+                    )
+                });
+            }
+        }
+        self.send_and_confirm_transaction(&tx).map_err(|e| {
+            if reveals_unlock {
+                format!("{e}\n{UNLOCK_REVEALED}")
+            } else {
+                e
+            }
+        })
     }
 
     fn send_and_confirm_transaction(&self, tx: &Transaction) -> Result<Sent, String> {
@@ -201,69 +279,6 @@ impl Client {
             .send_and_confirm_transaction(tx)
             .map(|sig| Sent::Confirmed(sig.to_string()))
             .map_err(|e| describe_send(e, &self.program_id, tx))
-    }
-
-    /// Adds `signatures` (signer address and signature) to a partially
-    /// signed `transaction` (base64) from [`Sent::Pending`], checks that it
-    /// is fully and validly signed, and sends it. The blockhash expires after
-    /// 150 slots (about 30 seconds at 200 ms), so this must follow soon after.
-    pub fn submit(
-        &self,
-        transaction: &str,
-        signatures: &[(Pubkey, Signature)],
-    ) -> Result<String, String> {
-        let bytes = BASE64
-            .decode(transaction)
-            .map_err(|_| "transaction is not base64")?;
-        let mut tx: Transaction =
-            wincode::deserialize(&bytes).map_err(|e| format!("transaction: {e}"))?;
-        let required = usize::from(tx.message.header.num_required_signatures);
-        if required > tx.message.account_keys.len() || tx.signatures.len() != required {
-            return Err(format!(
-                "malformed transaction: {required} required signatures, {} signature slots, \
-                 {} account keys",
-                tx.signatures.len(),
-                tx.message.account_keys.len()
-            ));
-        }
-        for (key, sig) in signatures {
-            let at = tx.message.account_keys[..required]
-                .iter()
-                .position(|k| k == key)
-                .ok_or_else(|| format!("{key} is not a required signer of this transaction"))?;
-            tx.signatures[at] = *sig;
-        }
-        let data = tx.message_data();
-        for (key, sig) in tx.message.account_keys[..required]
-            .iter()
-            .zip(&tx.signatures)
-        {
-            if !sig.verify(key.as_ref(), &data) {
-                return Err(format!("missing or invalid signature of {key}"));
-            }
-        }
-        let reveals_unlock = self.reveals_unlock(&tx);
-        match self.send_and_confirm_transaction(&tx) {
-            Ok(Sent::Confirmed(sig)) => Ok(sig),
-            Ok(Sent::Pending { .. }) => unreachable!("send_and_confirm_transaction only sends"),
-            Err(e) if reveals_unlock => Err(crate::unlock_revealed(e)),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// Whether `tx` holds an `Update` or `Close` of this program, which
-    /// carries the current unlock.
-    fn reveals_unlock(&self, tx: &Transaction) -> bool {
-        tx.message.instructions.iter().any(|ix| {
-            tx.message
-                .account_keys
-                .get(usize::from(ix.program_id_index))
-                == Some(&self.program_id)
-                && matches!(
-                    ix.data.first(),
-                    Some(&(instruction::tag::UPDATE | instruction::tag::CLOSE))
-                )
-        })
     }
 
     /// Funds the registry up to the rent-exempt minimum (lamports already at
@@ -295,7 +310,7 @@ impl Client {
             lock_nonce,
             lock,
         );
-        self.send(&ixs, auth)
+        self.send(&ixs, auth, false)
     }
 
     pub fn update(
@@ -314,36 +329,18 @@ impl Client {
             next_lock_nonce,
             next_lock,
         );
-        self.send(&[ix], auth)
+        self.send(&[ix], auth, true)
     }
 
     pub fn close(&self, auth: &Auth, destination: &Pubkey, unlock: Hash32) -> Result<Sent, String> {
         let ix = instruction::close(&self.program_id, &auth.wallet, destination, unlock);
-        self.send(&[ix], auth)
+        self.send(&[ix], auth, true)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A partially signed transaction survives the base64 hand-off between
-    /// `register` and `send-signed`.
-    #[test]
-    fn transaction_roundtrips_through_wincode() {
-        let payer = Keypair::new();
-        let ix = instruction::close(
-            &Pubkey::new_unique(),
-            &payer.pubkey(),
-            &payer.pubkey(),
-            [1; 32],
-        );
-        let mut tx = Transaction::new_with_payer(&[ix], Some(&payer.pubkey()));
-        tx.partial_sign(&[&payer], Default::default());
-        let bytes = wincode::serialize(&tx).unwrap();
-        let back: Transaction = wincode::deserialize(&bytes).unwrap();
-        assert_eq!(back, tx);
-    }
 
     /// Registry error codes are named only for the registry's instructions.
     #[test]

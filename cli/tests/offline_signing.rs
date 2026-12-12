@@ -1,6 +1,7 @@
-//! `register` for a wallet whose seed the tool cannot read: it leaves a
-//! partially signed transaction, `send-signed` completes and sends it. Runs
-//! the real binary against a mock JSON-RPC node.
+//! `register` for a wallet whose seed the tool cannot read: `--sign-only`
+//! prints the message to sign, and a second run with `--blockhash` and
+//! `--signer` rebuilds the same transaction and sends it. Runs the real
+//! binary against a mock JSON-RPC node.
 
 use {
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
@@ -219,14 +220,16 @@ fn field(output: &str, label: &str) -> String {
         .to_string()
 }
 
-fn register(f: &Fixture, key_file: &Path) -> Output {
+/// `register` of the wallet with `extra` arguments, such as `--sign-only`.
+fn register(f: &Fixture, key_file: &Path, extra: &[&str]) -> Output {
     let address = f.wallet.pubkey().to_string();
     let import = format!(
         "0x0101:0:{}:{}",
         f.path("key.pk").display(),
         f.path("key.sig").display()
     );
-    f.cli(&[
+    let pass = f.path("pass").display().to_string();
+    let mut args = vec![
         "register",
         "--wallet-address",
         &address,
@@ -235,20 +238,27 @@ fn register(f: &Fixture, key_file: &Path) -> Output {
         "--import-key",
         &import,
         "--lock-passphrase",
-        &f.path("pass").display().to_string(),
+        &pass,
         "--key-file",
         key_file.to_str().unwrap(),
-    ])
+    ];
+    args.extend_from_slice(extra);
+    f.cli(&args)
 }
 
 #[test]
-fn register_without_the_seed_then_send_signed() {
+fn register_without_the_seed_then_sign_only_and_signer() {
     let f = Fixture::new("ok");
     f.holder_files();
     let key_file = f.path("keys.json");
+    let address = f.wallet.pubkey().to_string();
 
     // Nothing can be sent: the wallet's signature is missing.
-    let out = register(&f, &key_file);
+    let out = register(&f, &key_file, &[]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("--sign-only"), "{}", text(&out));
+
+    let out = register(&f, &key_file, &["--sign-only"]);
     let printed = text(&out);
     assert!(out.status.success(), "{printed}");
     assert!(printed.contains("not sent"), "{printed}");
@@ -256,26 +266,37 @@ fn register_without_the_seed_then_send_signed() {
     // An unsent root has no key file yet, so a rerun is not blocked.
     assert!(!key_file.exists());
     assert!(printed.contains("no key file written"), "{printed}");
-    let address = f.wallet.pubkey().to_string();
-    assert!(printed.contains(&format!("  {address}")), "{printed}");
+    assert_eq!(field(&printed, "missing:"), address);
 
-    // The wallet signs the message elsewhere; send-signed completes it.
+    // The wallet signs the message elsewhere; the same command with the
+    // printed blockhash and the signature rebuilds the transaction and sends it.
     let message = BASE64
         .decode(field(&printed, "message to sign (base64):"))
         .unwrap();
-    let transaction = field(&printed, "transaction (base64):");
+    let blockhash = field(&printed, "blockhash:");
+    let nonce = field(&printed, "lock-nonce:").to_string();
+    assert!(
+        printed.contains(&format!("--lock-nonce {nonce}")),
+        "{printed}"
+    );
     let signature = f.wallet.sign_message(&message).to_string();
-    let out = f.cli(&[
-        "send-signed",
-        "--transaction",
-        &transaction,
-        "--signature",
-        &format!("{address}={signature}"),
-    ]);
+    let out = register(
+        &f,
+        &key_file,
+        &[
+            "--blockhash",
+            &blockhash,
+            "--lock-nonce",
+            &nonce,
+            "--signer",
+            &format!("{address}={signature}"),
+        ],
+    );
     assert!(out.status.success(), "{}", text(&out));
-    assert!(text(&out).contains("sent:"), "{}", text(&out));
+    assert!(text(&out).contains("registered:"), "{}", text(&out));
+    assert!(key_file.exists());
 
-    // The node got a transaction signed by the wallet, for the registry
+    // The node got the very transaction that was signed, for the registry
     // program, with `Create` last.
     let sent = f.rpc.node.0.lock().unwrap();
     assert_eq!(sent.len(), 1);
@@ -287,62 +308,76 @@ fn register_without_the_seed_then_send_signed() {
         tx.message.account_keys[usize::from(last.program_id_index)],
         f.program_id
     );
-
-    // Registering again, now that nothing blocks it, works the same.
-    let again = register(&f, &key_file);
-    assert!(text(&again).contains("not sent"), "{}", text(&again));
 }
 
 #[test]
-fn send_signed_refuses_a_signature_of_another_key() {
+fn signer_refuses_a_signature_of_another_key() {
     let f = Fixture::new("bad");
     f.holder_files();
-    let printed = text(&register(&f, &f.path("keys.json")));
+    let key_file = f.path("keys.json");
+    let printed = text(&register(&f, &key_file, &["--sign-only"]));
     let message = BASE64
         .decode(field(&printed, "message to sign (base64):"))
         .unwrap();
-    let transaction = field(&printed, "transaction (base64):");
+    let blockhash = field(&printed, "blockhash:");
     let address = f.wallet.pubkey().to_string();
 
     let forged = Keypair::new().sign_message(&message).to_string();
-    let out = f.cli(&[
-        "send-signed",
-        "--transaction",
-        &transaction,
-        "--signature",
-        &format!("{address}={forged}"),
-    ]);
+    let out = register(
+        &f,
+        &key_file,
+        &[
+            "--blockhash",
+            &blockhash,
+            "--signer",
+            &format!("{address}={forged}"),
+        ],
+    );
     assert!(!out.status.success());
     assert!(text(&out).contains("invalid signature"), "{}", text(&out));
+    // Without a signature at all, the hint is another one.
+    let out = register(&f, &key_file, &["--blockhash", &blockhash]);
+    assert!(text(&out).contains("missing signature"), "{}", text(&out));
     // Not a required signer.
     let other = Pubkey::new_unique();
     let sig = f.wallet.sign_message(&message).to_string();
-    let out = f.cli(&[
-        "send-signed",
-        "--transaction",
-        &transaction,
-        "--signature",
-        &format!("{other}={sig}"),
-    ]);
+    let out = register(
+        &f,
+        &key_file,
+        &[
+            "--blockhash",
+            &blockhash,
+            "--signer",
+            &format!("{other}={sig}"),
+        ],
+    );
     assert!(
         text(&out).contains("not a required signer"),
         "{}",
         text(&out)
     );
+    // A signature made for another blockhash does not fit.
+    let out = register(
+        &f,
+        &key_file,
+        &[
+            "--blockhash",
+            &Pubkey::new_unique().to_string(),
+            "--signer",
+            &format!("{address}={sig}"),
+        ],
+    );
+    assert!(text(&out).contains("invalid signature"), "{}", text(&out));
     assert!(f.rpc.node.0.lock().unwrap().is_empty());
 }
 
-/// An `update` or `close` left unsent contains the current unlock, and says
-/// so; `register` has nothing to warn about.
-#[test]
-fn an_unsent_update_warns_that_it_contains_the_unlock() {
+/// Makes the registry hold the lock of the passphrase in `holder_files`, and
+/// returns its nonce.
+fn registered(f: &Fixture) -> [u8; 16] {
     use solana_pq_key_registry_interface::state::{Registry, ACCOUNT_LEN};
     use solana_pq_key_registry_keygen::derive::LockSecret;
 
-    let f = Fixture::new("warn");
-    f.holder_files();
     let address = f.wallet.pubkey();
-    // The registry holds the lock of the passphrase in `holder_files`.
     let nonce = [5u8; 16];
     let secret =
         LockSecret::from_passphrase("correct horse battery staple", &address.to_bytes()).unwrap();
@@ -357,40 +392,193 @@ fn an_unsent_update_warns_that_it_contains_the_unlock() {
     let mut data = vec![0u8; ACCOUNT_LEN];
     reg.pack(&mut data).unwrap();
     *f.rpc.node.1.lock().unwrap() = Some((f.program_id, data));
+    nonce
+}
 
-    let address = address.to_string();
-    let pass = f.path("pass");
-    let update = f.cli(&[
+/// `update` of the wallet to the imported key, with `extra` arguments.
+fn update(f: &Fixture, extra: &[&str]) -> Output {
+    let address = f.wallet.pubkey().to_string();
+    let import = format!(
+        "0x0101:0:{}:{}",
+        f.path("key.pk").display(),
+        f.path("key.sig").display()
+    );
+    let pass = f.path("pass").display().to_string();
+    let mut args = vec![
         "update",
         "--wallet-address",
         &address,
         "--keys",
         "0x0101=1",
         "--import-key",
-        &format!(
-            "0x0101:0:{}:{}",
-            f.path("key.pk").display(),
-            f.path("key.sig").display()
-        ),
+        &import,
         "--lock-passphrase",
-        &pass.display().to_string(),
-    ]);
+        &pass,
+    ];
+    args.extend_from_slice(extra);
+    f.cli(&args)
+}
+
+/// `close` of the wallet, with `extra` arguments.
+fn close(f: &Fixture, extra: &[&str]) -> Output {
+    let address = f.wallet.pubkey().to_string();
+    let pass = f.path("pass").display().to_string();
+    let mut args = vec![
+        "close",
+        "--wallet-address",
+        &address,
+        "--lock-passphrase",
+        &pass,
+    ];
+    args.extend_from_slice(extra);
+    f.cli(&args)
+}
+
+/// An `update` or `close` left unsent contains the current unlock, and says
+/// so; `register` has nothing to warn about.
+#[test]
+fn an_unsent_update_warns_that_it_contains_the_unlock() {
+    let f = Fixture::new("warn");
+    f.holder_files();
+    registered(&f);
+
+    let update = update(&f, &["--sign-only"]);
     let printed = text(&update);
     assert!(update.status.success(), "{printed}");
     assert!(printed.contains("not sent"), "{printed}");
     assert!(printed.contains("contains the current unlock"), "{printed}");
 
-    let close = f.cli(&[
-        "close",
-        "--wallet-address",
-        &address,
-        "--lock-passphrase",
-        &pass.display().to_string(),
-    ]);
+    let close = close(&f, &["--sign-only"]);
     assert!(
         text(&close).contains("contains the current unlock"),
         "{}",
         text(&close)
     );
     assert!(f.rpc.node.0.lock().unwrap().is_empty());
+}
+
+/// A failure before anything is sent reveals no unlock, so it must not say so.
+#[test]
+fn a_missing_signature_is_not_reported_as_a_revealed_unlock() {
+    let f = Fixture::new("local");
+    f.holder_files();
+    registered(&f);
+
+    for out in [close(&f, &[]), update(&f, &[])] {
+        let printed = text(&out);
+        assert!(!out.status.success(), "{printed}");
+        assert!(printed.contains("missing signature"), "{printed}");
+        assert!(!printed.contains("revealed"), "{printed}");
+    }
+    assert!(f.rpc.node.0.lock().unwrap().is_empty());
+}
+
+/// A `--signer` for an address that is signed here would replace a valid
+/// signature, so it is refused, and so is the same address twice.
+#[test]
+fn signer_refuses_an_address_that_is_already_signed() {
+    let f = Fixture::new("dup");
+    f.holder_files();
+    let key_file = f.path("keys.json");
+    let payer = Keypair::new();
+    write_keypair_file(&payer, f.path("payer.json")).unwrap();
+    let fee_payer = f.path("payer.json").display().to_string();
+    let hash = Pubkey::new_unique().to_string();
+    let sig = payer.sign_message(b"x").to_string();
+
+    let out = register(
+        &f,
+        &key_file,
+        &[
+            "--fee-payer",
+            &fee_payer,
+            "--blockhash",
+            &hash,
+            "--signer",
+            &format!("{}={sig}", payer.pubkey()),
+        ],
+    );
+    assert!(text(&out).contains("already signed"), "{}", text(&out));
+
+    let wallet = f.wallet.pubkey();
+    let twice = format!("{wallet}={sig}");
+    let out = register(
+        &f,
+        &key_file,
+        &["--blockhash", &hash, "--signer", &twice, "--signer", &twice],
+    );
+    assert!(text(&out).contains("given twice"), "{}", text(&out));
+    assert!(f.rpc.node.0.lock().unwrap().is_empty());
+}
+
+/// `update` is rebuilt from the blockhash and the nonce that `--sign-only`
+/// printed, and sent with the wallet's signature; `close` has no nonce.
+#[test]
+fn update_and_close_sign_only_then_signer() {
+    let f = Fixture::new("update");
+    f.holder_files();
+    registered(&f);
+    let address = f.wallet.pubkey().to_string();
+
+    let printed = text(&update(&f, &["--sign-only"]));
+    let message = BASE64
+        .decode(field(&printed, "message to sign (base64):"))
+        .unwrap();
+    let blockhash = field(&printed, "blockhash:");
+    let nonce = field(&printed, "lock-nonce:").to_string();
+    let signature = f.wallet.sign_message(&message).to_string();
+    let out = update(
+        &f,
+        &[
+            "--blockhash",
+            &blockhash,
+            "--lock-nonce",
+            &nonce,
+            "--signer",
+            &format!("{address}={signature}"),
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(f.rpc.node.0.lock().unwrap().len(), 1);
+    assert_eq!(f.rpc.node.0.lock().unwrap()[0].message_data(), message);
+
+    let printed = text(&close(&f, &["--sign-only"]));
+    assert!(!printed.contains("--lock-nonce"), "{printed}");
+    let message = BASE64
+        .decode(field(&printed, "message to sign (base64):"))
+        .unwrap();
+    let blockhash = field(&printed, "blockhash:");
+    let signature = f.wallet.sign_message(&message).to_string();
+    let out = close(
+        &f,
+        &[
+            "--blockhash",
+            &blockhash,
+            "--signer",
+            &format!("{address}={signature}"),
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(f.rpc.node.0.lock().unwrap().len(), 2);
+}
+
+/// The lock that is registered now has a public unlock, so `update` refuses
+/// its nonce for the next lock.
+#[test]
+fn update_refuses_the_current_lock_nonce() {
+    let f = Fixture::new("current");
+    f.holder_files();
+    let current = registered(&f);
+    let out = update(
+        &f,
+        &[
+            "--sign-only",
+            "--blockhash",
+            &Pubkey::new_unique().to_string(),
+            "--lock-nonce",
+            &BASE64.encode(current),
+        ],
+    );
+    assert!(!out.status.success());
+    assert!(text(&out).contains("is the current one"), "{}", text(&out));
 }
