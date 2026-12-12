@@ -2,7 +2,7 @@
 //! for ML-DSA and SLH-DSA, and the key pairs and a signature of the round-3
 //! Falcon KAT files for FN-DSA-R3. Registered roots commit to keygen
 //! output, so a dependency upgrade that changes it must fail here. The
-//! vectors live in `keygen/kat/` and are checked by [`kat::check`], which
+//! vectors live in `clients/keygen/kat/` and are checked by [`kat::check`], which
 //! clients can also call at run time.
 
 use {

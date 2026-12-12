@@ -96,7 +96,7 @@ port, or `KEEP=1` to leave the validator running.
 ## CLI
 
 ```sh
-cargo install --path cli        # installs `solana-pq-key-registry`
+cargo install --path clients/cli  # installs `solana-pq-key-registry`
 ```
 
 | Command | Secret | What it does |
@@ -211,8 +211,8 @@ There is no way to register a root computed elsewhere: `register` and
 |---|---|---|
 | `solana-pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, key set encoding, Merkle and root hashing, the update lock, account layout, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
 | `solana-pq-key-registry-program` | [`program/`](program) | On-chain program (pinocchio): `Create`, `Update`, `Close`. |
-| `solana-pq-key-registry-keygen` | [`keygen/`](keygen) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
-| `solana-pq-key-registry` | [`cli/`](cli) | The `solana-pq-key-registry` binary. |
+| `solana-pq-key-registry-keygen` | [`clients/keygen/`](clients/keygen) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
+| `solana-pq-key-registry` | [`clients/cli/`](clients/cli) | The `solana-pq-key-registry` binary. |
 
 ```sh
 cargo build-sbf --manifest-path program/Cargo.toml   # the program tests load this .so
@@ -230,10 +230,10 @@ scripts/demo.sh                                      # end to end on a local val
   `doc` use the nightly pinned in `Cargo.toml`
   (`workspace.metadata.toolchains.nightly`), as in the other
   `solana-program` repositories: run them through `make`, for example
-  `make clippy-keygen`.
+  `make clippy-clients-keygen`.
 - The signature crates are pinned exactly (`=x.y.z`), because registered
   roots commit to their keygen output. Upgrading one, or replacing it, is
-  only allowed if [`keygen/kat/`](keygen/kat) still passes unchanged.
+  only allowed if [`clients/keygen/kat/`](clients/keygen/kat) still passes unchanged.
 - The pins only bind this repository's own builds, through `Cargo.lock`: a
   crate that uses `solana-pq-key-registry-keygen` as a library resolves its own
   dependencies. So the known answers ship inside the library, and

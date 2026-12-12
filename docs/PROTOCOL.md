@@ -115,7 +115,7 @@ generation:
 ### Known answers
 
 Keygen output must never change for an existing ID. An implementation's
-keygen must reproduce these vectors ([`keygen/kat/`](../keygen/kat))
+keygen must reproduce these vectors ([`clients/keygen/kat/`](../clients/keygen/kat))
 unchanged:
 
 - ML-DSA and SLH-DSA: NIST ACVP keyGen vectors, two per parameter set.
