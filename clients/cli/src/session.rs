@@ -1,10 +1,11 @@
 //! The connection and signers of an on-chain command.
 
 use {
-    crate::chain::{Auth, Client, NetArgs, Sent, SignerArgs},
+    crate::chain::{Auth, Client, NetArgs, OfflineArgs, Sent, SignerArgs},
     crate::wallet::WalletArgs,
     solana_keypair::Keypair,
-    solana_pq_key_registry_keygen::derive::WalletSeed,
+    solana_pq_key_registry_interface::lock::LockNonce,
+    solana_pq_key_registry_keygen::{derive::WalletSeed, keyfile::encode_base64},
     solana_pubkey::Pubkey,
 };
 
@@ -17,6 +18,7 @@ pub(crate) struct Session {
     /// The wallet's seed; `None` if this tool cannot read it.
     pub(crate) seed: Option<WalletSeed>,
     pub(crate) payer: Option<Keypair>,
+    offline: OfflineArgs,
 }
 
 impl Session {
@@ -39,6 +41,7 @@ impl Session {
             keypair,
             seed,
             payer,
+            offline: signer.offline.clone(),
         })
     }
 
@@ -47,6 +50,7 @@ impl Session {
             wallet: self.wallet,
             keypair: self.keypair.as_ref(),
             payer: self.payer.as_ref(),
+            offline: &self.offline,
         }
     }
 }
@@ -70,33 +74,44 @@ impl Kind {
 }
 
 /// Prints the result of a transaction and tells whether it was sent. One
-/// that lacks signatures is for `send-signed`.
-pub(crate) fn report(sent: Sent, kind: Kind, done: &str) -> bool {
+/// that was only signed is for a second run with `--signer`; `nonce` is the
+/// new lock's, which that run needs to rebuild the same transaction.
+pub(crate) fn report(sent: Sent, kind: Kind, done: &str, nonce: Option<&LockNonce>) -> bool {
     match sent {
         Sent::Confirmed(sig) => {
             println!("{done}: {sig}");
             true
         }
-        Sent::Pending {
-            transaction,
+        Sent::SignOnly {
+            blockhash,
             message,
+            signed,
             missing,
         } => {
-            println!("not sent: signatures of the following are missing");
-            for key in &missing {
-                println!("  {key}");
-            }
+            println!("not sent (--sign-only)");
+            println!("blockhash: {blockhash}");
             println!("message to sign (base64): {message}");
-            println!("transaction (base64):     {transaction}");
+            let rerun_flags = nonce.map_or_else(String::new, |n| {
+                let n = encode_base64(n);
+                println!("lock-nonce: {n}");
+                format!(" --lock-nonce {n}")
+            });
+            for (key, sig) in &signed {
+                println!("signed here: {key}={sig}");
+            }
+            for key in &missing {
+                println!("missing: {key}");
+            }
             println!(
-                "Sign the message with each, then within 30 seconds run `send-signed` with \
-                 the transaction and one `--signature ADDRESS=SIGNATURE` (base58) per signer."
+                "Sign the message with each missing signer. Then, within 30 seconds, run the \
+                 same command again without --sign-only, with `--blockhash {blockhash}{rerun_flags}` and \
+                 one `--signer ADDRESS=SIGNATURE` (base58) per missing signer."
             );
             if kind.reveals_unlock() {
                 println!(
-                    "warning: this transaction contains the current unlock. Keep it private \
-                     until it is sent; if it is shown, logged or lost unsent, run `update` with \
-                     a new lock to rotate it"
+                    "warning: this transaction contains the current unlock. Keep the message \
+                     private until it is sent; if it is shown, logged or lost unsent, run \
+                     `update` with a new lock to rotate it"
                 );
             }
             false

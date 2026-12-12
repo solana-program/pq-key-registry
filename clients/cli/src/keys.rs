@@ -6,7 +6,7 @@ use {
     crate::session::{report, Kind},
     crate::wallet::WalletArgs,
     clap::Args,
-    solana_pq_key_registry_interface::scheme::SchemeId,
+    solana_pq_key_registry_interface::{lock::LockNonce, scheme::SchemeId},
     solana_pq_key_registry_keygen::{
         backend::RustCryptoBackend,
         derive::WalletSeed,
@@ -110,14 +110,15 @@ impl KeyArgs {
         kind: Kind,
         done: &str,
         c: &Commitment,
+        nonce: Option<&LockNonce>,
     ) -> Result<(), String> {
-        if report(sent, kind, done) {
+        if report(sent, kind, done, nonce) {
             return self.write_key_file(c);
         }
         if self.key_file.is_some() {
             println!(
-                "no key file written: the root is not registered yet. After `send-signed`, \
-                 rebuild it with `root --key-file` and the same keys"
+                "no key file written: the root is not registered yet. After the transaction \
+                 is sent, rebuild it with `root --key-file` and the same keys"
             );
         }
         Ok(())

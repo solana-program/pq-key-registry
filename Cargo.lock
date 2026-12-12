@@ -3994,6 +3994,7 @@ dependencies = [
  "serde_json",
  "solana-commitment-config",
  "solana-derivation-path",
+ "solana-hash",
  "solana-instruction 4.0.0",
  "solana-instruction-error 3.1.0",
  "solana-keypair",
