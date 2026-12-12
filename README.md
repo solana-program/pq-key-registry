@@ -181,10 +181,10 @@ given by `--wallet-address` instead, and then:
   the transaction is confirmed.
 
 ```sh
-# DEMO ONLY, an example that is not part of the released tool: fn.pk, fn.sig, fn.sk
-cargo run --release -p solana-pq-key-registry --example holder_key -- 0x0201 fn
-solana-pq-key-registry register --wallet-address $WALLET $NET --keys 0x0201=1 \
-    --import-key 0x0201:0:fn.pk:fn.sig --lock-passphrase ASK --key-file keys.json
+# DEMO ONLY, an example that is not part of the released tool: ml.pk, ml.sig, ml.sk
+cargo run --release -p solana-pq-key-registry --example holder_key -- 0x0101 ml
+solana-pq-key-registry register --wallet-address $WALLET $NET --keys 0x0101=1 \
+    --import-key 0x0101:0:ml.pk:ml.sig --lock-passphrase ASK --key-file keys.json
 # ... prints the message and the transaction; sign the message with the wallet ...
 solana-pq-key-registry send-signed $NET --transaction "$TX" --signature "$WALLET=$SIG"
 ```
@@ -193,7 +193,9 @@ solana-pq-key-registry send-signed $NET --transaction "$TX" --signature "$WALLET
 
 - `--keys` picks which keys to commit, as `scheme_id=count` in hex, e.g.
   `--keys 0x0101=2,0x0201=2`. `solana-pq-key-registry schemes` lists the
-  IDs. The default is `0x0101=1,0x0201=1,0x0301=1`. A non-default key set is
+  IDs. ML-DSA-44 (`0x0101`) is mandatory: every key set starts with it, so
+  the first key is always ML-DSA-44. The default is
+  `0x0101=1,0x0201=1,0x0301=1`. A non-default key set is
   needed to rebuild the root, so back it up.
 - `--key-file <path>` writes the wallet address, the key set, the root and
   every committed public key (no secrets). It is what a wallet needs after

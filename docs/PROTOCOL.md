@@ -243,10 +243,13 @@ it is registered for, and `key_set` is the encoded [key set](#key-sets).
 
 Which keys a tree holds is given by a *key set*: a list of
 `(scheme_id, count)` entries, committing keys `0..count` of each scheme.
-A key set has at least one entry, schemes are unique, counts are non-zero,
-and the counts add up to at most 32, so it commits between 1 and 32 keys. A
-client rejects an empty key set: its root would be valid but no key could
-spend with it.
+A key set always starts with ML-DSA-44: its first entry is `0x0101`, so the
+first key, at leaf 0, is always `(0x0101, 0)`. Schemes are unique, counts are
+non-zero, and the counts add up to at most 32, so it commits between 1 and 32
+keys. Clients and the verification library reject a key set without ML-DSA-44.
+The program never sees a key set, only the root, so it cannot enforce this:
+a root committing to a key set without ML-DSA-44 can be registered, but no
+key can spend with it.
 Leaves are packed from index 0 in canonical order (by `scheme_id`, then
 `key_index`); the remaining leaves are empty. The text form is
 `0x0101=1,0x0201=4,...`.
@@ -287,7 +290,8 @@ Adding or deprecating schemes needs no protocol change:
 - **New scheme:** assign a new ID. Old roots are unaffected; wallets that
   want it commit a new key set and rotate their root.
 - **Broken scheme:** patched validators refuse its ID. Wallets rotate to a
-  key set without it.
+  key set without it. ML-DSA-44 is the exception: every key set must
+  contain it, so retiring it needs a new protocol version.
 
 ### Example: the default key set
 
