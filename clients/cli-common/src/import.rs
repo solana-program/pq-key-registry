@@ -12,11 +12,11 @@ use {
 /// key's holder's signature of the self-check message, which this tool
 /// verifies: it cannot sign, as it never sees the secret key.
 #[derive(Clone)]
-pub(crate) struct ImportSpec {
-    pub(crate) scheme: SchemeId,
-    pub(crate) key_index: u16,
-    pub(crate) public_key: PathBuf,
-    pub(crate) signature: PathBuf,
+pub struct ImportSpec {
+    pub scheme: SchemeId,
+    pub key_index: u16,
+    pub public_key: PathBuf,
+    pub signature: PathBuf,
 }
 
 impl FromStr for ImportSpec {
@@ -40,13 +40,13 @@ impl FromStr for ImportSpec {
     }
 }
 
-pub(crate) fn read_base64_file(path: &PathBuf) -> Result<Vec<u8>, String> {
+pub fn read_base64_file(path: &PathBuf) -> Result<Vec<u8>, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     decode_base64(text.trim()).ok_or_else(|| format!("{}: not base64", path.display()))
 }
 
 impl ImportSpec {
-    pub(crate) fn load(&self) -> Result<ImportedKey, String> {
+    pub fn load(&self) -> Result<ImportedKey, String> {
         Ok(ImportedKey {
             scheme: self.scheme,
             key_index: self.key_index,

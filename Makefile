@@ -1,6 +1,6 @@
 # Targets invoked by the reusable workflow in solana-program/actions. Package
 # names are the directory paths with "-" for "/": interface, program,
-# clients-keygen, clients-cli.
+# clients-keygen, clients-cli, clients-cli-common, clients-keygen-cli.
 
 # This is a bit tricky -- findstring returns the found string, so we're looking
 # for "directory-", returning that, and replacing "-" with "/" to change the
@@ -59,7 +59,7 @@ build-sbf-program:
 	cargo build-sbf --manifest-path program/Cargo.toml $(ARGS)
 	cargo build-sbf --manifest-path program/tests/fixtures/cpi-caller/Cargo.toml $(ARGS)
 
-# The known-answer tests, run through the CLI binary.
+# The known-answer tests, run through the offline binary.
 test-clients-cli:
 	cargo test --release --manifest-path clients/cli/Cargo.toml $(ARGS)
-	cargo run --release -p solana-pq-key-registry-cli -- kat
+	cargo run --release -p solana-pq-keygen -- kat

@@ -1,17 +1,14 @@
 //! The wallet: a keypair file, a mnemonic, or an address only.
 
 use {
-    crate::{
-        chain::read_keypair,
-        lock::{read_line_secret, read_private_file, PassphraseArg},
-    },
+    crate::secret::{read_line_secret, read_private_file, PassphraseArg},
     clap::{ArgGroup, Args},
     solana_derivation_path::DerivationPath,
     solana_keypair::{seed_derivable::keypair_from_seed_and_derivation_path, Keypair},
     solana_pq_key_registry_keygen::derive::WalletSeed,
     solana_pubkey::Pubkey,
     solana_signer::Signer,
-    std::path::PathBuf,
+    std::path::{Path, PathBuf},
     zeroize::Zeroizing,
 };
 
@@ -29,28 +26,33 @@ use {
 #[command(group = ArgGroup::new("wallet_source")
     .required(true)
     .args(["keypair", "wallet_address", "mnemonic"]))]
-pub(crate) struct WalletArgs {
+pub struct WalletArgs {
     /// Wallet keypair file (`solana-keygen` JSON). Use this for wallets
     /// without a derivation path, such as those from `solana-keygen new`.
     #[arg(long)]
-    pub(crate) keypair: Option<PathBuf>,
+    pub keypair: Option<PathBuf>,
     /// The address of a wallet whose seed this tool cannot read, such as a
     /// hardware wallet. Needs `--import-key` for every key.
     #[arg(long, value_parser = parse_wallet_address)]
-    pub(crate) wallet_address: Option<Pubkey>,
+    pub wallet_address: Option<Pubkey>,
     /// The wallet's BIP39 mnemonic (English): `ASK` asks for it on the
     /// terminal, anything else is a file that holds the words (only you can
     /// read it). The wallet is derived at Solana path
     /// `m/44'/501'/<account-index>'/0'`.
     #[arg(long, value_name = "ASK|FILE")]
-    pub(crate) mnemonic: Option<PassphraseArg>,
+    pub mnemonic: Option<PassphraseArg>,
     /// BIP39 passphrase ("25th word"), if the wallet uses one: `ASK` or the
     /// file whose first line it is. Without it, the passphrase is empty.
     #[arg(long, value_name = "ASK|FILE", conflicts_with_all = ["keypair", "wallet_address"])]
-    bip39_passphrase: Option<PassphraseArg>,
+    pub bip39_passphrase: Option<PassphraseArg>,
     /// Account index of the derivation path, with `--mnemonic`.
     #[arg(long, default_value_t = 0, conflicts_with_all = ["keypair", "wallet_address"])]
-    pub(crate) account_index: u32,
+    pub account_index: u32,
+}
+
+/// Reads a Solana keypair file (`solana-keygen` JSON).
+pub fn read_keypair(path: &Path) -> Result<Keypair, String> {
+    solana_keypair::read_keypair_file(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// A wallet address is an ed25519 public key. An off-curve address, such as a
@@ -67,7 +69,7 @@ fn parse_wallet_address(s: &str) -> Result<Pubkey, String> {
 
 impl WalletArgs {
     /// The wallet keypair: `--keypair`, else derived from `--mnemonic`.
-    pub(crate) fn keypair(&self) -> Result<Keypair, String> {
+    pub fn keypair(&self) -> Result<Keypair, String> {
         if let Some(path) = &self.keypair {
             return read_keypair(path);
         }
@@ -99,7 +101,7 @@ impl WalletArgs {
 
     /// The wallet address and its keypair, or `None` for a wallet given by
     /// address only. Loads the keypair once.
-    pub(crate) fn load(&self) -> Result<(Pubkey, Option<Keypair>), String> {
+    pub fn load(&self) -> Result<(Pubkey, Option<Keypair>), String> {
         match self.wallet_address {
             Some(address) => Ok((address, None)),
             None => {
@@ -111,7 +113,7 @@ impl WalletArgs {
 
     /// The wallet address and, unless it is given by address only, its seed.
     /// For commands that need no signer.
-    pub(crate) fn identity(&self) -> Result<(Pubkey, Option<WalletSeed>), String> {
+    pub fn identity(&self) -> Result<(Pubkey, Option<WalletSeed>), String> {
         let (address, keypair) = self.load()?;
         Ok((address, keypair.as_ref().map(WalletSeed::from_keypair)))
     }
@@ -218,10 +220,14 @@ mod tests {
     /// mnemonic.
     #[test]
     fn wallet_source_flags_exclude_each_other() {
-        use crate::Cli;
         use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            wallet: WalletArgs,
+        }
         let a = "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk";
-        let ok = |args: &[&str]| Cli::try_parse_from(["x", "root"].iter().chain(args)).is_ok();
+        let ok = |args: &[&str]| Cli::try_parse_from(["x"].iter().chain(args)).is_ok();
         assert!(ok(&["--keypair", "k"]));
         assert!(ok(&["--wallet-address", a]));
         assert!(ok(&[

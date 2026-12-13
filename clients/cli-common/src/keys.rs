@@ -1,12 +1,9 @@
 //! The keys a command commits, and the key file.
 
 use {
-    crate::chain::Sent,
-    crate::import::ImportSpec,
-    crate::session::{report, Kind},
-    crate::wallet::WalletArgs,
+    crate::{import::ImportSpec, veprintln, wallet::WalletArgs},
     clap::{Args, ValueEnum},
-    solana_pq_key_registry_interface::{lock::LockNonce, scheme::SchemeId},
+    solana_pq_key_registry_interface::scheme::SchemeId,
     solana_pq_key_registry_keygen::{
         backend::{RustCryptoBackend, SignatureBackend},
         derive::WalletSeed,
@@ -21,7 +18,7 @@ use {
 
 /// What `--secret-dir` stores for each derived key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
-pub(crate) enum SecretFormat {
+pub enum SecretFormat {
     /// The seed that the scheme's deterministic key generation takes (the
     /// HKDF output of docs/PROTOCOL.md): small, and it regenerates the secret
     /// key and the public key.
@@ -42,26 +39,26 @@ impl SecretFormat {
 
 /// Which keys to derive, and for which wallet.
 #[derive(Args)]
-pub(crate) struct KeyArgs {
+pub struct KeyArgs {
     #[command(flatten)]
-    pub(crate) wallet: WalletArgs,
+    pub wallet: WalletArgs,
     /// Keys to commit: comma-separated `scheme_id=count`, IDs in hex
     /// (e.g. `0x0101=1,0x0301=4`). Defaults to one ML-DSA-44, one
     /// FN-DSA-R3-512 and one SLH-DSA-SHA2-128s key. Back up a non-default value
     /// with the wallet: it is needed to rebuild the root.
     #[arg(long, default_value_t = KeySet::default(), help_heading = "Keys")]
-    pub(crate) keys: KeySet,
+    pub keys: KeySet,
     /// Commit a key generated elsewhere instead of deriving it, as
     /// `SCHEME_ID:KEY_INDEX:PUBLIC_KEY_FILE:SIGNATURE_FILE`; repeatable. For
     /// advanced use only: the wallet backup does not cover it, so keep the
     /// key file. See docs/PROTOCOL.md, "Imported keys".
     #[arg(long = "import-key", value_name = "SPEC", help_heading = "Keys")]
-    pub(crate) import_keys: Vec<ImportSpec>,
+    pub import_keys: Vec<ImportSpec>,
     /// Write the wallet, key set, root and every public key to this JSON
     /// file (no secrets; proofs follow from the keys). Refuses to overwrite
     /// an existing file.
     #[arg(long, help_heading = "Keys")]
-    pub(crate) key_file: Option<PathBuf>,
+    pub key_file: Option<PathBuf>,
     /// Also write the secret of every derived key to this directory, one
     /// base64 file `SCHEME-INDEX.seed` or `.sk` each (see `--secret-format`),
     /// so a key can be used without the wallet seed. Created owner-only; never
@@ -69,7 +66,7 @@ pub(crate) struct KeyArgs {
     /// files are secrets: whoever reads one can sign with that key.
     /// Directory must not already exist; the command creates it.
     #[arg(long, value_name = "DIR", help_heading = "Keys")]
-    pub(crate) secret_dir: Option<PathBuf>,
+    pub secret_dir: Option<PathBuf>,
     /// What `--secret-dir` stores: `seed`, the input of the scheme's
     /// deterministic key generation, or `secret-key`, the expanded secret key.
     #[arg(
@@ -79,7 +76,7 @@ pub(crate) struct KeyArgs {
         requires = "secret_dir",
         help_heading = "Keys"
     )]
-    pub(crate) secret_format: SecretFormat,
+    pub secret_format: SecretFormat,
 }
 
 impl KeyArgs {
@@ -87,7 +84,7 @@ impl KeyArgs {
     /// key of the wallet of `seed`. Fails first if the key file to write
     /// exists already, so that is found before anything is sent; the caller
     /// writes it with [`Self::write_key_file`] once the root is in use.
-    pub(crate) fn checked_commitment(
+    pub fn checked_commitment(
         &self,
         address: &Pubkey,
         seed: Option<&WalletSeed>,
@@ -156,11 +153,7 @@ impl KeyArgs {
 
     /// Writes what was asked for: the key file of `c`, and the secrets of
     /// its derived keys.
-    pub(crate) fn write_outputs(
-        &self,
-        c: &Commitment,
-        seed: Option<&WalletSeed>,
-    ) -> Result<(), String> {
+    pub fn write_outputs(&self, c: &Commitment, seed: Option<&WalletSeed>) -> Result<(), String> {
         self.write_key_file(c)?;
         self.write_secrets(seed)
     }
@@ -202,14 +195,14 @@ impl KeyArgs {
     }
 
     /// Writes the key file of `c`, if one was requested. Never overwrites.
-    pub(crate) fn write_key_file(&self, c: &Commitment) -> Result<(), String> {
+    pub fn write_key_file(&self, c: &Commitment) -> Result<(), String> {
         let Some(path) = &self.key_file else {
             return Ok(());
         };
         // The key file is as sensitive as a wallet backup: owner-only.
         create_private(path, KeyFile::from_commitment(c).to_json().as_bytes()).map_err(|e| {
             format!(
-                "{}: {e}. Rebuild it with `root --key-file`.",
+                "{}: {e}. Rebuild it with `solana-pq-keygen root --key-file`.",
                 path.display()
             )
         })?;
@@ -228,45 +221,15 @@ fn create_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     options.open(path)?.write_all(bytes)
 }
 
-impl KeyArgs {
-    /// Writes the key file once `sent` is confirmed. An unsent root is not
-    /// in use, so its key file would describe a root that is not on chain.
-    pub(crate) fn finish(
-        &self,
-        sent: Sent,
-        kind: Kind,
-        done: &str,
-        c: &Commitment,
-        nonce: Option<&LockNonce>,
-        seed: Option<&WalletSeed>,
-    ) -> Result<(), String> {
-        if report(sent, kind, done, nonce) {
-            return self.write_outputs(c, seed);
-        }
-        if self.key_file.is_some() {
-            println!(
-                "no key file written: the root is not registered yet. After the transaction \
-                 is sent, rebuild it with `root --key-file` and the same keys"
-            );
-        }
-        if self.secret_dir.is_some() {
-            println!(
-                "no secret files written: the root is not registered yet. After the transaction \
-                 is sent, write them with `root --secret-dir` and the same keys"
-            );
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use {
-        super::*,
-        crate::{Cli, Command},
-        clap::Parser,
-        solana_pq_key_registry_keygen::keyfile::decode_base64,
-    };
+    use {super::*, clap::Parser, solana_pq_key_registry_keygen::keyfile::decode_base64};
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        keys: KeyArgs,
+    }
 
     /// `--secret-dir` writes one owner-only file per derived key. A seed file
     /// regenerates exactly the secret key and public key of the `sk` file and
@@ -288,7 +251,6 @@ mod tests {
         let args = |format: &str, dir: &str| {
             let cli = Cli::try_parse_from([
                 "x",
-                "root",
                 "--mnemonic",
                 words.to_str().unwrap(),
                 "--keys",
@@ -299,10 +261,7 @@ mod tests {
                 format,
             ])
             .unwrap();
-            let Command::Root(args) = cli.command else {
-                unreachable!()
-            };
-            args
+            cli.keys
         };
         let run = |args: &KeyArgs| {
             let (address, seed) = args.wallet.identity().unwrap();

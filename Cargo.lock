@@ -3988,16 +3988,14 @@ name = "solana-pq-key-registry-cli"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "bip39",
  "clap",
- "rpassword",
  "serde_json",
  "solana-commitment-config",
- "solana-derivation-path",
  "solana-hash",
  "solana-instruction 4.0.0",
  "solana-instruction-error 3.1.0",
  "solana-keypair",
+ "solana-pq-key-registry-cli-common",
  "solana-pq-key-registry-interface",
  "solana-pq-key-registry-keygen",
  "solana-pubkey 4.4.0",
@@ -4008,6 +4006,22 @@ dependencies = [
  "solana-transaction",
  "solana-transaction-error",
  "wincode",
+ "zeroize",
+]
+
+[[package]]
+name = "solana-pq-key-registry-cli-common"
+version = "0.1.0"
+dependencies = [
+ "bip39",
+ "clap",
+ "rpassword",
+ "solana-derivation-path",
+ "solana-keypair",
+ "solana-pq-key-registry-interface",
+ "solana-pq-key-registry-keygen",
+ "solana-pubkey 4.4.0",
+ "solana-signer",
  "zeroize",
 ]
 
@@ -4067,6 +4081,16 @@ dependencies = [
  "solana-pq-key-registry-interface",
  "solana-program-error",
  "solana-pubkey 4.4.0",
+]
+
+[[package]]
+name = "solana-pq-keygen"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "solana-pq-key-registry-cli-common",
+ "solana-pq-key-registry-interface",
+ "solana-pq-key-registry-keygen",
 ]
 
 [[package]]

@@ -3,6 +3,10 @@
 use {
     crate::session::Session,
     clap::Args,
+    solana_pq_key_registry_cli_common::{
+        secret::{read_line_secret, PassphraseArg},
+        veprintln,
+    },
     solana_pq_key_registry_interface::{
         lock::{lock_of, LockNonce},
         merkle::Hash32,
@@ -10,7 +14,6 @@ use {
     },
     solana_pq_key_registry_keygen::derive::{new_lock_nonce, LockSecret, WalletSeed},
     solana_pubkey::Pubkey,
-    std::{fs, path::PathBuf},
     zeroize::Zeroizing,
 };
 
@@ -26,26 +29,6 @@ pub(crate) struct LockArgs {
     /// lock"): the lock is public, so it can be guessed against offline.
     #[arg(long, value_name = "ASK|FILE")]
     pub(crate) lock_passphrase: Option<PassphraseArg>,
-}
-
-/// The value of a passphrase flag: the word `ASK` for the terminal, else the
-/// path of a file. A file named `ASK` is written `./ASK`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PassphraseArg {
-    Ask,
-    File(PathBuf),
-}
-
-impl std::str::FromStr for PassphraseArg {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, String> {
-        match s {
-            "" => Err("expected ASK or a file path".into()),
-            "ASK" => Ok(Self::Ask),
-            path => Ok(Self::File(path.into())),
-        }
-    }
 }
 
 /// What `update` adds to [`LockArgs`]: a new passphrase for the next lock.
@@ -184,69 +167,12 @@ impl PassphraseSource<'_> {
     }
 }
 
-/// The one-line secret `arg` names: the first line of a private file, or what
-/// the terminal returns (twice, if `confirm`).
-pub(crate) fn read_line_secret(
-    arg: &PassphraseArg,
-    label: &str,
-    confirm: bool,
-) -> Result<Zeroizing<String>, String> {
-    match arg {
-        PassphraseArg::File(path) => {
-            let text = read_private_file(path)?;
-            Ok(Zeroizing::new(
-                text.lines().next().unwrap_or("").to_string(),
-            ))
-        }
-        PassphraseArg::Ask => {
-            let ask = |what: &str| rpassword::prompt_password(what).map(Zeroizing::new);
-            let first = ask(label).map_err(|e| e.to_string())?;
-            if confirm && *first != *ask("Repeat it: ").map_err(|e| e.to_string())? {
-                return Err("the entries differ".into());
-            }
-            Ok(first)
-        }
-    }
-}
-
-/// The text of a file only its owner can read.
-pub(crate) fn read_private_file(path: &std::path::Path) -> Result<Zeroizing<String>, String> {
-    check_private(path)?;
-    fs::read_to_string(path)
-        .map(Zeroizing::new)
-        .map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// Refuses a passphrase file that other users can read, as ssh does for a
-/// private key.
-#[cfg(unix)]
-pub(crate) fn check_private(path: &std::path::Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = fs::metadata(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?
-        .permissions()
-        .mode();
-    if mode & 0o077 != 0 {
-        return Err(format!(
-            "{}: permissions {:03o} are too open; run `chmod 600` on it",
-            path.display(),
-            mode & 0o777
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-pub(crate) fn check_private(_: &std::path::Path) -> Result<(), String> {
-    Ok(())
-}
-
 pub(crate) const NO_LOCK_SOURCE: &str = "this wallet has no seed to derive the update lock from: \
     give --lock-passphrase ASK or FILE";
 
 #[cfg(test)]
 mod tests {
-    use {super::*, crate::Cli, clap::Parser};
+    use {super::*, crate::Cli, clap::Parser, std::fs};
 
     fn lock_args() -> LockArgs {
         LockArgs {

@@ -8,7 +8,8 @@ use {
     solana_hash::Hash,
     solana_instruction::Instruction,
     solana_instruction_error::InstructionError,
-    solana_keypair::{read_keypair_file, Keypair},
+    solana_keypair::Keypair,
+    solana_pq_key_registry_cli_common::wallet::read_keypair,
     solana_pq_key_registry_interface::{
         error::RegistryError,
         find_registry_address, instruction,
@@ -24,7 +25,7 @@ use {
     solana_signer::Signer,
     solana_transaction::Transaction,
     solana_transaction_error::TransactionError,
-    std::path::{Path, PathBuf},
+    std::path::PathBuf,
 };
 
 /// Which cluster and program to talk to.
@@ -81,10 +82,6 @@ fn parse_signer_signature(s: &str) -> Result<(Pubkey, Signature), String> {
         key.parse().map_err(|e| format!("{key}: {e}"))?,
         sig.parse().map_err(|e| format!("{sig}: {e}"))?,
     ))
-}
-
-pub fn read_keypair(path: &Path) -> Result<Keypair, String> {
-    read_keypair_file(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 impl SignerArgs {

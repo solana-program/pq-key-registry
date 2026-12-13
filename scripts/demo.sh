@@ -46,6 +46,7 @@ MNEMONIC="abandon abandon abandon abandon abandon abandon abandon abandon abando
 PROGRAM_SO="$REPO/target/deploy/solana_pq_key_registry_program.so"
 PROGRAM_KEYPAIR="$REPO/target/deploy/solana_pq_key_registry_program-keypair.json"
 CLI="$REPO/target/release/solana-pq-key-registry"
+KEYGEN="$REPO/target/release/solana-pq-keygen"
 EXAMPLES="$REPO/target/release/examples"
 TMP_ROOT="${TMPDIR:-/tmp}"
 WORK="$(mktemp -d "${TMP_ROOT%/}/pq-key-registry-demo.XXXXXX")"
@@ -75,7 +76,7 @@ fi
 step "Build the program and the CLI"
 run cargo build-sbf --manifest-path "$REPO/program/Cargo.toml"
 # The examples are the stand-ins for an HSM and a hardware wallet, used at the end.
-run cargo build --release --manifest-path "$REPO/Cargo.toml" -p solana-pq-key-registry-cli --bins --examples
+run cargo build --release --manifest-path "$REPO/Cargo.toml" -p solana-pq-key-registry-cli -p solana-pq-keygen --bins --examples
 PROGRAM_ID="$(solana-keygen pubkey "$PROGRAM_KEYPAIR")"
 echo "program ID: $PROGRAM_ID"
 
@@ -133,7 +134,7 @@ step "[Update] Rotate to two keys each of ML-DSA-44 and FN-DSA-R3-512"
 run "$CLI" update "${SIGN[@]}" "${NET[@]}" --keys 0x0101=2,0x0201=2 --key-file keys-v2.json
 # The key file names its wallet, so --wallet is not needed.
 run "$CLI" status "${NET[@]}" --key-file keys-v2.json
-run "$CLI" check-key-file keys-v2.json
+run "$KEYGEN" check-key-file keys-v2.json
 
 # ── Lifecycle 3/3: Close ─────────────────────────────────────────────────
 # `Close`, signed by the wallet and revealing the current unlock, deletes

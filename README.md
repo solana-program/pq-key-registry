@@ -74,7 +74,7 @@ funds a fee payer, and then, for the wallet of a public BIP39 test mnemonic:
 2. `status --key-file`: confirms, with no secret, that the registered root
    matches the key file.
 3. `update`: rotates to a different key set, then checks it with `status`
-   and `check-key-file`.
+   and `solana-pq-keygen check-key-file`.
 4. `close`: deletes the registry and refunds the deposit; `status` then shows
    no registered root.
 
@@ -89,21 +89,30 @@ port, or `KEEP=1` to leave the validator running.
 
 ## CLI
 
+Two binaries, like `solana-keygen` and `solana`:
+
 ```sh
-cargo install --path clients/cli  # installs `solana-pq-key-registry`
+cargo install --path clients/keygen-cli   # `solana-pq-keygen`: offline, no network code
+cargo install --path clients/cli          # `solana-pq-key-registry`: talks to the cluster
 ```
 
-| Command | Secret | What it does |
-|---|---|---|
-| `register` | yes | Self-checks every key, then registers the resulting root with a fresh update lock. |
-| `update` | yes | Self-checks every key, then replaces the registered root and the update lock. With the same keys, it only rotates the lock. |
-| `close` | yes | Deletes the registry and refunds the deposit (`--destination`, default the wallet). |
-| `status` | no | Shows a wallet's registered root (`--wallet`, or the wallet named in `--key-file`). With `--key-file` or `--root`, fails unless it matches. |
-| `root` | yes | Self-checks every key and prints the root, offline. |
-| `self-check --root <BASE64>` | yes | Self-checks every key and compares against a root, offline. |
-| `check-key-file <PATH>` | no | Rebuilds the root from the keys in a key file, offline. |
-| `kat` | no | Checks the signature backend against every known-answer vector. |
-| `schemes` | no | Lists scheme IDs and key and signature sizes. |
+`solana-pq-keygen` derives, checks and stores keys. It is a small binary whose
+dependency tree has no RPC or network crate, so it can run next to secrets and
+never reach the internet. `solana-pq-key-registry` registers and looks up roots
+on chain; it derives and self-checks the keys itself, so it takes the same
+wallet and key options.
+
+| Binary | Command | Secret | What it does |
+|---|---|---|---|
+| `solana-pq-keygen` | `root` | yes | Self-checks every key and prints the root, offline. `--key-file` and `--secret-dir` write the public keys and the secrets. |
+| | `self-check --root <BASE64>` | yes | Self-checks every key and compares against a root, offline. |
+| | `check-key-file <PATH>` | no | Rebuilds the root from the keys in a key file, offline. |
+| | `kat` | no | Checks the signature backend against every known-answer vector. |
+| | `schemes` | no | Lists scheme IDs and key and signature sizes. |
+| `solana-pq-key-registry` | `register` | yes | Self-checks every key, then registers the resulting root with a fresh update lock. |
+| | `update` | yes | Self-checks every key, then replaces the registered root and the update lock. With the same keys, it only rotates the lock. |
+| | `close` | yes | Deletes the registry and refunds the deposit (`--destination`, default the wallet). |
+| | `status` | no | Shows a wallet's registered root (`--wallet`, or the wallet named in `--key-file`). With `--key-file` or `--root`, fails unless it matches. |
 
 Roots are printed and read as base64, as in key files.
 
@@ -127,12 +136,30 @@ solana-pq-key-registry close    --mnemonic ASK $NET
 The PQ keys are derived from the ed25519 seed of the wallet that signs, so
 every address has its own tree.
 
+- With `--mnemonic ASK|FILE`, the wallet is derived at `m/44'/501'/<account-index>'/0'`
+  (default index 0), the path most Solana wallets, such as Phantom, use.
+- With `--keypair <file>`, the wallet is that keypair. Use this for wallets
+  without a derivation path, such as those from `solana-keygen new`.
+- `--fee-payer <file>` pays the fees and the deposit, so the wallet itself
+  needs no SOL.
+
+`update` and `close` reveal the secret of the current update lock. If such a
+transaction does not land, run `update` again (the same keys are fine) until
+a new lock is confirmed.
+
+If the wallet has a BIP39 passphrase (the "25th word"), add
+`--bip39-passphrase ASK|FILE` (the first line of the file). Add
+`--account-index N` for another account of the same mnemonic. The
+wallet's secrets stay with the wallet, so a hardware wallet needs nothing
+more than its recovery phrase here.
+
 ### Storing the secret keys
 
 By default the tool stores no secret: every PQ key is derived from the wallet
 seed when needed. To keep the secrets of the derived keys on their own, for
 example to hand one to a signer that must not see the wallet seed, add
-`--secret-dir DIR` to `root`, `self-check`, `register` or `update`. It writes
+`--secret-dir DIR` to `solana-pq-keygen root` or `self-check`, or to
+`solana-pq-key-registry register` or `update`. It writes
 one base64 file per derived key, `SCHEME-INDEX.seed`, to `DIR` (created
 owner-only, never overwriting). `--secret-format` (`seed` or `secret-key`) picks what is in it:
 
@@ -147,7 +174,7 @@ owner-only, never overwriting). `--secret-format` (`seed` or `secret-key`) picks
   hold the same bytes.
 
 ```sh
-solana-pq-key-registry root --mnemonic ASK --secret-dir ./pq-secrets --secret-format seed
+solana-pq-keygen root --mnemonic ASK --secret-dir ./pq-secrets --secret-format seed
 ```
 
 Each file is a secret: whoever reads it can sign with that key, so keep the
@@ -155,17 +182,6 @@ directory as private as the wallet backup. A file holds one key only, not the
 wallet seed. Imported keys are skipped, as this tool never held them. With
 `register` and `update`, the files are written once the transaction is
 confirmed, like the key file.
-
-- With `--mnemonic ASK|FILE`, the wallet is derived at `m/44'/501'/<account-index>'/0'`
-  (default index 0), the path most Solana wallets, such as Phantom, use.
-- With `--keypair <file>`, the wallet is that keypair. Use this for wallets
-  without a derivation path, such as those from `solana-keygen new`.
-- `--fee-payer <file>` pays the fees and the deposit, so the wallet itself
-  needs no SOL.
-
-`update` and `close` reveal the secret of the current update lock. If such a
-transaction does not land, run `update` again (the same keys are fine) until
-a new lock is confirmed.
 
 ### Wallets without a readable seed
 
@@ -227,7 +243,7 @@ solana-pq-key-registry $REGISTER --blockhash "$BLOCKHASH" --lock-nonce "$NONCE" 
 ### Key sets and key files
 
 - `--keys` picks which keys to commit, as `scheme_id=count` in hex, e.g.
-  `--keys 0x0101=2,0x0201=2`. `solana-pq-key-registry schemes` lists the
+  `--keys 0x0101=2,0x0201=2`. `solana-pq-keygen schemes` lists the
   IDs. ML-DSA-44 (`0x0101`) is mandatory: every key set starts with it, so
   the first key is always ML-DSA-44. The default is
   `0x0101=1,0x0201=1,0x0301=1`. A non-default key set is
@@ -235,8 +251,8 @@ solana-pq-key-registry $REGISTER --blockhash "$BLOCKHASH" --lock-nonce "$NONCE" 
 - `--key-file <path>` writes the wallet address, the key set, the root and
   every committed public key (no secrets). It is what a wallet needs after
   Q-day besides its seed. It lists every public key, so keep it private: the
-  keys are safest hidden until a spend needs one. `check-key-file` and
-  `status --key-file` rebuild the root from it. The CLI never overwrites an
+  keys are safest hidden until a spend needs one. `solana-pq-keygen check-key-file` and
+  `solana-pq-key-registry status --key-file` rebuild the root from it. The CLI never overwrites an
   existing file.
 
 There is no way to register a root computed elsewhere: `register` and
@@ -249,7 +265,9 @@ There is no way to register a root computed elsewhere: `register` and
 | `solana-pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, key set encoding, Merkle and root hashing, the update lock, account layout, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
 | `solana-pq-key-registry-program` | [`program/`](program) | On-chain program (pinocchio): `Create`, `Update`, `Close`. |
 | `solana-pq-key-registry-keygen` | [`clients/keygen/`](clients/keygen) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
-| `solana-pq-key-registry-cli` | [`clients/cli/`](clients/cli) | The `solana-pq-key-registry` binary. |
+| `solana-pq-key-registry-cli-common` | [`clients/cli-common/`](clients/cli-common) | Wallet, key set, key file and secret handling shared by both binaries. No network code. |
+| `solana-pq-keygen` | [`clients/keygen-cli/`](clients/keygen-cli) | The offline binary: derive, check and store keys. |
+| `solana-pq-key-registry` | [`clients/cli/`](clients/cli) | The on-chain binary: `register`, `update`, `close`, `status`. |
 
 ```sh
 cargo build-sbf --manifest-path program/Cargo.toml   # the program tests load this .so

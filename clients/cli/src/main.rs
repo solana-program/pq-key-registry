@@ -1,65 +1,34 @@
-//! `solana-pq-key-registry` command line tool.
-//!
-//! Secrets (`--mnemonic`, `--bip39-passphrase`, `--lock-passphrase`) are never
-//! command-line arguments, which leak into shell history and the process
-//! list: each is asked for on the terminal or read from a private file.
-
-use std::sync::atomic::{AtomicBool, Ordering};
-
-/// Set by `--verbose`: progress and context lines are printed only then.
-static VERBOSE: AtomicBool = AtomicBool::new(false);
-
-fn is_verbose() -> bool {
-    VERBOSE.load(Ordering::Relaxed)
-}
-
-/// `println!` that prints only with `--verbose`.
-macro_rules! vprintln {
-    ($($arg:tt)*) => {
-        if crate::is_verbose() {
-            println!($($arg)*);
-        }
-    };
-}
-
-/// `eprintln!` that prints only with `--verbose`.
-macro_rules! veprintln {
-    ($($arg:tt)*) => {
-        if crate::is_verbose() {
-            eprintln!($($arg)*);
-        }
-    };
-}
+//! `solana-pq-key-registry` command line tool: the on-chain commands. Key
+//! generation and the offline checks are in `solana-pq-keygen`, which never
+//! talks to the network.
 
 mod chain;
-mod import;
-mod keys;
 mod lock;
 mod session;
-mod wallet;
 
 use {
     chain::{Client, NetArgs, SignerArgs},
     clap::{Args, Parser, Subcommand},
-    solana_pq_key_registry_interface::{lock::LockNonce, merkle::Hash32, scheme::SchemeId},
-    solana_pq_key_registry_keygen::{
-        backend::RustCryptoBackend,
-        kat,
-        keyfile::{decode_base64, decode_hash, encode_base64, KeyFile},
+    solana_pq_key_registry_cli_common::{
+        keys::KeyArgs, parse_root, read_key_file, set_verbose, vprintln, wallet::WalletArgs,
     },
+    solana_pq_key_registry_interface::{lock::LockNonce, merkle::Hash32},
+    solana_pq_key_registry_keygen::keyfile::{decode_base64, encode_base64},
     solana_pubkey::Pubkey,
-    std::{fs, path::PathBuf, process::ExitCode},
+    std::{path::PathBuf, process::ExitCode},
 };
 
 use crate::{
-    keys::KeyArgs,
     lock::{LockArgs, NewLockArgs, SeedOrPassphrase},
-    session::{report, Kind, Session},
-    wallet::WalletArgs,
+    session::{finish, report, Kind, Session},
 };
 
 #[derive(Parser)]
-#[command(version, about = "Post-quantum key registry tooling")]
+#[command(
+    version,
+    about = "Post-quantum key registry: register, update, close and look up a wallet's root. \
+Key generation and offline checks are in `solana-pq-keygen`"
+)]
 struct Cli {
     /// Also print the wallet and registry addresses, the roots and the
     /// progress of the self-check.
@@ -99,20 +68,6 @@ struct UpdateArgs {
 
 #[derive(Subcommand)]
 enum Command {
-    /// List supported signature schemes and their IDs.
-    Schemes,
-    /// Check the signature backend against every known-answer vector.
-    Kat,
-    /// Self-check every key and print the resulting root.
-    Root(KeyArgs),
-    /// Self-check every key and compare against an expected root.
-    SelfCheck {
-        #[command(flatten)]
-        keys: KeyArgs,
-        /// Expected root, base64.
-        #[arg(long, value_parser = parse_root)]
-        root: Hash32,
-    },
     /// Self-check every key, then register the resulting root for the
     /// wallet.
     ///
@@ -153,27 +108,12 @@ enum Command {
         #[arg(long, value_parser = parse_root)]
         root: Option<Hash32>,
     },
-    /// Check a key file offline: rebuild the root from its keys. Needs no
-    /// secret.
-    CheckKeyFile {
-        /// Path to the key file.
-        path: PathBuf,
-    },
 }
 
 fn parse_nonce(s: &str) -> Result<LockNonce, String> {
     decode_base64(s)
         .and_then(|b| b.try_into().ok())
         .ok_or_else(|| "lock nonce must be 16 bytes, base64".into())
-}
-
-fn parse_root(s: &str) -> Result<Hash32, String> {
-    decode_hash(s).ok_or_else(|| "root must be 32 bytes, base64".into())
-}
-
-fn read_key_file(path: &PathBuf) -> Result<KeyFile, String> {
-    let json = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    KeyFile::from_json(&json).map_err(|e| e.to_string())
 }
 
 fn register(args: SendArgs) -> Result<(), String> {
@@ -192,7 +132,8 @@ fn register(args: SendArgs) -> Result<(), String> {
     let (nonce, lock) =
         SeedOrPassphrase::new(s.seed.as_ref(), secret.as_ref())?.next(args.lock_nonce);
     let sent = s.client.create(&s.auth(), root, nonce, lock)?;
-    args.keys.finish(
+    finish(
+        &args.keys,
         sent,
         Kind::Register,
         "registered",
@@ -234,7 +175,8 @@ fn update(
     let sent = s
         .client
         .update(&s.auth(), root, *opened.unlock, nonce, next_lock)?;
-    args.keys.finish(
+    finish(
+        &args.keys,
         sent,
         Kind::Update,
         "updated",
@@ -246,37 +188,6 @@ fn update(
 
 fn run(cli: Cli) -> Result<(), String> {
     match cli.command {
-        Command::Schemes => {
-            for s in SchemeId::ALL {
-                println!(
-                    "{s}  {:<18} pk={:>5}B  sig<={:>5}B",
-                    s.name(),
-                    s.public_key_len(),
-                    s.max_signature_len()
-                );
-            }
-            Ok(())
-        }
-        Command::Kat => {
-            kat::check_all(&RustCryptoBackend).map_err(|e| e.to_string())?;
-            println!("ok: every scheme matches its known answers");
-            Ok(())
-        }
-        Command::Root(args) => {
-            let (address, seed) = args.wallet.identity()?;
-            let c = args.checked_commitment(&address, seed.as_ref())?;
-            println!("{}", encode_base64(&c.root()));
-            args.write_outputs(&c, seed.as_ref())
-        }
-        Command::SelfCheck { keys, root } => {
-            let (address, seed) = keys.wallet.identity()?;
-            let c = keys.checked_commitment(&address, seed.as_ref())?;
-            if c.root() != root {
-                return Err("rebuilt root does not match expected root".into());
-            }
-            println!("ok");
-            keys.write_outputs(&c, seed.as_ref())
-        }
         Command::Register(args) => register(args),
         Command::Update(args) => update(args),
         Command::Close {
@@ -305,7 +216,7 @@ fn run(cli: Cli) -> Result<(), String> {
             key_file,
             root,
         } => {
-            let file = key_file.as_ref().map(read_key_file).transpose()?;
+            let file = key_file.as_deref().map(read_key_file).transpose()?;
             let file_wallet = file
                 .as_ref()
                 .map(|f| f.wallet().map_err(|e| e.to_string()))
@@ -345,18 +256,12 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
-        Command::CheckKeyFile { path } => {
-            let f = read_key_file(&path)?;
-            println!("ok: {} keys ({}), root {}", f.keys.len(), f.key_set, f.root);
-            println!("wallet: {}", f.wallet);
-            Ok(())
-        }
     }
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    VERBOSE.store(cli.verbose, Ordering::Relaxed);
+    set_verbose(cli.verbose);
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -385,22 +290,6 @@ mod tests {
             a,
             "--root",
             "not base64!"
-        ]));
-        assert!(ok(&[
-            "x",
-            "self-check",
-            "--wallet-address",
-            a,
-            "--root",
-            &root
-        ]));
-        assert!(!ok(&[
-            "x",
-            "self-check",
-            "--wallet-address",
-            a,
-            "--root",
-            "AAAA"
         ]));
     }
 
