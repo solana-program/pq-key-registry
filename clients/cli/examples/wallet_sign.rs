@@ -3,7 +3,7 @@
 //! message that `register`, `update` or `close` printed, for `send-signed`.
 //! An example, so it is never part of the released tool.
 //!
-//! Usage: cargo run --release -p solana-pq-key-registry --example wallet_sign -- KEYPAIR_FILE MESSAGE_BASE64
+//! Usage: cargo run --release -p solana-pq-key-registry-cli --example wallet_sign -- KEYPAIR_FILE MESSAGE_BASE64
 
 use {
     solana_keypair::read_keypair_file, solana_pq_key_registry_keygen::keyfile::decode_base64,

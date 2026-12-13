@@ -182,7 +182,7 @@ given by `--wallet-address` instead, and then:
 
 ```sh
 # DEMO ONLY, an example that is not part of the released tool: fn.pk, fn.sig, fn.sk
-cargo run --release -p solana-pq-key-registry --example holder_key -- 0x0201 fn
+cargo run --release -p solana-pq-key-registry-cli --example holder_key -- 0x0201 fn
 solana-pq-key-registry register --wallet-address $WALLET $NET --keys 0x0201=1 \
     --import-key 0x0201:0:fn.pk:fn.sig --lock-passphrase ASK --key-file keys.json
 # ... prints the message and the transaction; sign the message with the wallet ...
@@ -212,13 +212,13 @@ There is no way to register a root computed elsewhere: `register` and
 | `solana-pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, key set encoding, Merkle and root hashing, the update lock, account layout, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
 | `solana-pq-key-registry-program` | [`program/`](program) | On-chain program (pinocchio): `Create`, `Update`, `Close`. |
 | `solana-pq-key-registry-keygen` | [`clients/keygen/`](clients/keygen) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
-| `solana-pq-key-registry` | [`clients/cli/`](clients/cli) | The `solana-pq-key-registry` binary. |
+| `solana-pq-key-registry-cli` | [`clients/cli/`](clients/cli) | The `solana-pq-key-registry` binary. |
 
 ```sh
 cargo build-sbf --manifest-path program/Cargo.toml   # the program tests load this .so
 cargo build-sbf --manifest-path program/tests/fixtures/cpi-caller/Cargo.toml
 cargo test --workspace --release                     # includes the known-answer tests
-cargo test -p solana-pq-key-registry --release                  # CLI end to end, against a mock RPC
+cargo test -p solana-pq-key-registry-cli --release                  # CLI end to end, against a mock RPC
 scripts/demo.sh                                      # end to end on a local validator
 ```
 

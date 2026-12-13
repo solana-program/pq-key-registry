@@ -75,7 +75,7 @@ fi
 step "Build the program and the CLI"
 run cargo build-sbf --manifest-path "$REPO/program/Cargo.toml"
 # The examples are the stand-ins for an HSM and a hardware wallet, used at the end.
-run cargo build --release --manifest-path "$REPO/Cargo.toml" -p solana-pq-key-registry --bins --examples
+run cargo build --release --manifest-path "$REPO/Cargo.toml" -p solana-pq-key-registry-cli --bins --examples
 PROGRAM_ID="$(solana-keygen pubkey "$PROGRAM_KEYPAIR")"
 echo "program ID: $PROGRAM_ID"
 
