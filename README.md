@@ -142,7 +142,9 @@ owner-only, never overwriting). `--secret-format` picks what is in it:
   the secret key and the public key with any backend that passes the
   known-answer tests.
 - `sk`: the expanded secret key, ready to sign with (`SCHEME-INDEX.sk`). Larger
-  (about 1.7 KB for FN-DSA-R3-512), but it needs no key generation.
+  (1281 bytes for FN-DSA-R3-512), but it needs no key generation. For
+  ML-DSA the secret key is the 32-byte seed itself, so `sk` and `seed` files
+  hold the same bytes.
 
 ```sh
 solana-pq-key-registry root --mnemonic ASK --secret-dir ./pq-secrets --secret-format seed
