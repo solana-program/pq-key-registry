@@ -67,6 +67,7 @@ pub(crate) struct KeyArgs {
     /// so a key can be used without the wallet seed. Created owner-only; never
     /// overwrites. Imported keys are skipped: this tool never held them. These
     /// files are secrets: whoever reads one can sign with that key.
+    /// Directory must not already exist; the command creates it.
     #[arg(long, value_name = "DIR", help_heading = "Keys")]
     pub(crate) secret_dir: Option<PathBuf>,
     /// What `--secret-dir` stores: `seed`, the input of the scheme's
