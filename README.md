@@ -190,10 +190,10 @@ given by `--wallet-address` instead, and then:
   The tool refuses only the current one.
 
 ```sh
-# DEMO ONLY, an example that is not part of the released tool: fn.pk, fn.sig, fn.sk
-cargo run --release -p solana-pq-key-registry --example holder_key -- 0x0201 fn
-REGISTER="register --wallet-address $WALLET $NET --keys 0x0201=1 \
-    --import-key 0x0201:0:fn.pk:fn.sig --lock-passphrase ASK --key-file keys.json"
+# DEMO ONLY, an example that is not part of the released tool: ml.pk, ml.sig, ml.sk
+cargo run --release -p solana-pq-key-registry-cli --example holder_key -- 0x0101 ml
+REGISTER="register --wallet-address $WALLET $NET --keys 0x0101=1 \
+    --import-key 0x0101:0:ml.pk:ml.sig --lock-passphrase ASK --key-file keys.json"
 solana-pq-key-registry $REGISTER --sign-only
 # ... prints BLOCKHASH, the message and NONCE; sign the message with the wallet ...
 solana-pq-key-registry $REGISTER --blockhash "$BLOCKHASH" --lock-nonce "$NONCE" \
@@ -204,7 +204,9 @@ solana-pq-key-registry $REGISTER --blockhash "$BLOCKHASH" --lock-nonce "$NONCE" 
 
 - `--keys` picks which keys to commit, as `scheme_id=count` in hex, e.g.
   `--keys 0x0101=2,0x0201=2`. `solana-pq-key-registry schemes` lists the
-  IDs. The default is `0x0101=1,0x0201=1,0x0301=1`. A non-default key set is
+  IDs. ML-DSA-44 (`0x0101`) is mandatory: every key set starts with it, so
+  the first key is always ML-DSA-44. The default is
+  `0x0101=1,0x0201=1,0x0301=1`. A non-default key set is
   needed to rebuild the root, so back it up.
 - `--key-file <path>` writes the wallet address, the key set, the root and
   every committed public key (no secrets). It is what a wallet needs after
@@ -223,13 +225,13 @@ There is no way to register a root computed elsewhere: `register` and
 | `solana-pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, key set encoding, Merkle and root hashing, the update lock, account layout, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
 | `solana-pq-key-registry-program` | [`program/`](program) | On-chain program (pinocchio): `Create`, `Update`, `Close`. |
 | `solana-pq-key-registry-keygen` | [`clients/keygen/`](clients/keygen) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
-| `solana-pq-key-registry` | [`clients/cli/`](clients/cli) | The `solana-pq-key-registry` binary. |
+| `solana-pq-key-registry-cli` | [`clients/cli/`](clients/cli) | The `solana-pq-key-registry` binary. |
 
 ```sh
 cargo build-sbf --manifest-path program/Cargo.toml   # the program tests load this .so
 cargo build-sbf --manifest-path program/tests/fixtures/cpi-caller/Cargo.toml
 cargo test --workspace --release                     # includes the known-answer tests
-cargo test -p solana-pq-key-registry --release                  # CLI end to end, against a mock RPC
+cargo test -p solana-pq-key-registry-cli --release                  # CLI end to end, against a mock RPC
 scripts/demo.sh                                      # end to end on a local validator
 ```
 

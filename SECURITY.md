@@ -25,6 +25,8 @@ in the channel and referencing the fact that you submitted a security problem.
 
 ## Security Bug Bounties
 
+Note: This section is a placeholder. The bounty program is not active until this repository is production ready.
+
 The Solana Foundation offer bounties for critical security issues. Please
 see the [Agave Security Bug
 Bounties](https://github.com/anza-xyz/agave/security/policy#security-bug-bounties)

@@ -4,7 +4,7 @@
 //! and `PREFIX.sk`. The secret key is written in the clear: a real holder
 //! keeps it in an HSM. An example, so it is never part of the released tool.
 //!
-//! Usage: cargo run --release -p solana-pq-key-registry --example holder_key -- SCHEME PREFIX
+//! Usage: cargo run --release -p solana-pq-key-registry-cli --example holder_key -- SCHEME PREFIX
 //! (SCHEME is a scheme ID in hex, e.g. 0x0201; refuses to overwrite).
 
 use {

@@ -62,4 +62,4 @@ build-sbf-program:
 # The known-answer tests, run through the CLI binary.
 test-clients-cli:
 	cargo test --release --manifest-path clients/cli/Cargo.toml $(ARGS)
-	cargo run --release -p solana-pq-key-registry -- kat
+	cargo run --release -p solana-pq-key-registry-cli -- kat
