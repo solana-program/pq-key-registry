@@ -134,16 +134,16 @@ seed when needed. To keep the secrets of the derived keys on their own, for
 example to hand one to a signer that must not see the wallet seed, add
 `--secret-dir DIR` to `root`, `self-check`, `register` or `update`. It writes
 one base64 file per derived key, `SCHEME-INDEX.seed`, to `DIR` (created
-owner-only, never overwriting). `--secret-format` picks what is in it:
+owner-only, never overwriting). `--secret-format` (`seed` or `secret-key`) picks what is in it:
 
 - `seed` (the default): the 32 to 96 bytes (by scheme) that the scheme's deterministic key
   generation takes, the output of the HKDF step in
   [docs/PROTOCOL.md](docs/PROTOCOL.md). It is small, and it regenerates both
   the secret key and the public key with any backend that passes the
   known-answer tests.
-- `sk`: the expanded secret key, ready to sign with (`SCHEME-INDEX.sk`). Larger
+- `secret-key`: the expanded secret key, ready to sign with (`SCHEME-INDEX.sk`). Larger
   (1281 bytes for FN-DSA-R3-512), but it needs no key generation. For
-  ML-DSA the secret key is the 32-byte seed itself, so `sk` and `seed` files
+  ML-DSA the secret key is the 32-byte seed itself, so `secret-key` and `seed` files
   hold the same bytes.
 
 ```sh

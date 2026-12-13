@@ -28,14 +28,14 @@ pub(crate) enum SecretFormat {
     #[default]
     Seed,
     /// The scheme's expanded secret key, ready to sign with.
-    Sk,
+    SecretKey,
 }
 
 impl SecretFormat {
     fn extension(self) -> &'static str {
         match self {
             Self::Seed => "seed",
-            Self::Sk => "sk",
+            Self::SecretKey => "sk",
         }
     }
 }
@@ -71,7 +71,7 @@ pub(crate) struct KeyArgs {
     #[arg(long, value_name = "DIR", help_heading = "Keys")]
     pub(crate) secret_dir: Option<PathBuf>,
     /// What `--secret-dir` stores: `seed`, the input of the scheme's
-    /// deterministic key generation, or `sk`, the expanded secret key.
+    /// deterministic key generation, or `secret-key`, the expanded secret key.
     #[arg(
         long,
         value_enum,
@@ -186,7 +186,7 @@ impl KeyArgs {
             let keygen_seed = seed.keygen_seed(*scheme, *k);
             let secret = match self.secret_format {
                 SecretFormat::Seed => keygen_seed,
-                SecretFormat::Sk => {
+                SecretFormat::SecretKey => {
                     RustCryptoBackend
                         .keypair_from_seed(*scheme, &keygen_seed)
                         .map_err(|e| e.to_string())?
@@ -311,7 +311,7 @@ mod tests {
             c
         };
         let c = run(&args("seed", "seeds"));
-        run(&args("sk", "sks"));
+        run(&args("secret-key", "sks"));
         for (k, key) in c.keys.iter().enumerate() {
             let read = |dir: &str, ext: &str| {
                 let path = base.join(dir).join(format!("MlDsa44-{k}.{ext}"));
