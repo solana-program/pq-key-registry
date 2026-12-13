@@ -12,7 +12,7 @@ use {
     solana_address::Address,
     solana_instruction::{AccountMeta, Instruction},
     solana_pq_key_registry_interface::{
-        error::RegistryError, instruction, lock::lock_of, SYSTEM_PROGRAM_ID,
+        error::RegistryError, instruction, lock::lock_of, state::ACCOUNT_VERSION, SYSTEM_PROGRAM_ID,
     },
     solana_program_error::ProgramError,
 };
@@ -300,4 +300,101 @@ fn update_and_close_need_the_signature_and_accounts() {
         r.program_result,
         failure(ProgramError::InvalidInstructionData)
     );
+}
+
+#[test]
+fn update_and_close_reject_malformed_registry_data() {
+    let env = setup();
+    let registered = env.registered([7; 32]);
+    let program_owned = |data: Vec<u8>| Account {
+        data,
+        ..registered.clone()
+    };
+    let with_version = |version: u8| {
+        let mut data = registered.data.clone();
+        data[0] = version;
+        program_owned(data)
+    };
+    let mut longer = registered.data.clone();
+    longer.push(0);
+    let mut shorter = registered.data.clone();
+    shorter.pop();
+    // Owned by the program and at the PDA, but not a registry that `Create`
+    // initialized.
+    for acct in [
+        program_owned(Vec::new()),
+        program_owned(shorter),
+        program_owned(longer),
+        with_version(0),
+        with_version(ACCOUNT_VERSION + 1),
+    ] {
+        assert_eq!(
+            env.update_and_close(env.registry, &acct, |_| ()),
+            [
+                ProgramResult::Failure(ProgramError::InvalidAccountData),
+                ProgramResult::Failure(ProgramError::InvalidAccountData)
+            ]
+        );
+    }
+}
+
+#[test]
+fn close_checks_the_registry_like_update() {
+    let env = setup();
+    let registered = env.registered([7; 32]);
+    let fail = |e: ProgramError| [ProgramResult::Failure(e.clone()), ProgramResult::Failure(e)];
+
+    // No registration.
+    assert_eq!(
+        env.update_and_close(env.registry, &env.funded(), |_| ()),
+        [
+            custom(RegistryError::Uninitialized),
+            custom(RegistryError::Uninitialized)
+        ]
+    );
+    // An account owned by another program.
+    let foreign = Account {
+        owner: Address::new_unique(),
+        ..registered.clone()
+    };
+    assert_eq!(
+        env.update_and_close(env.registry, &foreign, |_| ()),
+        fail(ProgramError::IllegalOwner)
+    );
+    // Valid-looking registry data at an address that is not the PDA.
+    assert_eq!(
+        env.update_and_close(Address::new_unique(), &registered, |_| ()),
+        [
+            custom(RegistryError::InvalidRegistryAddress),
+            custom(RegistryError::InvalidRegistryAddress)
+        ]
+    );
+    // The registry is not writable.
+    assert_eq!(
+        env.update_and_close(env.registry, &registered, |m| m.is_writable = false),
+        fail(ProgramError::InvalidArgument)
+    );
+}
+
+#[test]
+fn create_and_update_need_their_accounts() {
+    let env = setup();
+    // `Create` without the System Program, `Update` without the registry.
+    let mut create = env.create_ix(env.wallet, [7; 32]);
+    create.accounts.pop();
+    let mut update = env.update_ix(env.wallet, [8; 32], UNLOCK_0);
+    update.accounts.pop();
+    for ix in [create, update] {
+        let r = env.mollusk.process_instruction(
+            &ix,
+            &[
+                (env.wallet, system_account(SOL)),
+                (env.registry, env.funded()),
+            ],
+        );
+        assert_eq!(
+            r.program_result,
+            ProgramResult::Failure(ProgramError::NotEnoughAccountKeys)
+        );
+    }
 }

@@ -7,10 +7,14 @@
 #![allow(dead_code)]
 
 use {
-    mollusk_svm::{program::keyed_account_for_system_program, result::ProgramResult, Mollusk},
+    mollusk_svm::{
+        program::keyed_account_for_system_program,
+        result::{types::TransactionResult, ProgramResult},
+        Mollusk,
+    },
     solana_account::Account,
     solana_address::Address,
-    solana_instruction::Instruction,
+    solana_instruction::{AccountMeta, Instruction},
     solana_pq_key_registry_interface::{
         error::RegistryError,
         find_registry_address, instruction,
@@ -112,5 +116,54 @@ impl Env {
         let (r, acct) = self.create(self.funded(), root);
         assert_eq!(r, ProgramResult::Success);
         acct
+    }
+
+    /// Runs `Update` and `Close` (to a fresh destination) with [`UNLOCK_0`]
+    /// against a registry account in state `registry_account`, with the
+    /// registry's account meta changed by `meta`, and returns both results.
+    pub fn update_and_close(
+        &self,
+        registry: Address,
+        registry_account: &Account,
+        meta: impl Fn(&mut AccountMeta),
+    ) -> [ProgramResult; 2] {
+        let dest = Address::new_unique();
+        let mut update = self.update_ix(self.wallet, [8; 32], UNLOCK_0);
+        let mut close = self.close_ix(self.wallet, dest, UNLOCK_0);
+        for ix in [&mut update, &mut close] {
+            ix.accounts[1].pubkey = registry;
+            meta(&mut ix.accounts[1]);
+        }
+        [
+            self.mollusk
+                .process_instruction(
+                    &update,
+                    &[
+                        (self.wallet, system_account(SOL)),
+                        (registry, registry_account.clone()),
+                    ],
+                )
+                .program_result,
+            self.mollusk
+                .process_instruction(
+                    &close,
+                    &[
+                        (self.wallet, system_account(SOL)),
+                        (registry, registry_account.clone()),
+                        (dest, system_account(5)),
+                    ],
+                )
+                .program_result,
+        ]
+    }
+
+    /// Runs `instructions` as one transaction.
+    pub fn transaction(
+        &self,
+        instructions: &[Instruction],
+        accounts: &[(Address, Account)],
+    ) -> TransactionResult {
+        self.mollusk
+            .process_transaction_instructions(instructions, accounts, None)
     }
 }

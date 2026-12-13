@@ -4,13 +4,17 @@ mod common;
 
 use {
     common::*,
-    mollusk_svm::{program::keyed_account_for_system_program, result::ProgramResult},
+    mollusk_svm::{
+        program::keyed_account_for_system_program,
+        result::{types::TransactionProgramResult, ProgramResult},
+    },
+    solana_account::Account,
     solana_address::Address,
     solana_pq_key_registry_interface::{
         error::RegistryError,
         instruction,
         lock::lock_of,
-        state::{Registry, ACCOUNT_VERSION},
+        state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
         SYSTEM_PROGRAM_ID,
     },
     solana_program_error::ProgramError,
@@ -184,4 +188,171 @@ fn create_rejects_bad_input() {
         r.program_result,
         ProgramResult::Failure(ProgramError::IncorrectProgramId)
     );
+}
+
+#[test]
+fn create_needs_an_empty_system_account() {
+    let env = setup();
+    let funded_with_data = Account {
+        data: vec![0; ACCOUNT_LEN],
+        ..env.funded()
+    };
+    let owned_by_another_program = Account {
+        owner: Address::new_unique(),
+        ..env.funded()
+    };
+    for acct in [funded_with_data, owned_by_another_program] {
+        let (r, after) = env.create(acct.clone(), [7; 32]);
+        assert_eq!(r, custom(RegistryError::AlreadyInitialized));
+        assert_eq!(after, acct);
+    }
+}
+
+#[test]
+fn update_with_the_same_root_rotates_the_lock() {
+    let env = setup();
+    let acct = env.registered([7; 32]);
+    let r = env.mollusk.process_instruction(
+        &env.update_ix(env.wallet, [7; 32], UNLOCK_0),
+        &[(env.wallet, system_account(SOL)), (env.registry, acct)],
+    );
+    assert_eq!(r.program_result, ProgramResult::Success);
+    let reg = Registry::unpack(&r.get_account(&env.registry).unwrap().data).unwrap();
+    assert_eq!(
+        (reg.root, reg.lock_nonce, reg.lock),
+        ([7; 32], NONCE_1, lock_of(&UNLOCK_1))
+    );
+}
+
+#[test]
+fn close_to_the_wallet() {
+    let env = setup();
+    let acct = env.registered([7; 32]);
+    let r = env.mollusk.process_instruction(
+        &env.close_ix(env.wallet, env.wallet, UNLOCK_0),
+        &[(env.wallet, system_account(SOL)), (env.registry, acct)],
+    );
+    assert_eq!(r.program_result, ProgramResult::Success);
+    assert_eq!(
+        r.get_account(&env.wallet).unwrap().lamports,
+        SOL + env.rent()
+    );
+    assert_eq!(r.get_account(&env.registry).unwrap().lamports, 0);
+}
+
+#[test]
+fn close_refuses_to_overflow_the_destination() {
+    let env = setup();
+    let acct = env.registered([7; 32]);
+    let dest = Address::new_unique();
+    let r = env.mollusk.process_instruction(
+        &env.close_ix(env.wallet, dest, UNLOCK_0),
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, acct),
+            (dest, system_account(u64::MAX)),
+        ],
+    );
+    assert_eq!(
+        r.program_result,
+        ProgramResult::Failure(ProgramError::ArithmeticOverflow)
+    );
+}
+
+#[test]
+fn create_with_deposit_funds_and_registers() {
+    let env = setup();
+    let payer = Address::new_unique();
+    let rent = env.rent();
+    let register = |prefund: u64, deposit: u64| {
+        let ixs = instruction::create_with_deposit(
+            &env.program_id,
+            &payer,
+            &env.wallet,
+            deposit,
+            [7; 32],
+            NONCE_0,
+            lock_of(&UNLOCK_0),
+        );
+        env.transaction(
+            &ixs,
+            &[
+                (payer, system_account(SOL)),
+                (env.wallet, system_account(SOL)),
+                (env.registry, system_account(prefund)),
+                keyed_account_for_system_program(),
+            ],
+        )
+    };
+
+    // The registry does not exist yet; the deposit is the whole minimum. Then
+    // the registry already holds part of it, as anyone can send lamports to
+    // the PDA, or all of it.
+    for prefund in [0, 1, rent / 2, rent] {
+        let deposit = rent - prefund;
+        let r = register(prefund, deposit);
+        assert_eq!(r.program_result, TransactionProgramResult::Success);
+        let acct = r.get_account(&env.registry).unwrap();
+        assert_eq!(acct.owner, env.program_id);
+        assert_eq!(acct.lamports, rent);
+        assert_eq!(Registry::unpack(&acct.data).unwrap().root, [7; 32]);
+        assert_eq!(r.get_account(&payer).unwrap().lamports, SOL - deposit);
+    }
+
+    // A deposit one lamport short fails the transaction at `Create`.
+    let prefund = rent / 2;
+    let r = register(prefund, rent - prefund - 1);
+    assert_eq!(
+        r.program_result,
+        TransactionProgramResult::Failure(1, ProgramError::AccountNotRentExempt)
+    );
+    let acct = r.get_account(&env.registry).unwrap();
+    assert_eq!(acct.owner, SYSTEM_PROGRAM_ID);
+    assert_eq!(acct.lamports, prefund);
+}
+
+#[test]
+fn close_and_create_again_in_one_transaction() {
+    let env = setup();
+    let acct = env.registered([7; 32]);
+    let rent = env.rent();
+    // Close to the wallet, which pays the deposit of the new registration
+    // from the refund.
+    let [deposit, create] = instruction::create_with_deposit(
+        &env.program_id,
+        &env.wallet,
+        &env.wallet,
+        rent,
+        [9; 32],
+        NONCE_1,
+        lock_of(&UNLOCK_1),
+    );
+    let r = env.transaction(
+        &[
+            env.close_ix(env.wallet, env.wallet, UNLOCK_0),
+            deposit,
+            create,
+        ],
+        &[
+            (env.wallet, system_account(SOL)),
+            (env.registry, acct),
+            keyed_account_for_system_program(),
+        ],
+    );
+    assert_eq!(r.program_result, TransactionProgramResult::Success);
+    let acct = r.get_account(&env.registry).unwrap();
+    assert_eq!(acct.owner, env.program_id);
+    assert_eq!(acct.lamports, rent);
+    assert_eq!(
+        Registry::unpack(&acct.data).unwrap(),
+        Registry {
+            account_version: ACCOUNT_VERSION,
+            bump: env.bump,
+            wallet: env.wallet.to_bytes(),
+            root: [9; 32],
+            lock_nonce: NONCE_1,
+            lock: lock_of(&UNLOCK_1),
+        }
+    );
+    assert_eq!(r.get_account(&env.wallet).unwrap().lamports, SOL);
 }
