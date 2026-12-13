@@ -45,3 +45,16 @@ jobs:
       clippy-toolchain: ${{ needs.set_env.outputs.RUST_TOOLCHAIN_NIGHTLY }}
       rustfmt-toolchain: ${{ needs.set_env.outputs.RUST_TOOLCHAIN_NIGHTLY }}
       generate-clients: false
+
+  cli_docs:
+    name: docs/CLI.md is up to date
+    runs-on: ubuntu-latest
+    steps:
+      - name: Git Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Environment
+        uses: solana-program/actions/setup-ubuntu@main
+
+      - name: Check docs/CLI.md
+        run: make check-cli-docs

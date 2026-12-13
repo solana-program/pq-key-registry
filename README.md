@@ -116,6 +116,9 @@ wallet and key options.
 
 Roots are printed and read as base64, as in key files.
 
+Every option of every command is in [`docs/CLI.md`](docs/CLI.md), generated
+from `--help` by `scripts/gen-cli-docs.sh`.
+
 By default the commands print only their result. `--verbose` (`-v`) also prints
 the wallet and registry addresses, the roots and the self-check progress.
 
