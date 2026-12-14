@@ -1,7 +1,7 @@
 //! The update lock: derived from the wallet seed or a passphrase.
 
 use {
-    crate::session::Session,
+    crate::{session::Session, verbose::veprintln},
     clap::Args,
     solana_pq_key_registry_cli_common::secret::{read_line_secret, PassphraseArg},
     solana_pq_key_registry_interface::{

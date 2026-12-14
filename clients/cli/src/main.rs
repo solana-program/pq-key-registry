@@ -2,7 +2,6 @@
 //! generation and the offline checks are in `solana-pq-keygen`, which never
 //! talks to the network.
 
-#[macro_use]
 mod verbose;
 
 mod chain;
@@ -24,6 +23,7 @@ use {
 use crate::{
     lock::{LockArgs, NewLockArgs, SeedOrPassphrase},
     session::{finish, report, Kind, Session},
+    verbose::vprintln,
 };
 
 #[derive(Parser)]

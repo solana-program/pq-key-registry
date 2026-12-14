@@ -1,7 +1,10 @@
 //! The connection and signers of an on-chain command.
 
 use {
-    crate::chain::{Auth, Client, NetArgs, OfflineArgs, Sent, SignerArgs},
+    crate::{
+        chain::{Auth, Client, NetArgs, OfflineArgs, Sent, SignerArgs},
+        verbose::vprintln,
+    },
     solana_keypair::Keypair,
     solana_pq_key_registry_cli_common::{keys::KeyArgs, wallet::WalletArgs},
     solana_pq_key_registry_interface::lock::LockNonce,

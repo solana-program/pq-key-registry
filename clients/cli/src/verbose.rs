@@ -21,6 +21,7 @@ macro_rules! vprintln {
         }
     };
 }
+pub(crate) use vprintln;
 
 /// `eprintln!` that prints only with `--verbose`.
 macro_rules! veprintln {
@@ -30,3 +31,4 @@ macro_rules! veprintln {
         }
     };
 }
+pub(crate) use veprintln;
