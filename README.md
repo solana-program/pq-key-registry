@@ -85,7 +85,7 @@ Two binaries, like `solana-keygen` and `solana`:
 
 ```sh
 cargo install --path clients/keys-cli   # `solana-pq-keys`: offline, no network code
-cargo install --path clients/cli          # `solana-pq-key-registry`: talks to the cluster
+cargo install --path clients/registry-cli          # `solana-pq-key-registry`: talks to the cluster
 ```
 
 `solana-pq-keys` derives, checks and stores keys. It is a small binary whose
@@ -160,7 +160,7 @@ and [key sets and key files](docs/USAGE.md#key-sets-and-key-files).
 | `solana-pq-key-registry-keys` | [`clients/keys/`](clients/keys) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
 | `solana-pq-key-registry-cli-common` | [`clients/cli-common/`](clients/cli-common) | Wallet, key set, key file and secret handling shared by both binaries. No network code. |
 | `solana-pq-keys` | [`clients/keys-cli/`](clients/keys-cli) | The offline binary: derive, check and store keys, make new keys (`new-key`) and sign with them (`sign`). |
-| `solana-pq-key-registry` | [`clients/cli/`](clients/cli) | The on-chain binary: `register`, `update`, `close`, `status`. |
+| `solana-pq-key-registry` | [`clients/registry-cli/`](clients/registry-cli) | The on-chain binary: `register`, `update`, `close`, `status`. |
 
 ```sh
 cargo build-sbf --manifest-path program/Cargo.toml   # the program tests load this .so

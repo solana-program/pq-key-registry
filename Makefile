@@ -1,6 +1,6 @@
 # Targets invoked by the reusable workflow in solana-program/actions. Package
 # names are the directory paths with "-" for "/": interface, program,
-# clients-keys, clients-cli, clients-cli-common, clients-keys-cli.
+# clients-keys, clients-registry-cli, clients-cli-common, clients-keys-cli.
 
 # This is a bit tricky -- findstring returns the found string, so we're looking
 # for "directory-", returning that, and replacing "-" with "/" to change the
@@ -60,13 +60,13 @@ build-sbf-program:
 	cargo build-sbf --manifest-path program/tests/fixtures/cpi-caller/Cargo.toml $(ARGS)
 
 # The known-answer tests, run through the offline binary.
-test-clients-cli:
-	cargo test --release --manifest-path clients/cli/Cargo.toml $(ARGS)
+test-clients-registry-cli:
+	cargo test --release --manifest-path clients/registry-cli/Cargo.toml $(ARGS)
 	cargo run --release -p solana-pq-keys -- kat
 	$(MAKE) examples ARGS=
 
 # An example script of examples/, run on a local validator: `make example-a-imported-keys`.
-# Needs the Solana CLI (solana-test-validator, cargo build-sbf) on PATH. `test-clients-cli`
+# Needs the Solana CLI (solana-test-validator, cargo build-sbf) on PATH. `test-clients-registry-cli`
 # runs all of them, so CI does.
 example-%:
 	examples/$*.sh $(ARGS)

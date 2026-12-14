@@ -1,6 +1,6 @@
 [workspace]
 members = [
-  "clients/cli",
+  "clients/registry-cli",
   "clients/cli-common",
   "clients/keys",
   "clients/keys-cli",
