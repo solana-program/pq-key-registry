@@ -73,11 +73,12 @@ examples/b-new-keys.sh        # no PQ keys: make them now, keep your wallet
 examples/c-mnemonic.sh        # a mnemonic you hold: register, update, close
 ```
 
-Each command is printed before it runs. The key files and the validator log
-stay in the work directory printed at the end (they hold secret keys in the
-clear: delete it when done). The first run builds for a few minutes. Set
-`RPC_PORT` to use another port, `SKIP_BUILD=1` to reuse an earlier build, or
-`KEEP=1` to leave the validator running and try the commands of [docs/USAGE.md](docs/USAGE.md) by hand.
+Each command is printed before it runs. The work directory with the key files
+and the validator log is deleted on exit. The first run builds for a few
+minutes. Set `RPC_PORT` to use another port, `SKIP_BUILD=1` to reuse an earlier
+build, or `KEEP=1` to keep the work directory (it holds secret keys in the
+clear: delete it when done) and leave the validator running, so you can try the
+commands of [docs/USAGE.md](docs/USAGE.md) by hand.
 
 ## CLI
 

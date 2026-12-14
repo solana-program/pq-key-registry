@@ -75,8 +75,12 @@ cleanup() {
         wait "$VALIDATOR_PID" 2>/dev/null || true
     fi
     echo
-    echo "work dir (key files, validator log): $WORK"
-    echo "it holds secret keys in the clear (demo only): delete it when done"
+    if [[ -z "${KEEP:-}" ]]; then
+        rm -rf "$WORK"
+    else
+        echo "work dir (key files, validator log): $WORK"
+        echo "it holds secret keys in the clear (demo only): delete it when done"
+    fi
     if [[ -n "$VALIDATOR_PID" && -n "${KEEP:-}" ]]; then
         echo "validator still running (pid $VALIDATOR_PID): kill $VALIDATOR_PID to stop it"
         echo "use it with: -u $URL --program-id $PROGRAM_ID"
