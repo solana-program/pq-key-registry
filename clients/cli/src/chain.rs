@@ -172,6 +172,9 @@ impl Client {
             None if PROGRAM_ID != [0; 32] => Pubkey::new_from_array(PROGRAM_ID),
             None => return Err("no program ID is configured yet: pass --program-id".into()),
         };
+        if program_id == Pubkey::new_from_array([0; 32]) {
+            return Err("the program ID is the System Program's (all zeros)".into());
+        }
         Ok(Self {
             rpc: RpcClient::new_with_commitment(rpc_url(&net.url), CommitmentConfig::confirmed()),
             program_id,
