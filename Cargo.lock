@@ -3984,7 +3984,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "solana-pq-key-registry-cli"
+name = "solana-pq-key-registry"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",

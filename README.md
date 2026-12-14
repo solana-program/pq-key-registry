@@ -234,7 +234,7 @@ given by `--wallet-address` instead, and then:
 
 ```sh
 # DEMO ONLY, an example that is not part of the released tool: ml.pk, ml.sig, ml.sk
-cargo run --release -p solana-pq-key-registry-cli --example holder_key -- 0x0101 ml
+cargo run --release -p solana-pq-key-registry --example holder_key -- 0x0101 ml
 REGISTER="register --wallet-address $WALLET $NET --keys 0x0101=1 \
     --import-key 0x0101:0:ml.pk:ml.sig --lock-passphrase ASK --key-file keys.json"
 solana-pq-key-registry $REGISTER --sign-only
@@ -276,7 +276,7 @@ There is no way to register a root computed elsewhere: `register` and
 cargo build-sbf --manifest-path program/Cargo.toml   # the program tests load this .so
 cargo build-sbf --manifest-path program/tests/fixtures/cpi-caller/Cargo.toml
 cargo test --workspace --release                     # includes the known-answer tests
-cargo test -p solana-pq-key-registry-cli --release                  # CLI end to end, against a mock RPC
+cargo test -p solana-pq-key-registry --release                  # CLI end to end, against a mock RPC
 scripts/demo.sh                                      # end to end on a local validator
 ```
 

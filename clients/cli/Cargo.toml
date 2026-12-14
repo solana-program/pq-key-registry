@@ -1,5 +1,5 @@
 [package]
-name = "solana-pq-key-registry-cli"
+name = "solana-pq-key-registry"
 description = "Command line tool for the Solana PQ key registry"
 authors = { workspace = true }
 edition = { workspace = true }

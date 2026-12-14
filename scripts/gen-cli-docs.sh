@@ -3,7 +3,7 @@
 #   scripts/gen-cli-docs.sh
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-cargo build --release -p solana-pq-keygen -p solana-pq-key-registry-cli >/dev/null
+cargo build --release -p solana-pq-keygen -p solana-pq-key-registry >/dev/null
 OUT=docs/CLI.md
 
 # section BINARY COMMAND...: the `--help` of one command of a binary.
