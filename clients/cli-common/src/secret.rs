@@ -36,6 +36,12 @@ pub fn read_line_secret(
     match arg {
         PassphraseArg::File(path) => {
             let text = read_private_file(path)?;
+            if text.lines().skip(1).any(|l| !l.trim().is_empty()) {
+                eprintln!(
+                    "warning: {} has more than one line; only the first is used",
+                    path.display()
+                );
+            }
             Ok(Zeroizing::new(
                 text.lines().next().unwrap_or("").to_string(),
             ))
