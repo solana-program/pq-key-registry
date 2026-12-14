@@ -16,8 +16,11 @@ All of it assumes the program is deployed at `<PROGRAM_ID>` (until a
 real ID is set, `--program-id` is required) and uses devnet; replace
 `-u devnet` for another cluster.
 
+The variables are arrays, so that `~` expands and each option stays a
+separate word in both Bash and zsh.
+
 ```sh
-NET="-u devnet --program-id <PROGRAM_ID>"
+NET=(-u devnet --program-id <PROGRAM_ID>)
 ```
 
 The scripts of `examples/` run close variants of these steps: they read
@@ -28,7 +31,7 @@ the chain at any time.
 
 ## Step 1. Pick your setup
 
-Each setup sets two shell variables for Step 2: `WALLET_ARGS` says which wallet
+Each setup sets two shell arrays for Step 2: `WALLET_ARGS` says which wallet
 signs, `KEY_ARGS` says where the PQ keys and the update lock come from.
 
 ### 1a. You already have PQ keys, for example from an HSM
@@ -41,7 +44,7 @@ reads (as in 1b and 1c, where imported keys mix with derived ones), or only an
 address.
 
 ```sh
-KEY_ARGS="--keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig"
+KEY_ARGS=(--keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig)
 ```
 
 Check a key's files before you register it: `solana-pq-keys verify --scheme
@@ -60,8 +63,8 @@ Add more keys with more `--keys` and `--import-key` entries. Then set
 
   ```sh
   WALLET=<your wallet address>
-  WALLET_ARGS="--wallet-address $WALLET"
-  KEY_ARGS="$KEY_ARGS --lock-passphrase ASK"
+  WALLET_ARGS=(--wallet-address "$WALLET")
+  KEY_ARGS+=(--lock-passphrase ASK)
   ```
 
   Choose the passphrase with real entropy and keep it: with the on-chain
@@ -77,7 +80,7 @@ then imported, as in 1a, and the wallet is the one you already use.
 
 ```sh
 solana-pq-keys new-key --scheme 0x0101 --out mldsa44   # mldsa44.pk, .sig, .sk
-KEY_ARGS="--keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig"
+KEY_ARGS=(--keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig)
 ```
 
 `solana-pq-keys schemes` lists the scheme IDs. Make one key per `--keys`
@@ -90,7 +93,7 @@ like the key file, where only you can read it, and back them up. Then set
   add `--lock-passphrase ASK`.
 
   ```sh
-  WALLET_ARGS="--keypair ~/.config/solana/id.json"   # or --mnemonic ASK
+  WALLET_ARGS=(--keypair ~/.config/solana/id.json)   # or --mnemonic ASK
   ```
 
 - **A wallet that is only an address** (hardware wallet, remote signer, MPC):
@@ -107,8 +110,8 @@ terminal; `--mnemonic FILE` reads the words from a file that only you can read
 in a secret store, and delete it when done.
 
 ```sh
-WALLET_ARGS="--mnemonic ASK"      # or --mnemonic ./wallet.mnemonic, without prompts
-KEY_ARGS=""
+WALLET_ARGS=(--mnemonic ASK)      # or --mnemonic ./wallet.mnemonic, without prompts
+KEY_ARGS=()
 ```
 
 If the wallet has a BIP39 passphrase (the "25th word"), add
@@ -125,8 +128,8 @@ With the variables of your setup from Step 1.
 ### 2a. The wallet signs on this machine
 
 ```sh
-solana-pq-key-registry register $WALLET_ARGS $NET $KEY_ARGS --key-file keys.json
-solana-pq-key-registry status $NET --key-file keys.json
+solana-pq-key-registry register "${WALLET_ARGS[@]}" "${NET[@]}" "${KEY_ARGS[@]}" --key-file keys.json
+solana-pq-key-registry status "${NET[@]}" --key-file keys.json
 ```
 
 `--fee-payer <file>` pays the fees and the deposit if the wallet holds no SOL.
@@ -141,21 +144,21 @@ works for any setup, and `update` and `close` work the same way, see
 ```sh
 # First run: build and sign what can be signed here, send nothing. Prints
 # BLOCKHASH, the message to sign and the NONCE of the new lock.
-solana-pq-key-registry register $WALLET_ARGS $NET $KEY_ARGS --key-file keys.json --sign-only
+solana-pq-key-registry register "${WALLET_ARGS[@]}" "${NET[@]}" "${KEY_ARGS[@]}" --key-file keys.json --sign-only
 # Sign the printed message with the wallet (base58 signature), then, within
 # 30 seconds, run the command again with the printed values.
-solana-pq-key-registry register $WALLET_ARGS $NET $KEY_ARGS --key-file keys.json \
-    --blockhash <BLOCKHASH> --lock-nonce <NONCE> --signer $WALLET=<SIGNATURE>
+solana-pq-key-registry register "${WALLET_ARGS[@]}" "${NET[@]}" "${KEY_ARGS[@]}" --key-file keys.json \
+    --blockhash <BLOCKHASH> --lock-nonce <NONCE> --signer "$WALLET"=<SIGNATURE>
 ```
 
 ### After registering
 
-`update` and `close` take the same `$WALLET_ARGS` (and the same
+`update` and `close` take the same `WALLET_ARGS` (and the same
 lock option, if you set one). For example, in 1c:
 
 ```sh
-solana-pq-key-registry update $WALLET_ARGS $NET --keys 0x0101=2,0x0201=2 --key-file keys-2.json
-solana-pq-key-registry close  $WALLET_ARGS $NET
+solana-pq-key-registry update "${WALLET_ARGS[@]}" "${NET[@]}" --keys 0x0101=2,0x0201=2 --key-file keys-2.json
+solana-pq-key-registry close  "${WALLET_ARGS[@]}" "${NET[@]}"
 ```
 
 ## Storing the secret keys
