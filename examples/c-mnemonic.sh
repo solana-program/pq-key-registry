@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Use case C: the wallet's seed is at hand, for example a mnemonic you hold.
-# For a hardware wallet use case A instead: do not type its recovery phrase
-# into the tool.
+# For a keypair file see c-keypair.sh. For a hardware wallet use case A
+# instead: do not type its recovery phrase into the tool.
 #
 #   examples/c-mnemonic.sh
 #

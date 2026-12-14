@@ -61,7 +61,7 @@ Needs Rust and the Solana CLI 4.4 or later (`solana`,
 `solana-keygen`, `solana-test-validator`, `cargo build-sbf`): `Create` uses the System
 Program's `CreateAccountAllowPrefund`, which older validators reject.
 
-Three scripts in [`examples/`](examples), one per use case, each build the
+Four scripts in [`examples/`](examples), for the three use cases (C has two), each build the
 program and the CLI, start a local validator with the program deployed at the
 ID of `target/deploy/solana_pq_key_registry_program-keypair.json`, and run a
 close variant of the matching [setup](docs/USAGE.md) end to end (they use
@@ -70,7 +70,8 @@ files instead of `ASK` prompts, a fee payer, and also close the registry):
 ```sh
 examples/a-imported-keys.sh   # PQ keys made elsewhere, wallet seed unreadable
 examples/b-new-keys.sh        # no PQ keys: make them now, keep your wallet
-examples/c-mnemonic.sh        # a mnemonic you hold: register, update, close
+examples/c-keypair.sh         # a keypair file you hold: register, update, close
+examples/c-mnemonic.sh        # a mnemonic you hold: the same
 ```
 
 Each command is printed before it runs. The work directory with the key files
@@ -129,10 +130,10 @@ Do you already have PQ keys, made elsewhere (e.g. an HSM)?
         |
         no
         |
-Can the tool read your wallet's seed (a mnemonic you hold),
+Can the tool read your wallet's seed (a keypair file or a mnemonic you hold),
 and do you want that to be the only backup?
         |
-        +-- yes --> C. Mnemonic        (examples/c-mnemonic.sh)
+        +-- yes --> C. Derived keys    (examples/c-keypair.sh, examples/c-mnemonic.sh)
         |
         no
         |
@@ -145,7 +146,8 @@ and do you want that to be the only backup?
 - **B.** You have no PQ keys: `solana-pq-keys new-key` makes them now,
   outside the wallet, and you import them. Back up their `.sk` files
   separately: the wallet's backup does not cover them. Works with any wallet.
-- **C.** A mnemonic you hold: everything derives from the wallet.
+- **C.** A keypair file or a mnemonic you hold: everything derives from the
+  wallet, so its backup is the only backup and no `.sk` files exist.
 
 It also covers [which wallet signs](docs/USAGE.md#which-wallet-signs),
 [storing the secret keys](docs/USAGE.md#storing-the-secret-keys),
@@ -169,7 +171,7 @@ cargo build-sbf --manifest-path program/tests/fixtures/cpi-caller/Cargo.toml
 cargo test --workspace --release                     # includes the known-answer tests
 cargo test -p solana-pq-key-registry --release       # CLI end to end, against a mock RPC
 examples/a-imported-keys.sh                          # end to end on a local validator
-# (also b-new-keys.sh and c-mnemonic.sh; CI runs all three)
+# (also b-new-keys.sh, c-keypair.sh and c-mnemonic.sh; CI runs all four)
 ```
 
 - `rust-toolchain.toml` pins rustc 1.98.1, which the program tests' harness

@@ -9,6 +9,7 @@ what you have: 1a, 1b or 1c below. In **Step 2** you register (2a, or 2b if the 
 for all three. Each setup has a script in [`examples/`](../examples) that runs
 it on a local validator ([`a-imported-keys.sh`](../examples/a-imported-keys.sh),
 [`b-new-keys.sh`](../examples/b-new-keys.sh),
+[`c-keypair.sh`](../examples/c-keypair.sh),
 [`c-mnemonic.sh`](../examples/c-mnemonic.sh)); see the
 [Quickstart](../README.md#quickstart).
 
@@ -100,10 +101,27 @@ like the key file, where only you can read it, and back them up. Then set
   as in 1a: the update lock comes from a passphrase and the wallet signs
   elsewhere, see [Offline signing](#offline-signing).
 
-### 1c. Your wallet's seed is at hand (a mnemonic you hold)
+### 1c. Your wallet's seed is at hand (a keypair file or a mnemonic you hold)
 
-Everything derives from the wallet, so the wallet backup is the only backup.
-The mnemonic never goes on the command line, where it would leak into the
+Everything derives from the wallet, so the wallet backup (the keypair file or
+the mnemonic) is the only backup: there are no `.sk` files as in 1b.
+
+With a keypair file, such as the one of `solana-keygen new`:
+
+```sh
+WALLET_ARGS=(--keypair ~/.config/solana/id.json)
+KEY_ARGS=()
+```
+
+The PQ keys derive from the keypair file's secret seed (its first 32 bytes, the
+value RFC 8032 hashes into the signing scalar), not from the scalar. This is
+safe against a quantum attacker only while that seed has not leaked: from the
+wallet address alone an attacker can recover the scalar and forge ed25519
+signatures, but cannot recover the seed, because the scalar is a one-way hash
+of it. Whoever holds the file or any copy of it holds every PQ key, so keep it
+as private as an `.sk` file. See [Key derivation](PROTOCOL.md#key-derivation).
+
+With a mnemonic: it never goes on the command line, where it would leak into the
 shell history and the process list. `--mnemonic ASK` asks for it on the
 terminal; `--mnemonic FILE` reads the words from a file that only you can read
 (`chmod 600`; the words may span lines). Put the file on an encrypted disk or
