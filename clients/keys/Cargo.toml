@@ -1,5 +1,5 @@
 [package]
-name = "solana-pq-key-registry-keygen"
+name = "solana-pq-key-registry-keys"
 description = "Off-chain derivation of post-quantum keys from a Solana wallet seed and construction of the PQ key registry Merkle tree"
 authors = { workspace = true }
 edition = { workspace = true }

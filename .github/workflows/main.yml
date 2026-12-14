@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 env:
-  RUST_PACKAGES: "['interface', 'program', 'clients-keygen', 'clients-cli-common', 'clients-keygen-cli', 'clients-cli']"
+  RUST_PACKAGES: "['interface', 'program', 'clients-keys', 'clients-cli-common', 'clients-keys-cli', 'clients-cli']"
   SBPF_PROGRAM_PACKAGES: "['program']"
 
 jobs:

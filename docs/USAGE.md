@@ -1,7 +1,7 @@
 # Usage guide
 
 How to register, update and close a wallet's PQ keys with
-`solana-pq-key-registry` and `solana-pq-keygen`. See the
+`solana-pq-key-registry` and `solana-pq-keys`. See the
 [README](../README.md) for an overview and [CLI.md](CLI.md) for every option.
 
 Registering takes two steps. In **Step 1** you pick the setup that matches
@@ -44,7 +44,7 @@ address.
 KEY_ARGS="--keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig"
 ```
 
-Check a key's files before you register it: `solana-pq-keygen verify --scheme
+Check a key's files before you register it: `solana-pq-keys verify --scheme
 0x0101 --public-key mldsa44.pk --signature mldsa44.sig` prints `ok` if the
 signature is a valid signature of the self-check message by that public key.
 
@@ -70,17 +70,17 @@ Add more keys with more `--keys` and `--import-key` entries. Then set
 
 ### 1b. You have no PQ keys: make them now
 
-`solana-pq-keygen new-key` makes a key pair from fresh randomness, outside any
+`solana-pq-keys new-key` makes a key pair from fresh randomness, outside any
 wallet, and writes its public key, its signature of the
 [self-check message](PROTOCOL.md#self-check) and its secret key. The keys are
 then imported, as in 1a, and the wallet is the one you already use.
 
 ```sh
-solana-pq-keygen new-key --scheme 0x0101 --out mldsa44   # mldsa44.pk, .sig, .sk
+solana-pq-keys new-key --scheme 0x0101 --out mldsa44   # mldsa44.pk, .sig, .sk
 KEY_ARGS="--keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig"
 ```
 
-`solana-pq-keygen schemes` lists the scheme IDs. Make one key per `--keys`
+`solana-pq-keys schemes` lists the scheme IDs. Make one key per `--keys`
 entry. The wallet's backup does not cover these keys: keep each `.sk` file,
 like the key file, where only you can read it, and back them up. Then set
 `WALLET_ARGS` like this:
@@ -163,7 +163,7 @@ solana-pq-key-registry close  $WALLET_ARGS $NET
 By default the tool stores no secret: every PQ key is derived from the wallet
 seed when needed. To keep the secrets of the derived keys on their own, for
 example to hand one to a signer that must not see the wallet seed, add
-`--secret-dir DIR` to `solana-pq-keygen root` or `self-check`, or to
+`--secret-dir DIR` to `solana-pq-keys root` or `self-check`, or to
 `solana-pq-key-registry register` or `update`. It writes
 one base64 file per derived key, `SCHEME-INDEX.seed`, to `DIR` (created
 owner-only; it must not exist yet). `--secret-format` picks what is in it:
@@ -179,7 +179,7 @@ owner-only; it must not exist yet). `--secret-format` picks what is in it:
   `secret-key` and `seed` files hold the same bytes.
 
 ```sh
-solana-pq-keygen root --mnemonic ASK --secret-dir ./pq-secrets --secret-format seed
+solana-pq-keys root --mnemonic ASK --secret-dir ./pq-secrets --secret-format seed
 ```
 
 Each file is a secret: whoever reads it can sign with that key, so keep the
@@ -214,7 +214,7 @@ A hardware wallet, a remote signer or a threshold (MPC) key does not give out
 its ed25519 seed, so the tool cannot derive PQ keys from it. Such a wallet is
 given by `--wallet-address` instead, and then:
 
-- **Every key is imported**: generated elsewhere, for example in an HSM or with `solana-pq-keygen new-key`.
+- **Every key is imported**: generated elsewhere, for example in an HSM or with `solana-pq-keys new-key`.
   `--import-key SCHEME_ID:KEY_INDEX:PUBLIC_KEY_FILE:SIGNATURE_FILE` (repeat
   it per key) takes the base64 public key and the key holder's signature of
   the self-check message, which the tool verifies. Imported keys can also be
@@ -240,7 +240,7 @@ given by `--wallet-address` instead, and then:
   [Offline signing](#offline-signing).
 
 [`examples/a-imported-keys.sh`](../examples/a-imported-keys.sh) runs setup 1a with an address-only wallet on
-a local validator, with `solana-pq-keygen new-key` standing in for the key holder and the
+a local validator, with `solana-pq-keys new-key` standing in for the key holder and the
 `wallet_sign` example for the wallet. `wallet_sign` is not part of the released tool.
 
 ## Offline signing
@@ -272,13 +272,13 @@ The tool refuses only the current one.
 ## Key sets and key files
 
 - `--keys` picks which keys to commit, as `scheme_id=count` in hex, e.g.
-  `--keys 0x0101=2,0x0201=2`. `solana-pq-keygen schemes` lists the
+  `--keys 0x0101=2,0x0201=2`. `solana-pq-keys schemes` lists the
   IDs. The default is `0x0101=1,0x0201=1,0x0301=1`. A non-default key set is
   needed to rebuild the root, so back it up.
 - `--key-file <path>` writes the wallet address, the key set, the root and
   every committed public key (no secrets). It is what a wallet needs after
   Q-day besides its seed. It lists every public key, so keep it private: the
-  keys are safest hidden until a spend needs one. `solana-pq-keygen check-key-file` and
+  keys are safest hidden until a spend needs one. `solana-pq-keys check-key-file` and
   `solana-pq-key-registry status --key-file` rebuild the root from it. The CLI never overwrites an
   existing file.
 

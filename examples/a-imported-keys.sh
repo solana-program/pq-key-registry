@@ -9,7 +9,7 @@
 # tool holds no secret of the wallet. Then it closes the registry the same way,
 # opening the lock with the passphrase alone.
 #
-# DEMO ONLY: `solana-pq-keygen new-key` stands in for the HSM that made the
+# DEMO ONLY: `solana-pq-keys new-key` stands in for the HSM that made the
 # PQ key, and the `wallet_sign` example for the hardware wallet (it is not
 # part of the released tool). The passphrase is a plain file; use seven
 # random words instead.

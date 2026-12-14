@@ -8,7 +8,7 @@ use {
     serde_json::{json, Value},
     solana_keypair::{write_keypair_file, Keypair},
     solana_pq_key_registry_interface::scheme::SchemeId,
-    solana_pq_key_registry_keygen::{
+    solana_pq_key_registry_keys::{
         backend::{RustCryptoBackend, SignatureBackend},
         tree::SELF_CHECK_MESSAGE,
     },
@@ -251,7 +251,7 @@ pub fn register(f: &Fixture, key_file: &Path, extra: &[&str]) -> Output {
 /// returns its nonce.
 pub fn registered(f: &Fixture) -> [u8; 16] {
     use solana_pq_key_registry_interface::state::{Registry, ACCOUNT_LEN};
-    use solana_pq_key_registry_keygen::derive::LockSecret;
+    use solana_pq_key_registry_keys::derive::LockSecret;
 
     let address = f.wallet.pubkey();
     let nonce = [5u8; 16];

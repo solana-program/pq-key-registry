@@ -9,7 +9,7 @@ use {
         merkle::Hash32,
         state::Registry,
     },
-    solana_pq_key_registry_keygen::derive::{new_lock_nonce, LockSecret, WalletSeed},
+    solana_pq_key_registry_keys::derive::{new_lock_nonce, LockSecret, WalletSeed},
     solana_pubkey::Pubkey,
     zeroize::Zeroizing,
 };

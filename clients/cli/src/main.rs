@@ -1,5 +1,5 @@
 //! `solana-pq-key-registry` command line tool: the on-chain commands. Key
-//! generation and the offline checks are in `solana-pq-keygen`, which never
+//! generation and the offline checks are in `solana-pq-keys`, which never
 //! talks to the network.
 
 mod verbose;
@@ -15,7 +15,7 @@ use {
         keys::KeyArgs, parse_root, read_key_file, wallet::WalletArgs,
     },
     solana_pq_key_registry_interface::{lock::LockNonce, merkle::Hash32},
-    solana_pq_key_registry_keygen::keyfile::{decode_base64, encode_base64},
+    solana_pq_key_registry_keys::keyfile::{decode_base64, encode_base64},
     solana_pubkey::Pubkey,
     std::{path::PathBuf, process::ExitCode},
 };
@@ -30,7 +30,7 @@ use crate::{
 #[command(
     version,
     about = "Post-quantum key registry: register, update, close and look up a wallet's root. \
-Key generation and offline checks are in `solana-pq-keygen`"
+Key generation and offline checks are in `solana-pq-keys`"
 )]
 struct Cli {
     /// Also print the wallet and registry addresses, the roots and the

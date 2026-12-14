@@ -4,7 +4,7 @@
 #   examples/b-new-keys.sh
 #
 # The tool makes the PQ keys now, from fresh randomness and outside the
-# wallet (`solana-pq-keygen new-key`), and commits them as imported keys. The
+# wallet (`solana-pq-keys new-key`), and commits them as imported keys. The
 # wallet is the one you already use: here a keypair file that the tool can
 # read, so the update lock comes from its seed. The wallet's backup does not
 # cover the new keys: keep their .sk files and the key file, where only you

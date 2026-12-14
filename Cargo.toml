@@ -2,8 +2,8 @@
 members = [
   "clients/cli",
   "clients/cli-common",
-  "clients/keygen",
-  "clients/keygen-cli",
+  "clients/keys",
+  "clients/keys-cli",
   "interface",
   "program",
   "program/tests/fixtures/cpi-caller",
@@ -40,7 +40,7 @@ consolidate-commits = false
 [workspace.dependencies]
 # Workspace crates
 solana-pq-key-registry-interface = { path = "interface", version = "0.1.0", default-features = false }
-solana-pq-key-registry-keygen = { path = "clients/keygen", version = "0.1.0" }
+solana-pq-key-registry-keys = { path = "clients/keys", version = "0.1.0" }
 solana-pq-key-registry-cli-common = { path = "clients/cli-common", version = "0.1.0" }
 
 # On-chain program

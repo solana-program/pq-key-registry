@@ -5,7 +5,7 @@ use {
     clap::{ArgGroup, Args},
     solana_derivation_path::DerivationPath,
     solana_keypair::{seed_derivable::keypair_from_seed_and_derivation_path, Keypair},
-    solana_pq_key_registry_keygen::derive::WalletSeed,
+    solana_pq_key_registry_keys::derive::WalletSeed,
     solana_pubkey::Pubkey,
     solana_signer::Signer,
     std::path::{Path, PathBuf},
@@ -123,7 +123,7 @@ impl WalletArgs {
 mod tests {
     use {
         super::*,
-        solana_pq_key_registry_keygen::{
+        solana_pq_key_registry_keys::{
             backend::RustCryptoBackend, keyfile::encode_base64, keyset::KeySet, tree,
         },
     };

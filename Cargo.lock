@@ -3997,7 +3997,7 @@ dependencies = [
  "solana-keypair",
  "solana-pq-key-registry-cli-common",
  "solana-pq-key-registry-interface",
- "solana-pq-key-registry-keygen",
+ "solana-pq-key-registry-keys",
  "solana-pubkey 4.4.0",
  "solana-rpc-client",
  "solana-rpc-client-api",
@@ -4019,7 +4019,7 @@ dependencies = [
  "solana-derivation-path",
  "solana-keypair",
  "solana-pq-key-registry-interface",
- "solana-pq-key-registry-keygen",
+ "solana-pq-key-registry-keys",
  "solana-pubkey 4.4.0",
  "solana-signer",
  "zeroize",
@@ -4044,7 +4044,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "solana-pq-key-registry-keygen"
+name = "solana-pq-key-registry-keys"
 version = "0.1.0"
 dependencies = [
  "aes",
@@ -4084,13 +4084,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "solana-pq-keygen"
+name = "solana-pq-keys"
 version = "0.1.0"
 dependencies = [
  "clap",
  "solana-pq-key-registry-cli-common",
  "solana-pq-key-registry-interface",
- "solana-pq-key-registry-keygen",
+ "solana-pq-key-registry-keys",
  "zeroize",
 ]
 

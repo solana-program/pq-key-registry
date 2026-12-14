@@ -4,7 +4,7 @@ use {
     crate::{import::ImportSpec, wallet::WalletArgs},
     clap::{Args, ValueEnum},
     solana_pq_key_registry_interface::scheme::SchemeId,
-    solana_pq_key_registry_keygen::{
+    solana_pq_key_registry_keys::{
         backend::{RustCryptoBackend, SignatureBackend},
         derive::WalletSeed,
         kat,
@@ -209,7 +209,7 @@ impl KeyArgs {
         // The key file is as sensitive as a wallet backup: owner-only.
         create_private(path, KeyFile::from_commitment(c).to_json().as_bytes()).map_err(|e| {
             format!(
-                "{}: {e}. Rebuild it with `solana-pq-keygen root --key-file`.",
+                "{}: {e}. Rebuild it with `solana-pq-keys root --key-file`.",
                 path.display()
             )
         })?;
@@ -230,7 +230,7 @@ pub fn create_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<(
 
 #[cfg(test)]
 mod tests {
-    use {super::*, clap::Parser, solana_pq_key_registry_keygen::keyfile::decode_base64};
+    use {super::*, clap::Parser, solana_pq_key_registry_keys::keyfile::decode_base64};
 
     #[derive(Parser)]
     struct Cli {

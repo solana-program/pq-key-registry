@@ -2,12 +2,12 @@
 //! for ML-DSA and SLH-DSA, and the key pairs and a signature of the round-3
 //! Falcon KAT files for FN-DSA-R3. Registered roots commit to keygen
 //! output, so a dependency upgrade that changes it must fail here. The
-//! vectors live in `clients/keygen/kat/` and are checked by [`kat::check`], which
+//! vectors live in `clients/keys/kat/` and are checked by [`kat::check`], which
 //! clients can also call at run time.
 
 use {
     solana_pq_key_registry_interface::scheme::SchemeId,
-    solana_pq_key_registry_keygen::{backend::RustCryptoBackend, kat},
+    solana_pq_key_registry_keys::{backend::RustCryptoBackend, kat},
 };
 
 #[test]

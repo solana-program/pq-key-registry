@@ -25,7 +25,7 @@ URL="http://127.0.0.1:${RPC_PORT}"
 PROGRAM_SO="$REPO/target/deploy/solana_pq_key_registry_program.so"
 PROGRAM_KEYPAIR="$REPO/target/deploy/solana_pq_key_registry_program-keypair.json"
 CLI="$REPO/target/release/solana-pq-key-registry"
-KEYGEN="$REPO/target/release/solana-pq-keygen"
+KEYGEN="$REPO/target/release/solana-pq-keys"
 EXAMPLES="$REPO/target/release/examples"
 TMP_ROOT="${TMPDIR:-/tmp}"
 WORK="$(mktemp -d "${TMP_ROOT%/}/pq-key-registry-example.XXXXXX")"
@@ -44,7 +44,7 @@ field() {
 run() {
     local arg
     printf '$'
-    for arg in "$@"; do arg="${arg//"$CLI"/solana-pq-key-registry}"; printf ' %q' "${arg//"$KEYGEN"/solana-pq-keygen}"; done
+    for arg in "$@"; do arg="${arg//"$CLI"/solana-pq-key-registry}"; printf ' %q' "${arg//"$KEYGEN"/solana-pq-keys}"; done
     printf '\n'
     "$@"
 }
@@ -100,7 +100,7 @@ fi
 if [[ -z "${SKIP_BUILD:-}" ]]; then
     step "Build the program and the CLI (a few minutes the first time)"
     run cargo build-sbf --manifest-path "$REPO/program/Cargo.toml"
-    run cargo build --release --manifest-path "$REPO/Cargo.toml" -p solana-pq-key-registry -p solana-pq-keygen --bins --examples
+    run cargo build --release --manifest-path "$REPO/Cargo.toml" -p solana-pq-key-registry -p solana-pq-keys --bins --examples
 fi
 PROGRAM_ID="$(solana-keygen pubkey "$PROGRAM_KEYPAIR")"
 

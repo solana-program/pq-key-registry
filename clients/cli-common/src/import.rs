@@ -2,7 +2,7 @@
 
 use {
     solana_pq_key_registry_interface::scheme::SchemeId,
-    solana_pq_key_registry_keygen::{keyfile::decode_base64, tree::ImportedKey},
+    solana_pq_key_registry_keys::{keyfile::decode_base64, tree::ImportedKey},
     std::{fs, path::PathBuf, str::FromStr},
 };
 

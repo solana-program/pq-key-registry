@@ -1,4 +1,4 @@
-//! `solana-pq-keygen` command line tool: key management that works offline,
+//! `solana-pq-keys` command line tool: key management that works offline,
 //! like `solana-keygen` next to `solana`. It derives and self-checks the keys
 //! of a wallet, prints their root, and can store their secrets. It has no
 //! network code: registering the root is `solana-pq-key-registry`.
@@ -12,7 +12,7 @@ use {
         secret::read_private_file,
     },
     solana_pq_key_registry_interface::{merkle::Hash32, scheme::SchemeId},
-    solana_pq_key_registry_keygen::{
+    solana_pq_key_registry_keys::{
         backend::{os_random, RustCryptoBackend, SignatureBackend},
         kat,
         keyfile::{decode_base64, encode_base64},
@@ -305,7 +305,7 @@ mod tests {
         // Another message gives another signature that verifies.
         fs::write(dir.join("m"), b"hello").unwrap();
         let other = sign(scheme, &file("sk"), Some(&dir.join("m"))).unwrap();
-        let other = solana_pq_key_registry_keygen::keyfile::decode_base64(&other).unwrap();
+        let other = solana_pq_key_registry_keys::keyfile::decode_base64(&other).unwrap();
         assert!(RustCryptoBackend.verify(scheme, &pk, b"hello", &other));
         fs::remove_dir_all(&dir).unwrap();
     }

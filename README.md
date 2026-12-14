@@ -84,11 +84,11 @@ clear: delete it when done). The first run builds for a few minutes. Set
 Two binaries, like `solana-keygen` and `solana`:
 
 ```sh
-cargo install --path clients/keygen-cli   # `solana-pq-keygen`: offline, no network code
+cargo install --path clients/keys-cli   # `solana-pq-keys`: offline, no network code
 cargo install --path clients/cli          # `solana-pq-key-registry`: talks to the cluster
 ```
 
-`solana-pq-keygen` derives, checks and stores keys. It is a small binary whose
+`solana-pq-keys` derives, checks and stores keys. It is a small binary whose
 dependency tree has no RPC or network crate, so it can run next to secrets and
 never reach the internet. `solana-pq-key-registry` registers and looks up roots
 on chain; it derives and self-checks the keys itself, so it takes the same
@@ -96,7 +96,7 @@ wallet and key options.
 
 | Binary | Command | Secret | What it does |
 |---|---|---|---|
-| `solana-pq-keygen` | `root` | yes | Self-checks every key and prints the root, offline. `--key-file` and `--secret-dir` write the public keys and the secrets. |
+| `solana-pq-keys` | `root` | yes | Self-checks every key and prints the root, offline. `--key-file` and `--secret-dir` write the public keys and the secrets. |
 | | `self-check --root <BASE64>` | yes | Self-checks every key and compares against a root, offline. |
 | | `check-key-file <PATH>` | no | Rebuilds the root from the keys in a key file, offline. |
 | | `kat` | no | Checks the signature backend against every known-answer vector. |
@@ -141,7 +141,7 @@ and do you want that to be the only backup?
 - **A.** You already have PQ keys: import them. With a wallet the tool cannot
   read (hardware wallet, remote signer, MPC), lock with a passphrase and sign
   elsewhere.
-- **B.** You have no PQ keys: `solana-pq-keygen new-key` makes them now,
+- **B.** You have no PQ keys: `solana-pq-keys new-key` makes them now,
   outside the wallet, and you import them. Back up their `.sk` files
   separately: the wallet's backup does not cover them. Works with any wallet.
 - **C.** A mnemonic you hold: everything derives from the wallet.
@@ -157,9 +157,9 @@ and [key sets and key files](docs/USAGE.md#key-sets-and-key-files).
 |---|---|---|
 | `solana-pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, key set encoding, Merkle and root hashing, the update lock, account layout, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
 | `solana-pq-key-registry-program` | [`program/`](program) | On-chain program (pinocchio): `Create`, `Update`, `Close`. |
-| `solana-pq-key-registry-keygen` | [`clients/keygen/`](clients/keygen) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
+| `solana-pq-key-registry-keys` | [`clients/keys/`](clients/keys) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
 | `solana-pq-key-registry-cli-common` | [`clients/cli-common/`](clients/cli-common) | Wallet, key set, key file and secret handling shared by both binaries. No network code. |
-| `solana-pq-keygen` | [`clients/keygen-cli/`](clients/keygen-cli) | The offline binary: derive, check and store keys, make new keys (`new-key`) and sign with them (`sign`). |
+| `solana-pq-keys` | [`clients/keys-cli/`](clients/keys-cli) | The offline binary: derive, check and store keys, make new keys (`new-key`) and sign with them (`sign`). |
 | `solana-pq-key-registry` | [`clients/cli/`](clients/cli) | The on-chain binary: `register`, `update`, `close`, `status`. |
 
 ```sh
@@ -179,12 +179,12 @@ examples/a-imported-keys.sh                          # end to end on a local val
   `doc` use the nightly pinned in `Cargo.toml`
   (`workspace.metadata.toolchains.nightly`), as in the other
   `solana-program` repositories: run them through `make`, for example
-  `make clippy-clients-keygen`.
+  `make clippy-clients-keys`.
 - The signature crates are pinned exactly (`=x.y.z`), because registered
   roots commit to their keygen output. Upgrading one, or replacing it, is
-  only allowed if [`clients/keygen/kat/`](clients/keygen/kat) still passes unchanged.
+  only allowed if [`clients/keys/kat/`](clients/keys/kat) still passes unchanged.
 - The pins only bind this repository's own builds, through `Cargo.lock`: a
-  crate that uses `solana-pq-key-registry-keygen` as a library resolves its own
+  crate that uses `solana-pq-key-registry-keys` as a library resolves its own
   dependencies. So the known answers ship inside the library, and
   `keygen::kat::check(backend, schemes)` checks them at run time. The CLI
   runs it before every self-check.

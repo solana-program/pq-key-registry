@@ -7,7 +7,7 @@
 //! Usage: cargo run --release -p solana-pq-key-registry --example wallet_sign -- KEYPAIR_FILE MESSAGE_BASE64
 
 use {
-    solana_keypair::read_keypair_file, solana_pq_key_registry_keygen::keyfile::decode_base64,
+    solana_keypair::read_keypair_file, solana_pq_key_registry_keys::keyfile::decode_base64,
     solana_signer::Signer, std::process::ExitCode,
 };
 
