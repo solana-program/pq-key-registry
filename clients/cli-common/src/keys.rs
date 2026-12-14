@@ -81,9 +81,10 @@ pub struct KeyArgs {
 
 impl KeyArgs {
     /// The only way this tool produces a root: derive and self-check every
-    /// key of the wallet of `seed`. Fails first if the key file to write
-    /// exists already, so that is found before anything is sent; the caller
-    /// writes it with [`Self::write_key_file`] once the root is in use.
+    /// key of the wallet of `seed`. Fails first if the key file or the secret
+    /// directory to write exists already, so that is found before anything is
+    /// sent; the caller writes them with [`Self::write_outputs`] once the root
+    /// is in use.
     pub fn checked_commitment(
         &self,
         address: &Pubkey,
@@ -92,10 +93,11 @@ impl KeyArgs {
         if let Some(path) = self.key_file.as_ref().filter(|p| p.exists()) {
             return Err(format!("{}: key file exists already", path.display()));
         }
-        for path in self.secret_files(&self.committed_names()?) {
-            if path.exists() {
-                return Err(format!("{}: secret file exists already", path.display()));
-            }
+        if let Some(dir) = self.secret_dir.as_ref().filter(|d| d.exists()) {
+            return Err(format!(
+                "{}: secret directory exists already",
+                dir.display()
+            ));
         }
         let schemes: Vec<SchemeId> = self.keys.entries().map(|(s, _)| s).collect();
         kat::check(&RustCryptoBackend, &schemes).map_err(|e| e.to_string())?;

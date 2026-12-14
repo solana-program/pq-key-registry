@@ -106,7 +106,7 @@ example to hand one to a signer that must not see the wallet seed, add
 `--secret-dir DIR` to `solana-pq-keygen root` or `self-check`, or to
 `solana-pq-key-registry register` or `update`. It writes
 one base64 file per derived key, `SCHEME-INDEX.seed`, to `DIR` (created
-owner-only, never overwriting). `--secret-format` picks what is in it:
+owner-only; it must not exist yet). `--secret-format` picks what is in it:
 
 - `seed` (the default): the 32 to 96 bytes (by scheme) that the scheme's deterministic key
   generation takes, the output of the HKDF step in
