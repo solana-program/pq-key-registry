@@ -480,6 +480,14 @@ and lock. `Close` reveals the current `unlock`.
   another device, already contains its unlock: a client must say so, and
   the unlock is as exposed as if it had been broadcast once the transaction
   is shown or stored anywhere others can read it.
+- Known limitation: the unlock is a bearer secret. The program stores only
+  `lock`, a hash of the unlock, so it cannot check that an unlock was made
+  for a particular `new_root` or `next_lock`. Anyone who reads an unlock from
+  a broadcast `Update` or `Close` and can sign as the wallet could reuse it
+  in a transaction of their own. That takes a forged ed25519 signature, so
+  the registry must not be used once ed25519 is suspected to be forgeable:
+  register and update while it is not, and stop sending `Update` and `Close`
+  as soon as forgery is plausible.
 - Cost: 48 bytes in the account and one SHA-256 per `Update` or `Close`. The
   chain verifies no PQ signature.
 
