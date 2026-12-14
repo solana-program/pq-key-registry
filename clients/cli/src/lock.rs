@@ -3,10 +3,7 @@
 use {
     crate::session::Session,
     clap::Args,
-    solana_pq_key_registry_cli_common::{
-        secret::{read_line_secret, PassphraseArg},
-        veprintln,
-    },
+    solana_pq_key_registry_cli_common::secret::{read_line_secret, PassphraseArg},
     solana_pq_key_registry_interface::{
         lock::{lock_of, LockNonce},
         merkle::Hash32,

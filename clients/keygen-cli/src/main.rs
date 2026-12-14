@@ -5,7 +5,7 @@
 
 use {
     clap::{Parser, Subcommand},
-    solana_pq_key_registry_cli_common::{keys::KeyArgs, parse_root, read_key_file, set_verbose},
+    solana_pq_key_registry_cli_common::{keys::KeyArgs, parse_root, read_key_file},
     solana_pq_key_registry_interface::{merkle::Hash32, scheme::SchemeId},
     solana_pq_key_registry_keygen::{backend::RustCryptoBackend, kat, keyfile::encode_base64},
     std::{path::PathBuf, process::ExitCode},
@@ -51,6 +51,7 @@ enum Command {
 }
 
 fn run(cli: Cli) -> Result<(), String> {
+    let verbose = cli.verbose;
     match cli.command {
         Command::Schemes => {
             for s in SchemeId::ALL {
@@ -70,13 +71,13 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Root(args) => {
             let (address, seed) = args.wallet.identity()?;
-            let c = args.checked_commitment(&address, seed.as_ref())?;
+            let c = args.checked_commitment(&address, seed.as_ref(), verbose)?;
             println!("{}", encode_base64(&c.root()));
             args.write_outputs(&c, seed.as_ref())
         }
         Command::SelfCheck { keys, root } => {
             let (address, seed) = keys.wallet.identity()?;
-            let c = keys.checked_commitment(&address, seed.as_ref())?;
+            let c = keys.checked_commitment(&address, seed.as_ref(), verbose)?;
             if c.root() != root {
                 return Err("rebuilt root does not match expected root".into());
             }
@@ -94,7 +95,6 @@ fn run(cli: Cli) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    set_verbose(cli.verbose);
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

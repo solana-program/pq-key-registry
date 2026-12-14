@@ -7,44 +7,10 @@
 //! command-line arguments, which leak into shell history and the process
 //! list: each is asked for on the terminal or read from a private file.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 pub mod import;
 pub mod keys;
 pub mod secret;
 pub mod wallet;
-
-/// Set by `--verbose`: progress and context lines are printed only then.
-static VERBOSE: AtomicBool = AtomicBool::new(false);
-
-/// Turns progress output on or off, for `--verbose`.
-pub fn set_verbose(on: bool) {
-    VERBOSE.store(on, Ordering::Relaxed);
-}
-
-pub fn is_verbose() -> bool {
-    VERBOSE.load(Ordering::Relaxed)
-}
-
-/// `println!` that prints only with `--verbose`.
-#[macro_export]
-macro_rules! vprintln {
-    ($($arg:tt)*) => {
-        if $crate::is_verbose() {
-            println!($($arg)*);
-        }
-    };
-}
-
-/// `eprintln!` that prints only with `--verbose`.
-#[macro_export]
-macro_rules! veprintln {
-    ($($arg:tt)*) => {
-        if $crate::is_verbose() {
-            eprintln!($($arg)*);
-        }
-    };
-}
 
 /// Reads a key file and verifies it.
 pub fn read_key_file(

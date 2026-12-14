@@ -3,7 +3,7 @@
 use {
     crate::chain::{Auth, Client, NetArgs, OfflineArgs, Sent, SignerArgs},
     solana_keypair::Keypair,
-    solana_pq_key_registry_cli_common::{keys::KeyArgs, vprintln, wallet::WalletArgs},
+    solana_pq_key_registry_cli_common::{keys::KeyArgs, wallet::WalletArgs},
     solana_pq_key_registry_interface::lock::LockNonce,
     solana_pq_key_registry_keygen::{derive::WalletSeed, keyfile::encode_base64, tree::Commitment},
     solana_pubkey::Pubkey,
