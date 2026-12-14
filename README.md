@@ -64,7 +64,7 @@ Program's `CreateAccountAllowPrefund`, which older validators reject.
 Three scripts in [`examples/`](examples), one per use case, each build the
 program and the CLI, start a local validator with the program deployed at the
 ID of `target/deploy/solana_pq_key_registry_program-keypair.json`, and run a
-close variant of the matching [recipe](docs/USAGE.md) end to end (they use
+close variant of the matching [setup](docs/USAGE.md) end to end (they use
 files instead of `ASK` prompts, a fee payer, and also close the registry):
 
 ```sh
@@ -116,7 +116,7 @@ the wallet and registry addresses, the roots and the self-check progress.
 
 ### Using it
 
-[docs/USAGE.md](docs/USAGE.md) has the recipes, one per setup, each with a
+[docs/USAGE.md](docs/USAGE.md) has the setups 1a, 1b and 1c, then one way to register, each setup with a
 runnable script in [`examples/`](examples). Pick one:
 
 ```text
@@ -204,7 +204,10 @@ examples/a-imported-keys.sh                          # end to end on a local val
   This is a convenience: `ASK` and `FILE` already keep secrets out of argv.
 - Encrypt the secret files that `--secret-dir` writes, with a passphrase like
   an ssh key's. Today they are plaintext base64 and rely on owner-only
-  permissions, so a stray copy or backup of one leaks that key.
+  permissions, so a stray copy or backup of one leaks that key. Until then,
+  encrypt them yourself, for example with [age](https://age-encryption.org)
+  (`age -p -o <SCHEME>-<INDEX>.sk.age <SCHEME>-<INDEX>.sk`, then delete the plaintext) or
+  `gpg --symmetric <SCHEME>-<INDEX>.sk`.
 - Signing through a hardware wallet directly (for example `usb://ledger`) and
   durable nonces, so the offline signature does not race the blockhash.
 

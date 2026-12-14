@@ -4,58 +4,67 @@ How to register, update and close a wallet's PQ keys with
 `solana-pq-key-registry` and `solana-pq-keygen`. See the
 [README](../README.md) for an overview and [CLI.md](CLI.md) for every option.
 
-Pick the setup that matches what you have, recipes A, B and C below. Each has
-a script in [`examples/`](../examples) that runs it on a local validator
-([`a-imported-keys.sh`](../examples/a-imported-keys.sh),
+Registering takes two steps. In **Step 1** you pick the setup that matches
+what you have: 1a, 1b or 1c below. In **Step 2** you register (2a, or 2b if the wallet signs elsewhere), the same way
+for all three. Each setup has a script in [`examples/`](../examples) that runs
+it on a local validator ([`a-imported-keys.sh`](../examples/a-imported-keys.sh),
 [`b-keypair-file.sh`](../examples/b-keypair-file.sh),
 [`c-mnemonic.sh`](../examples/c-mnemonic.sh)); see the
 [Quickstart](../README.md#quickstart).
 
-All three recipes assume the program is deployed at `<PROGRAM_ID>` (until a
-real ID is set, `--program-id` is required) and use devnet; replace
+All of it assumes the program is deployed at `<PROGRAM_ID>` (until a
+real ID is set, `--program-id` is required) and uses devnet; replace
 `-u devnet` for another cluster.
 
 ```sh
 NET="-u devnet --program-id <PROGRAM_ID>"
 ```
 
-The scripts of `examples/` run close variants of these recipes: they read
+The scripts of `examples/` run close variants of these steps: they read
 secrets from files instead of prompting, use a fee payer, and also close the
-registry. Every recipe writes a key file. Back it up with the wallet backup: it lists
+registry. Every registration writes a key file. Back it up with the wallet backup: it lists
 the key set and every public key, and `status --key-file` checks it against
 the chain at any time.
 
-## A. You already have PQ keys, and the tool cannot read your wallet seed
+## Step 1. Pick your setup
 
-For PQ keys generated elsewhere (for example in an HSM) and a wallet that is
-only an address to this tool (hardware wallet, remote signer, MPC). The keys are
-imported and the update lock comes from a passphrase, so the tool holds no
-secret of yours. Needs, per key, the base64 public key in a file and the key
-holder's base64 signature of the
-[self-check message](PROTOCOL.md#self-check) in another file.
+Each setup sets two shell variables for Step 2: `WALLET_ARGS` says which wallet
+signs, `KEY_ARGS` says where the PQ keys and the update lock come from.
+
+### 1a. You already have PQ keys, for example from an HSM
+
+The keys are imported, not derived. Needs, per key, the base64 public key in a
+file and the key holder's base64 signature of the
+[self-check message](PROTOCOL.md#self-check) in another file. Importing says
+nothing about the wallet: it can be a keypair file or a mnemonic that the tool
+reads (as in 1b and 1c, where imported keys mix with derived ones), or only an
+address.
 
 ```sh
-WALLET=<your wallet address>
-# Step 1: build and sign what can be signed here, send nothing. Prints
-# BLOCKHASH, the message to sign and the NONCE of the new lock.
-solana-pq-key-registry register --wallet-address $WALLET $NET \
-    --keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig \
-    --lock-passphrase ASK --key-file keys.json --sign-only
-# Step 2: sign the printed message with the wallet (base58 signature) ...
-# Step 3: within 30 seconds, the same command with the printed values.
-solana-pq-key-registry register --wallet-address $WALLET $NET \
-    --keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig \
-    --lock-passphrase ASK --key-file keys.json \
-    --blockhash <BLOCKHASH> --lock-nonce <NONCE> --signer $WALLET=<SIGNATURE>
+KEY_ARGS="--keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig"
 ```
 
-`--fee-payer <file>` pays the fees if the wallet holds no SOL. Choose the
-passphrase with real entropy and keep it: with the on-chain nonce it is all
-that opens the lock for `update` and `close` (see
-[Wallets without a readable seed](#wallets-without-a-readable-seed)).
-Add more keys with more `--keys` and `--import-key` entries.
+Add more keys with more `--keys` and `--import-key` entries. Then set
+`WALLET_ARGS` like this:
 
-## B. You have no PQ keys and no way to read a wallet seed, or would rather not use it
+- **A wallet the tool can read:** as in 1b or 1c. The wallet signs here and
+  the update lock comes from its seed, unless you add `--lock-passphrase ASK`.
+- **A wallet that is only an address** (hardware wallet, remote signer, MPC):
+  the tool cannot read its seed, so every key must be imported, the update
+  lock must come from a passphrase, and the wallet signs elsewhere, see
+  [Offline signing](#offline-signing).
+
+  ```sh
+  WALLET=<your wallet address>
+  WALLET_ARGS="--wallet-address $WALLET"
+  KEY_ARGS="$KEY_ARGS --lock-passphrase ASK"
+  ```
+
+  Choose the passphrase with real entropy and keep it: with the on-chain
+  nonce it is all that opens the lock for `update` and `close` (see
+  [Wallets without a readable seed](#wallets-without-a-readable-seed)).
+
+### 1b. You have no PQ keys and no way to read a wallet seed, or would rather not use it
 
 Use a keypair file made for this purpose. The tool derives the PQ keys and the
 update lock from it, and nothing leaves your machine, but the file is the
@@ -65,16 +74,16 @@ and back both up.
 
 ```sh
 solana-keygen new --outfile registry-wallet.json   # the address is the wallet
-solana-pq-key-registry register --keypair registry-wallet.json $NET --key-file keys.json
-solana-pq-key-registry status $NET --key-file keys.json
+WALLET_ARGS="--keypair registry-wallet.json"
+KEY_ARGS=""
 ```
 
-To lock updates with a passphrase instead of the file, add
-`--lock-passphrase ASK` to `register`, and to `update` and `close`. (The tool
-does not encrypt the keypair file itself: use an encrypted disk or
+To lock updates with a passphrase instead of the file, set
+`KEY_ARGS="--lock-passphrase ASK"`, and pass the same to `update` and `close`.
+(The tool does not encrypt the keypair file itself: use an encrypted disk or
 a secret store for it.)
 
-## C. Your wallet's seed is at hand (a mnemonic you hold, a hardware wallet's recovery phrase)
+### 1c. Your wallet's seed is at hand (a mnemonic you hold)
 
 Everything derives from the wallet, so the wallet backup is the only backup.
 The mnemonic never goes on the command line, where it would leak into the
@@ -84,19 +93,56 @@ terminal; `--mnemonic FILE` reads the words from a file that only you can read
 in a secret store, and delete it when done.
 
 ```sh
-solana-pq-key-registry register --mnemonic ASK $NET --key-file keys.json
-solana-pq-key-registry status   $NET --key-file keys.json
-solana-pq-key-registry update   --mnemonic ASK $NET --keys 0x0101=2,0x0201=2 --key-file keys-2.json
-solana-pq-key-registry close    --mnemonic ASK $NET
-# or, without prompts:
-solana-pq-key-registry register --mnemonic ./wallet.mnemonic $NET --key-file keys.json
+WALLET_ARGS="--mnemonic ASK"      # or --mnemonic ./wallet.mnemonic, without prompts
+KEY_ARGS=""
 ```
 
 If the wallet has a BIP39 passphrase (the "25th word"), add
-`--bip39-passphrase ASK|FILE` (the first line of the file). Add
-`--account-index N` for another account of the same mnemonic. The
-wallet's secrets stay with the wallet, so a hardware wallet needs nothing
-more than its recovery phrase here.
+`--bip39-passphrase ASK|FILE` (the first line of the file) to `WALLET_ARGS`. Add
+`--account-index N` for another account of the same mnemonic.
+
+Do not type a hardware wallet's recovery phrase here: that exposes the seed
+the device exists to protect. Use 1a with `--wallet-address` instead.
+
+## Step 2. Register
+
+With the variables of your setup from Step 1.
+
+### 2a. The wallet signs on this machine
+
+```sh
+solana-pq-key-registry register $WALLET_ARGS $NET $KEY_ARGS --key-file keys.json
+solana-pq-key-registry status $NET --key-file keys.json
+```
+
+`--fee-payer <file>` pays the fees and the deposit if the wallet holds no SOL.
+
+### 2b. The wallet signs elsewhere
+
+If the wallet's signer is not on this machine, which is always the case with
+`--wallet-address`, run `register` twice around the wallet's signature. This
+works for any setup, and `update` and `close` work the same way, see
+[Offline signing](#offline-signing):
+
+```sh
+# First run: build and sign what can be signed here, send nothing. Prints
+# BLOCKHASH, the message to sign and the NONCE of the new lock.
+solana-pq-key-registry register $WALLET_ARGS $NET $KEY_ARGS --key-file keys.json --sign-only
+# Sign the printed message with the wallet (base58 signature), then, within
+# 30 seconds, run the command again with the printed values.
+solana-pq-key-registry register $WALLET_ARGS $NET $KEY_ARGS --key-file keys.json \
+    --blockhash <BLOCKHASH> --lock-nonce <NONCE> --signer $WALLET=<SIGNATURE>
+```
+
+### After registering
+
+`update` and `close` take the same `$WALLET_ARGS` (and the same
+lock option, if you set one). For example, in 1c:
+
+```sh
+solana-pq-key-registry update $WALLET_ARGS $NET --keys 0x0101=2,0x0201=2 --key-file keys-2.json
+solana-pq-key-registry close  $WALLET_ARGS $NET
+```
 
 ## Storing the secret keys
 
@@ -140,9 +186,13 @@ every address has its own tree.
 - `--fee-payer <file>` pays the fees and the deposit, so the wallet itself
   needs no SOL.
 
-`update` and `close` reveal the secret of the current update lock. If such a
-transaction does not land, run `update` again (the same keys are fine) until
-a new lock is confirmed.
+`update` and `close` reveal the secret of the current update lock. That only
+matters if an attacker can forge the wallet's signature, for example because
+its secret key is compromised or ed25519 is broken: the lock is a second
+factor on top of the wallet's signature, and once its secret is public the
+wallet's signature alone can change the registry. If such a transaction does
+not land, run `update` again (the same keys are fine) until a new lock is
+confirmed.
 
 ## Wallets without a readable seed
 
@@ -172,28 +222,38 @@ given by `--wallet-address` instead, and then:
   --new-lock-passphrase ASK|FILE` changes it, and also moves a seed-derived lock to a
   passphrase. A lock is never taken as given, so there is no way to register
   one derived elsewhere.
-- **The wallet signs elsewhere**, with the two-step flow of the Solana CLI.
-  Run `register`, `update` or `close` with `--sign-only`: it signs what it can,
-  sends nothing, and prints the blockhash, the message to sign and, for
-  `register` and `update`, the nonce of the new lock (one `label: value` line each,
-  for scripts). Sign the message with
-  the wallet, then within 30 seconds (the blockhash expires after 150 slots, about 30
-  seconds at 200 ms per slot)
-  run the same command again, without `--sign-only` and with `--blockhash`,
-  `--lock-nonce` (`register` and `update` only) and
-  `--signer ADDRESS=SIGNATURE` (the signature in base58),
-  which rebuilds the same transaction and sends it. No key file is written
-  until the transaction is confirmed.
-  The 30 seconds include the second run's passphrase prompt (twice, for a
-  new lock) and the wallet's confirmation, so use a passphrase file there,
-  or be ready. `--lock-nonce` is only for the nonce that the `--sign-only`
-  run just printed: never pass one that an earlier transaction used, because
-  the unlock of every used nonce is public and a lock built on it is open.
-  The tool refuses only the current one.
+- **The wallet signs elsewhere**, with the two-step flow of
+  [Offline signing](#offline-signing).
 
-[`examples/a-imported-keys.sh`](../examples/a-imported-keys.sh) runs recipe A on a
-local validator, with the `holder_key` and `wallet_sign` examples standing in
+[`examples/a-imported-keys.sh`](../examples/a-imported-keys.sh) runs setup 1a with an address-only wallet on
+a local validator, with the `holder_key` and `wallet_sign` examples standing in
 for the key holder and the wallet. They are not part of the released tool.
+
+## Offline signing
+
+Use it when the wallet's signer is not on this machine, for example a hardware
+wallet or a remote signer, whatever the setup. It is only about who signs the
+transaction. Importing PQ keys does not need it: the registry receives the
+root, which holds nothing temporary such as a blockhash, and a wallet the tool
+can read (`--keypair`, `--mnemonic`) signs directly.
+
+Run `register`, `update` or `close` with `--sign-only`: it signs what it can,
+sends nothing, and prints the blockhash, the message to sign and, for
+`register` and `update`, the nonce of the new lock (one `label: value` line each,
+for scripts). Sign the message with
+the wallet, then within 30 seconds (the blockhash expires after 150 slots, about 30
+seconds at 200 ms per slot)
+run the same command again, without `--sign-only` and with `--blockhash`,
+`--lock-nonce` (`register` and `update` only) and
+`--signer ADDRESS=SIGNATURE` (the signature in base58),
+which rebuilds the same transaction and sends it. No key file is written
+until the transaction is confirmed.
+The 30 seconds include the second run's passphrase prompt (twice, for a
+new lock) and the wallet's confirmation, so use a passphrase file there,
+or be ready. `--lock-nonce` is only for the nonce that the `--sign-only`
+run just printed: never pass one that an earlier transaction used, because
+the unlock of every used nonce is public and a lock built on it is open.
+The tool refuses only the current one.
 
 ## Key sets and key files
 
