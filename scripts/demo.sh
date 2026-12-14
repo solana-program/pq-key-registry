@@ -33,8 +33,8 @@
 #   RPC_PORT   validator RPC port (default 8899)
 #   KEEP=1     leave the validator running after the demo
 #
-# DEMO ONLY: the mnemonic below is a public BIP39 test vector. Never put a
-# real wallet's mnemonic on the command line (see the README warning).
+# DEMO ONLY: the mnemonic below is a public BIP39 test vector, written to a
+# private file for `--mnemonic`. For a real wallet use `--mnemonic ASK`.
 
 set -euo pipefail
 
@@ -53,7 +53,7 @@ WORK="$(mktemp -d "${TMP_ROOT%/}/pq-key-registry-demo.XXXXXX")"
 VALIDATOR_PID=""
 
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
-run() { printf '$ %s\n' "$*" | sed "s|$CLI|solana-pq-key-registry|; s|$MNEMONIC|<test mnemonic>|"; "$@"; }
+run() { printf '$ %s\n' "$*" | sed "s|$CLI|solana-pq-key-registry|"; "$@"; }
 
 cleanup() {
     if [[ -n "$VALIDATOR_PID" && -z "${KEEP:-}" ]]; then
@@ -105,7 +105,9 @@ solana-keygen new --no-bip39-passphrase --silent --force -o payer.json >/dev/nul
 run solana -u "$URL" airdrop 2 "$(solana-keygen pubkey payer.json)"
 
 NET=(-u "$URL" --program-id "$PROGRAM_ID")
-SIGN=(--mnemonic "$MNEMONIC" --fee-payer payer.json)
+umask 077
+printf '%s\n' "$MNEMONIC" > mnemonic.txt
+SIGN=(--mnemonic mnemonic.txt --fee-payer payer.json)
 
 # ── Lifecycle 1/3: Create ────────────────────────────────────────────────
 # Off-chain, the CLI derives the default key set (ML-DSA-44, FN-DSA-R3-512,
@@ -180,9 +182,9 @@ SIGNATURE="$("$EXAMPLES/wallet_sign" hw-wallet.json "$MESSAGE")"
 run "$CLI" "${HW_REGISTER[@]}" --blockhash "$BLOCKHASH" --lock-nonce "$LOCK_NONCE" --signer "$HW=$SIGNATURE"
 
 # Nothing is written until the transaction is confirmed. `root` rebuilds the
-# key file from the same keys, and `status` compares it with the chain.
+# key file from the same keys (an offline command, so in `solana-pq-keygen`), and `status` compares it with the chain.
 step "[Imported keys, passphrase lock] Write the key file and check it against the chain"
-run "$CLI" root "${HW_KEYS[@]}" --key-file keys-hw.json
+run "$KEYGEN" root "${HW_KEYS[@]}" --key-file keys-hw.json
 run "$CLI" status "${NET[@]}" --key-file keys-hw.json
 
 step "Done"
