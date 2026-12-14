@@ -28,7 +28,7 @@ section() {
     echo
     echo "## solana-pq-keygen"
     section solana-pq-keygen
-    for cmd in schemes kat root self-check check-key-file; do section solana-pq-keygen "$cmd"; done
+    for cmd in schemes kat root self-check check-key-file new-key sign verify; do section solana-pq-keygen "$cmd"; done
     echo
     echo "## solana-pq-key-registry"
     section solana-pq-key-registry

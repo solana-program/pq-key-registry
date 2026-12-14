@@ -68,8 +68,8 @@ close variant of the matching [setup](docs/USAGE.md) end to end (they use
 files instead of `ASK` prompts, a fee payer, and also close the registry):
 
 ```sh
-examples/a-imported-keys.sh   # your own PQ keys, wallet seed unreadable
-examples/b-keypair-file.sh    # a dedicated keypair file
+examples/a-imported-keys.sh   # PQ keys made elsewhere, wallet seed unreadable
+examples/b-new-keys.sh        # no PQ keys: make them now, keep your wallet
 examples/c-mnemonic.sh        # a mnemonic you hold: register, update, close
 ```
 
@@ -119,31 +119,31 @@ the wallet and registry addresses, the roots and the self-check progress.
 [docs/USAGE.md](docs/USAGE.md) has the setups 1a, 1b and 1c, then one way to register, each setup with a
 runnable script in [`examples/`](examples). Pick one:
 
+Your wallet address stays the same in all three.
+
 ```text
-Does the tool have to avoid your wallet's seed
-(hardware wallet, remote signer, MPC), or do you
-already have PQ keys made elsewhere (e.g. an HSM)?
+Do you already have PQ keys, made elsewhere (e.g. an HSM)?
         |
         +-- yes --> A. Imported keys   (examples/a-imported-keys.sh)
         |
         no
         |
-Do you have the wallet's mnemonic and want it to be
-the only backup?
+Can the tool read your wallet's seed (a mnemonic you hold),
+and do you want that to be the only backup?
         |
         +-- yes --> C. Mnemonic        (examples/c-mnemonic.sh)
         |
         no
         |
-        +---------> B. Keypair file    (examples/b-keypair-file.sh)
-                     (a new file made for the registry)
+        +---------> B. New keys        (examples/b-new-keys.sh)
 ```
 
-- **A.** You already have PQ keys, and the tool cannot read your wallet seed
-  (hardware wallet, remote signer, MPC): import them, lock with a passphrase,
-  sign elsewhere.
-- **B.** A keypair file made for the registry: the tool derives everything
-  from it.
+- **A.** You already have PQ keys: import them. With a wallet the tool cannot
+  read (hardware wallet, remote signer, MPC), lock with a passphrase and sign
+  elsewhere.
+- **B.** You have no PQ keys: `solana-pq-keygen new-key` makes them now,
+  outside the wallet, and you import them. Back up their `.sk` files
+  separately: the wallet's backup does not cover them. Works with any wallet.
 - **C.** A mnemonic you hold: everything derives from the wallet.
 
 It also covers [which wallet signs](docs/USAGE.md#which-wallet-signs),
@@ -159,7 +159,7 @@ and [key sets and key files](docs/USAGE.md#key-sets-and-key-files).
 | `solana-pq-key-registry-program` | [`program/`](program) | On-chain program (pinocchio): `Create`, `Update`, `Close`. |
 | `solana-pq-key-registry-keygen` | [`clients/keygen/`](clients/keygen) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
 | `solana-pq-key-registry-cli-common` | [`clients/cli-common/`](clients/cli-common) | Wallet, key set, key file and secret handling shared by both binaries. No network code. |
-| `solana-pq-keygen` | [`clients/keygen-cli/`](clients/keygen-cli) | The offline binary: derive, check and store keys. |
+| `solana-pq-keygen` | [`clients/keygen-cli/`](clients/keygen-cli) | The offline binary: derive, check and store keys, make new keys (`new-key`) and sign with them (`sign`). |
 | `solana-pq-key-registry` | [`clients/cli/`](clients/cli) | The on-chain binary: `register`, `update`, `close`, `status`. |
 
 ```sh
@@ -168,7 +168,7 @@ cargo build-sbf --manifest-path program/tests/fixtures/cpi-caller/Cargo.toml
 cargo test --workspace --release                     # includes the known-answer tests
 cargo test -p solana-pq-key-registry --release       # CLI end to end, against a mock RPC
 examples/a-imported-keys.sh                          # end to end on a local validator
-# (also b-keypair-file.sh and c-mnemonic.sh; CI runs all three)
+# (also b-new-keys.sh and c-mnemonic.sh; CI runs all three)
 ```
 
 - `rust-toolchain.toml` pins rustc 1.98.1, which the program tests' harness

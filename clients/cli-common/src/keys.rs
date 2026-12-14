@@ -220,7 +220,7 @@ impl KeyArgs {
 
 /// Creates `path` readable by its owner only and writes `bytes`. Never
 /// overwrites.
-fn create_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn create_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

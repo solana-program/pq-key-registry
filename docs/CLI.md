@@ -20,6 +20,9 @@ Commands:
   root            Self-check every key and print the resulting root. With `--key-file`, also write the public keys; with `--secret-dir`, the secrets
   self-check      Self-check every key and compare against an expected root
   check-key-file  Check a key file offline: rebuild the root from its keys. Needs no secret
+  new-key         Make a key pair from fresh randomness, outside any wallet, to commit with `--import-key`. Writes `PREFIX.pk` (public key), `PREFIX.sig` (its signature of the self-check message) and `PREFIX.sk` (the secret key), in base64. The wallet's backup does not cover it: keep `PREFIX.sk`
+  sign            Sign a message with a secret key made by `new-key`, and print the signature in base64
+  verify          Check a signature against a public key, offline: the self-check signature that `--import-key` needs, or a signature of a file. Prints `ok`, or fails
   help            Print this message or the help of the given subcommand(s)
 
 Options:
@@ -182,6 +185,52 @@ Arguments:
 Options:
   -v, --verbose  Also print the progress of the self-check
   -h, --help     Print help
+```
+
+### new-key
+
+```text
+Make a key pair from fresh randomness, outside any wallet, to commit with `--import-key`. Writes `PREFIX.pk` (public key), `PREFIX.sig` (its signature of the self-check message) and `PREFIX.sk` (the secret key), in base64. The wallet's backup does not cover it: keep `PREFIX.sk`
+
+Usage: solana-pq-keygen new-key [OPTIONS] --scheme <SCHEME> --out <OUT>
+
+Options:
+      --scheme <SCHEME>  Signature scheme ID in hex, see `schemes`
+  -v, --verbose          Also print the progress of the self-check
+      --out <OUT>        Path prefix of the three files. Never overwrites
+  -h, --help             Print help
+```
+
+### sign
+
+```text
+Sign a message with a secret key made by `new-key`, and print the signature in base64
+
+Usage: solana-pq-keygen sign [OPTIONS] --scheme <SCHEME> --secret-key <SECRET_KEY>
+
+Options:
+      --scheme <SCHEME>          Signature scheme ID in hex, see `schemes`
+  -v, --verbose                  Also print the progress of the self-check
+      --secret-key <SECRET_KEY>  File with the base64 secret key
+      --message <MESSAGE>        File with the message to sign, as raw bytes
+      --self-check               Sign the self-check message instead of a file
+  -h, --help                     Print help
+```
+
+### verify
+
+```text
+Check a signature against a public key, offline: the self-check signature that `--import-key` needs, or a signature of a file. Prints `ok`, or fails
+
+Usage: solana-pq-keygen verify [OPTIONS] --scheme <SCHEME> --public-key <PUBLIC_KEY> --signature <SIGNATURE>
+
+Options:
+      --scheme <SCHEME>          Signature scheme ID in hex, see `schemes`
+  -v, --verbose                  Also print the progress of the self-check
+      --public-key <PUBLIC_KEY>  File with the base64 public key
+      --signature <SIGNATURE>    File with the base64 signature
+      --message <MESSAGE>        File with the signed message, as raw bytes. Default: the self-check message
+  -h, --help                     Print help
 ```
 
 ## solana-pq-key-registry

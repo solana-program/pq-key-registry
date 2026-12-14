@@ -71,7 +71,7 @@ test-clients-cli:
 example-%:
 	examples/$*.sh $(ARGS)
 
-examples: example-a-imported-keys example-b-keypair-file example-c-mnemonic
+examples: example-a-imported-keys example-b-new-keys example-c-mnemonic
 
 # Fails if docs/CLI.md is not what scripts/gen-cli-docs.sh generates.
 check-cli-docs:

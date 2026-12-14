@@ -4091,6 +4091,7 @@ dependencies = [
  "solana-pq-key-registry-cli-common",
  "solana-pq-key-registry-interface",
  "solana-pq-key-registry-keygen",
+ "zeroize",
 ]
 
 [[package]]

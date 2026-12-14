@@ -14,6 +14,7 @@ clap = { workspace = true }
 solana-pq-key-registry-cli-common = { workspace = true }
 solana-pq-key-registry-interface = { workspace = true, features = ["std"] }
 solana-pq-key-registry-keygen = { workspace = true }
+zeroize = { workspace = true }
 
 [lints]
 workspace = true

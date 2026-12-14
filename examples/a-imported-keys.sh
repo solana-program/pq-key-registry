@@ -9,9 +9,10 @@
 # tool holds no secret of the wallet. Then it closes the registry the same way,
 # opening the lock with the passphrase alone.
 #
-# DEMO ONLY: `holder_key` stands in for the HSM that made the PQ key, and
-# `wallet_sign` for the hardware wallet. Neither is part of the released
-# tool. The passphrase is a plain file; use seven random words instead.
+# DEMO ONLY: `solana-pq-keygen new-key` stands in for the HSM that made the
+# PQ key, and the `wallet_sign` example for the hardware wallet (it is not
+# part of the released tool). The passphrase is a plain file; use seven
+# random words instead.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -22,7 +23,7 @@ WALLET="$(solana-keygen pubkey wallet.json)"
 fund payer.json
 
 step "The key holder makes an ML-DSA-44 key: mldsa44.pk, mldsa44.sig (and the secret, mldsa44.sk)"
-run "$EXAMPLES/holder_key" 0x0101 mldsa44
+run "$KEYGEN" new-key --scheme 0x0101 --out mldsa44
 demo_passphrase passphrase.txt
 
 REGISTER=(register --wallet-address "$WALLET" "${NET[@]}" --fee-payer payer.json

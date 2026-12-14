@@ -8,7 +8,7 @@ Registering takes two steps. In **Step 1** you pick the setup that matches
 what you have: 1a, 1b or 1c below. In **Step 2** you register (2a, or 2b if the wallet signs elsewhere), the same way
 for all three. Each setup has a script in [`examples/`](../examples) that runs
 it on a local validator ([`a-imported-keys.sh`](../examples/a-imported-keys.sh),
-[`b-keypair-file.sh`](../examples/b-keypair-file.sh),
+[`b-new-keys.sh`](../examples/b-new-keys.sh),
 [`c-mnemonic.sh`](../examples/c-mnemonic.sh)); see the
 [Quickstart](../README.md#quickstart).
 
@@ -44,6 +44,10 @@ address.
 KEY_ARGS="--keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig"
 ```
 
+Check a key's files before you register it: `solana-pq-keygen verify --scheme
+0x0101 --public-key mldsa44.pk --signature mldsa44.sig` prints `ok` if the
+signature is a valid signature of the self-check message by that public key.
+
 Add more keys with more `--keys` and `--import-key` entries. Then set
 `WALLET_ARGS` like this:
 
@@ -64,24 +68,34 @@ Add more keys with more `--keys` and `--import-key` entries. Then set
   nonce it is all that opens the lock for `update` and `close` (see
   [Wallets without a readable seed](#wallets-without-a-readable-seed)).
 
-### 1b. You have no PQ keys and no way to read a wallet seed, or would rather not use it
+### 1b. You have no PQ keys: make them now
 
-Use a keypair file made for this purpose. The tool derives the PQ keys and the
-update lock from it, and nothing leaves your machine, but the file is the
-only secret: whoever has it controls the registration, and if you lose it
-you lose the keys. Keep it, like the key file, where only you can read it,
-and back both up.
+`solana-pq-keygen new-key` makes a key pair from fresh randomness, outside any
+wallet, and writes its public key, its signature of the
+[self-check message](PROTOCOL.md#self-check) and its secret key. The keys are
+then imported, as in 1a, and the wallet is the one you already use.
 
 ```sh
-solana-keygen new --outfile registry-wallet.json   # the address is the wallet
-WALLET_ARGS="--keypair registry-wallet.json"
-KEY_ARGS=""
+solana-pq-keygen new-key --scheme 0x0101 --out mldsa44   # mldsa44.pk, .sig, .sk
+KEY_ARGS="--keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig"
 ```
 
-To lock updates with a passphrase instead of the file, set
-`KEY_ARGS="--lock-passphrase ASK"`, and pass the same to `update` and `close`.
-(The tool does not encrypt the keypair file itself: use an encrypted disk or
-a secret store for it.)
+`solana-pq-keygen schemes` lists the scheme IDs. Make one key per `--keys`
+entry. The wallet's backup does not cover these keys: keep each `.sk` file,
+like the key file, where only you can read it, and back them up. Then set
+`WALLET_ARGS` like this:
+
+- **A wallet the tool can read** (a keypair file or a mnemonic, as in 1c):
+  the wallet signs here and the update lock comes from its seed, unless you
+  add `--lock-passphrase ASK`.
+
+  ```sh
+  WALLET_ARGS="--keypair ~/.config/solana/id.json"   # or --mnemonic ASK
+  ```
+
+- **A wallet that is only an address** (hardware wallet, remote signer, MPC):
+  as in 1a: the update lock comes from a passphrase and the wallet signs
+  elsewhere, see [Offline signing](#offline-signing).
 
 ### 1c. Your wallet's seed is at hand (a mnemonic you hold)
 
@@ -200,7 +214,7 @@ A hardware wallet, a remote signer or a threshold (MPC) key does not give out
 its ed25519 seed, so the tool cannot derive PQ keys from it. Such a wallet is
 given by `--wallet-address` instead, and then:
 
-- **Every key is imported**: generated elsewhere, for example in an HSM.
+- **Every key is imported**: generated elsewhere, for example in an HSM or with `solana-pq-keygen new-key`.
   `--import-key SCHEME_ID:KEY_INDEX:PUBLIC_KEY_FILE:SIGNATURE_FILE` (repeat
   it per key) takes the base64 public key and the key holder's signature of
   the self-check message, which the tool verifies. Imported keys can also be
@@ -226,8 +240,8 @@ given by `--wallet-address` instead, and then:
   [Offline signing](#offline-signing).
 
 [`examples/a-imported-keys.sh`](../examples/a-imported-keys.sh) runs setup 1a with an address-only wallet on
-a local validator, with the `holder_key` and `wallet_sign` examples standing in
-for the key holder and the wallet. They are not part of the released tool.
+a local validator, with `solana-pq-keygen new-key` standing in for the key holder and the
+`wallet_sign` example for the wallet. `wallet_sign` is not part of the released tool.
 
 ## Offline signing
 
