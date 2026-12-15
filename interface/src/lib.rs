@@ -1,4 +1,5 @@
-#![cfg_attr(not(feature = "std"), no_std)]
+#![no_std]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 //! Shared definitions for the post-quantum key registry.
 //!
@@ -11,7 +12,7 @@
 //! - [`merkle`]: leaf/node/root hashing and key verification.
 //! - [`lock`]: the update lock that guards `Update` and `Close`.
 //! - [`state`]: the registry account layout.
-//! - [`instruction`]: instruction encoding and, with `std`, builders.
+//! - [`instruction`]: instruction encoding and, with `alloc`, builders.
 //!
 //! See [`docs/PROTOCOL.md`](https://github.com/solana-program/pq-key-registry/blob/main/docs/PROTOCOL.md) for the full protocol.
 
@@ -22,6 +23,9 @@ pub mod lock;
 pub mod merkle;
 pub mod scheme;
 pub mod state;
+
+#[cfg(feature = "alloc")]
+extern crate alloc;
 
 /// Program ID. Placeholder until a keypair is generated for deployment.
 pub const PROGRAM_ID: [u8; 32] = [0u8; 32];
@@ -37,12 +41,12 @@ pub const fn tag_len(tag: &[u8]) -> [u8; 1] {
 pub const REGISTRY_SEED: &[u8] = b"registry";
 
 /// The System Program's ID.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub const SYSTEM_PROGRAM_ID: solana_pubkey::Pubkey = solana_pubkey::Pubkey::new_from_array([0; 32]);
 
 /// The registry PDA of `wallet`, and its bump: `[REGISTRY_SEED, wallet]`
 /// under `program_id`.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub fn find_registry_address(
     program_id: &solana_pubkey::Pubkey,
     wallet: &solana_pubkey::Pubkey,

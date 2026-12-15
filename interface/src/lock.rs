@@ -36,7 +36,7 @@ pub fn lock_of(unlock: &Hash32) -> Hash32 {
     hashv(&[&tag_len(LOCK_TAG), LOCK_TAG, unlock]).to_bytes()
 }
 
-#[cfg(all(test, feature = "std"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -7,11 +7,15 @@ license = { workspace = true }
 repository = { workspace = true }
 version = { workspace = true }
 
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
+all-features = true
+rustdoc-args = ["--cfg=docsrs"]
+
 [features]
-default = ["std"]
 # Off-chain helpers: instruction packing and builders, PDA derivation. The
 # on-chain program only unpacks, so it builds without this.
-std = [
+alloc = [
     "dep:solana-instruction",
     "dep:solana-pubkey",
     "dep:solana-system-interface",
@@ -25,6 +29,7 @@ solana-system-interface = { workspace = true, optional = true }
 
 [dev-dependencies]
 hex = { workspace = true }
+solana-pq-key-registry-interface = { path = ".", features = ["alloc"] }
 
 [lints]
 workspace = true

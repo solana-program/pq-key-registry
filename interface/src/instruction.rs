@@ -1,14 +1,12 @@
 //! Instruction encoding: a one-byte discriminator followed by fixed-layout
 //! fields. See [`docs/PROTOCOL.md`](https://github.com/solana-program/pq-key-registry/blob/main/docs/PROTOCOL.md#instructions) for the account lists.
-//!
-//! With the `std` feature, [`create`], [`update`] and [`close`] build the
-//! complete instructions, with the account lists the program expects, and
-//! [`create_with_deposit`] adds the deposit transfer that `Create` needs.
 
 use crate::{lock::LockNonce, merkle::Hash32};
-#[cfg(feature = "std")]
+
+#[cfg(feature = "alloc")]
 use {
     crate::{find_registry_address, SYSTEM_PROGRAM_ID},
+    alloc::vec::Vec,
     solana_instruction::{AccountMeta, Instruction},
     solana_pubkey::Pubkey,
 };
@@ -99,7 +97,7 @@ impl RegistryInstruction {
         Some(ix)
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     pub fn pack(&self) -> Vec<u8> {
         let mut v = Vec::with_capacity(len::UPDATE); // the longest
         match self {
@@ -137,7 +135,7 @@ impl RegistryInstruction {
 /// `Create`: registers `root` for `wallet`, with the first update lock. The
 /// registry must already hold the rent-exempt minimum when this instruction
 /// runs.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub fn create(
     program_id: &Pubkey,
     wallet: &Pubkey,
@@ -153,7 +151,7 @@ pub fn create(
             lock,
         }
         .pack(),
-        vec![
+        alloc::vec![
             AccountMeta::new_readonly(*wallet, true),
             AccountMeta::new(find_registry_address(program_id, wallet).0, false),
             AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
@@ -166,7 +164,7 @@ pub fn create(
 /// [`create`]. `deposit` is what the registry still lacks of the rent-exempt
 /// minimum for [`ACCOUNT_LEN`](crate::state::ACCOUNT_LEN) bytes: lamports
 /// already at the PDA count toward it.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub fn create_with_deposit(
     program_id: &Pubkey,
     payer: &Pubkey,
@@ -185,7 +183,7 @@ pub fn create_with_deposit(
 
 /// `Update`: opens `wallet`'s lock with `unlock`, then replaces its root with
 /// `new_root` and its lock with `next_lock`.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub fn update(
     program_id: &Pubkey,
     wallet: &Pubkey,
@@ -203,7 +201,7 @@ pub fn update(
             next_lock,
         }
         .pack(),
-        vec![
+        alloc::vec![
             AccountMeta::new_readonly(*wallet, true),
             AccountMeta::new(find_registry_address(program_id, wallet).0, false),
         ],
@@ -212,7 +210,7 @@ pub fn update(
 
 /// `Close`: opens `wallet`'s lock with `unlock`, then deletes its registry
 /// and sends its lamports to `destination`.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub fn close(
     program_id: &Pubkey,
     wallet: &Pubkey,
@@ -222,7 +220,7 @@ pub fn close(
     Instruction::new_with_bytes(
         *program_id,
         &RegistryInstruction::Close { unlock }.pack(),
-        vec![
+        alloc::vec![
             AccountMeta::new_readonly(*wallet, true),
             AccountMeta::new(find_registry_address(program_id, wallet).0, false),
             AccountMeta::new(*destination, false),
@@ -230,7 +228,7 @@ pub fn close(
     )
 }
 
-#[cfg(all(test, feature = "std"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -289,9 +287,9 @@ mod tests {
             (tag::UPDATE, len::UPDATE),
             (tag::CLOSE, len::CLOSE),
         ] {
-            assert!(RegistryInstruction::unpack(&vec![t; n]).is_some());
-            assert_eq!(RegistryInstruction::unpack(&vec![t; n - 1]), None);
-            assert_eq!(RegistryInstruction::unpack(&vec![t; n + 1]), None);
+            assert!(RegistryInstruction::unpack(&alloc::vec![t; n]).is_some());
+            assert_eq!(RegistryInstruction::unpack(&alloc::vec![t; n - 1]), None);
+            assert_eq!(RegistryInstruction::unpack(&alloc::vec![t; n + 1]), None);
         }
         assert_eq!(RegistryInstruction::unpack(&[tag::CLOSE]), None);
         assert_eq!(RegistryInstruction::unpack(&[3]), None);

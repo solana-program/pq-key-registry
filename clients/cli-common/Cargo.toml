@@ -15,7 +15,7 @@ clap = { workspace = true }
 rpassword = { workspace = true }
 solana-derivation-path = { workspace = true }
 solana-keypair = { workspace = true, features = ["seed-derivable"] }
-solana-pq-key-registry-interface = { workspace = true, features = ["std"] }
+solana-pq-key-registry-interface = { workspace = true, features = ["alloc"] }
 solana-pq-key-registry-keys = { workspace = true }
 solana-pubkey = { workspace = true, features = ["curve25519"] }
 solana-signer = { workspace = true }

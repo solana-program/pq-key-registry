@@ -212,7 +212,7 @@ mod tests {
 
     /// The tags are length-prefixed: computed independently with Python's
     /// `hashlib`.
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     #[test]
     fn hashes_use_length_prefixed_tags() {
         assert_eq!(

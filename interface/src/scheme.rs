@@ -161,7 +161,10 @@ impl core::str::FromStr for SchemeId {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use {
+        super::*,
+        alloc::{format, string::ToString},
+    };
 
     #[test]
     fn ids_roundtrip_and_are_unique() {
@@ -171,7 +174,7 @@ mod tests {
         assert_eq!(SchemeId::from_u16(0), None);
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     #[test]
     fn text_format() {
         for s in SchemeId::ALL {
