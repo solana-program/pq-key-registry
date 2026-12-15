@@ -330,7 +330,13 @@ Signing:
           Build and sign the transaction with the keypairs held here, print the blockhash, the message and the signatures, and do not send it. Nothing else is written
 
       --blockhash <BLOCKHASH>
-          Blockhash of the transaction. Default: the latest one. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
+          Blockhash of the transaction. Default: the latest one, or with `--nonce` the nonce account's durable nonce. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
+
+      --nonce <ADDRESS>
+          Durable nonce account to use instead of a recent blockhash, as with the Solana CLI: the transaction advances it in its first instruction and stays valid until the account is advanced, not for about 150 slots. Create one with `solana create-nonce-account`
+
+      --nonce-authority <KEYPAIR|ADDRESS>
+          Authority of the `--nonce` account: a keypair file, or its address if it signs elsewhere (then pass its `--signer`). Default: the fee payer
 
       --signer <ADDRESS=SIGNATURE>
           `ADDRESS=SIGNATURE` of a signer that signed elsewhere, the signature in base58; repeatable
@@ -340,7 +346,7 @@ Lock:
           Derive the lock from a passphrase: `ASK` asks for it on the terminal, anything else is a file whose first line is read (only you can read it). It must have real entropy (see docs/PROTOCOL.md, "Passphrase lock"): the lock is public, so it can be guessed against offline
 
       --lock-nonce <LOCK_NONCE>
-          The nonce of the new update lock, base64, as `--sign-only` printed it, to rebuild the same transaction. Needs `--blockhash`, which limits it to a short window. Default: a fresh random one. Never use a nonce that an earlier transaction has used: its unlock is public
+          The nonce of the new update lock (16 bytes, base64, not a durable nonce), as `--sign-only` printed it, to rebuild the same transaction. Needs `--blockhash` or a durable `--nonce`; pass `--blockhash` with `--nonce` too, to tie the run to the signed message. Default: a fresh random one. Never use a lock nonce that an earlier transaction has used: its unlock is public
 ```
 
 ### update
@@ -416,7 +422,13 @@ Signing:
           Build and sign the transaction with the keypairs held here, print the blockhash, the message and the signatures, and do not send it. Nothing else is written
 
       --blockhash <BLOCKHASH>
-          Blockhash of the transaction. Default: the latest one. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
+          Blockhash of the transaction. Default: the latest one, or with `--nonce` the nonce account's durable nonce. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
+
+      --nonce <ADDRESS>
+          Durable nonce account to use instead of a recent blockhash, as with the Solana CLI: the transaction advances it in its first instruction and stays valid until the account is advanced, not for about 150 slots. Create one with `solana create-nonce-account`
+
+      --nonce-authority <KEYPAIR|ADDRESS>
+          Authority of the `--nonce` account: a keypair file, or its address if it signs elsewhere (then pass its `--signer`). Default: the fee payer
 
       --signer <ADDRESS=SIGNATURE>
           `ADDRESS=SIGNATURE` of a signer that signed elsewhere, the signature in base58; repeatable
@@ -426,7 +438,7 @@ Lock:
           Derive the lock from a passphrase: `ASK` asks for it on the terminal, anything else is a file whose first line is read (only you can read it). It must have real entropy (see docs/PROTOCOL.md, "Passphrase lock"): the lock is public, so it can be guessed against offline
 
       --lock-nonce <LOCK_NONCE>
-          The nonce of the new update lock, base64, as `--sign-only` printed it, to rebuild the same transaction. Needs `--blockhash`, which limits it to a short window. Default: a fresh random one. Never use a nonce that an earlier transaction has used: its unlock is public
+          The nonce of the new update lock (16 bytes, base64, not a durable nonce), as `--sign-only` printed it, to rebuild the same transaction. Needs `--blockhash` or a durable `--nonce`; pass `--blockhash` with `--nonce` too, to tie the run to the signed message. Default: a fresh random one. Never use a lock nonce that an earlier transaction has used: its unlock is public
 
       --new-lock-passphrase <ASK|FILE>
           Set the lock of a new passphrase, in place of the current lock: `ASK` asks for it twice on the terminal, anything else is a file to read. The current lock is still opened as usual, so this also moves a seed-derived lock to a passphrase
@@ -460,11 +472,20 @@ Wallet:
           Account index of the derivation path, with `--mnemonic` [default: 0]
 
 Signing:
-      --fee-payer <FEE_PAYER>       Keypair file that pays the fees and, for `register`, the rent deposit. Default: the wallet
-      --sign-only                   Build and sign the transaction with the keypairs held here, print the blockhash, the message and the signatures, and do not send it. Nothing else is written
-      --blockhash <BLOCKHASH>       Blockhash of the transaction. Default: the latest one. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
-      --signer <ADDRESS=SIGNATURE>  `ADDRESS=SIGNATURE` of a signer that signed elsewhere, the signature in base58; repeatable
-      --destination <DESTINATION>   Where the rent deposit goes. Default: the wallet
+      --fee-payer <FEE_PAYER>
+          Keypair file that pays the fees and, for `register`, the rent deposit. Default: the wallet
+      --sign-only
+          Build and sign the transaction with the keypairs held here, print the blockhash, the message and the signatures, and do not send it. Nothing else is written
+      --blockhash <BLOCKHASH>
+          Blockhash of the transaction. Default: the latest one, or with `--nonce` the nonce account's durable nonce. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
+      --nonce <ADDRESS>
+          Durable nonce account to use instead of a recent blockhash, as with the Solana CLI: the transaction advances it in its first instruction and stays valid until the account is advanced, not for about 150 slots. Create one with `solana create-nonce-account`
+      --nonce-authority <KEYPAIR|ADDRESS>
+          Authority of the `--nonce` account: a keypair file, or its address if it signs elsewhere (then pass its `--signer`). Default: the fee payer
+      --signer <ADDRESS=SIGNATURE>
+          `ADDRESS=SIGNATURE` of a signer that signed elsewhere, the signature in base58; repeatable
+      --destination <DESTINATION>
+          Where the rent deposit goes. Default: the wallet
 
 Lock:
       --lock-passphrase <ASK|FILE>  Derive the lock from a passphrase: `ASK` asks for it on the terminal, anything else is a file whose first line is read (only you can read it). It must have real entropy (see docs/PROTOCOL.md, "Passphrase lock"): the lock is public, so it can be guessed against offline

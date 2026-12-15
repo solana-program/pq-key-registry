@@ -169,6 +169,11 @@ solana-pq-key-registry register "${WALLET_ARGS[@]}" "${NET[@]}" "${KEY_ARGS[@]}"
     --blockhash <BLOCKHASH> --lock-nonce <NONCE> --signer "$WALLET"=<SIGNATURE>
 ```
 
+If the wallet cannot sign within 30 seconds, add `--nonce <NONCE_ACCOUNT>` to
+both runs: the transaction then uses a durable nonce and has no deadline, see
+[Durable nonce](#durable-nonce). The printed blockhash is then the durable
+nonce; keep passing it with `--blockhash`.
+
 ### After registering
 
 `update` and `close` take the same `WALLET_ARGS` (and the same
@@ -289,6 +294,44 @@ or be ready. `--lock-nonce` is only for the nonce that the `--sign-only`
 run just printed: never pass one that an earlier transaction used, because
 the unlock of every used nonce is public and a lock built on it is open.
 The tool refuses only the current one.
+
+### Durable nonce
+
+When the wallet cannot sign within 30 seconds (an air-gapped signer, several
+people, a remote signer queue), use a durable nonce account instead of a
+recent blockhash, as with the Solana CLI. The transaction then advances the
+nonce account in its first instruction, its blockhash is the nonce the
+account holds, and it stays valid until the account is advanced. Not to be
+confused with `--lock-nonce`, the 16-byte nonce of the update lock.
+
+```sh
+# Once: a nonce account, with the fee payer (here payer.json) as its authority.
+solana-keygen new -o nonce.json
+solana create-nonce-account nonce.json 0.01 --keypair payer.json
+NONCE_ACCOUNT="$(solana-keygen pubkey nonce.json)"
+
+# First run: as above, with --nonce. The printed blockhash is the durable nonce.
+solana-pq-key-registry close "${WALLET_ARGS[@]}" "${NET[@]}" --fee-payer payer.json \
+    --nonce "$NONCE_ACCOUNT" --sign-only
+# The wallet signs the printed message whenever it can; then:
+solana-pq-key-registry close "${WALLET_ARGS[@]}" "${NET[@]}" --fee-payer payer.json \
+    --nonce "$NONCE_ACCOUNT" --blockhash <BLOCKHASH> --signer "$WALLET"=<SIGNATURE>
+```
+
+- The nonce authority signs too. It is the fee payer by default (the wallet
+  if there is no `--fee-payer`); otherwise pass `--nonce-authority` with its
+  keypair file, or with its address and later its `--signer`.
+- Pass the printed `--blockhash` in the second run, and for `register` and
+  `update` the printed `--lock-nonce`, as above. The CLI then refuses the run
+  if the nonce account was advanced since. Without `--blockhash` it takes the
+  nonce the account holds now, and an advanced account shows only as an
+  invalid signature.
+- To cancel a signed transaction, advance the nonce account:
+  `solana new-nonce <NONCE_ACCOUNT>`. Every transaction that uses the
+  account advances it, so use one account per pending transaction.
+- No deadline also means a longer exposure: an `update` or `close` message
+  contains the current unlock, so keep it private for as long as it is
+  pending, or rotate the lock as the warning says.
 
 ## Key sets and key files
 

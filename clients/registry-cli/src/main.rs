@@ -41,8 +41,10 @@ struct Cli {
     command: Command,
 }
 
-/// Arguments of `register` and `update`.
+/// Arguments of `register` and `update`. `lifetime` is what bounds the
+/// transaction's use: `--blockhash`, or a durable `--nonce`.
 #[derive(Args)]
+#[group(id = "lifetime", args = ["blockhash", "nonce"], multiple = true)]
 struct SendArgs {
     #[command(flatten)]
     keys: KeyArgs,
@@ -52,11 +54,13 @@ struct SendArgs {
     signer: SignerArgs,
     #[command(flatten)]
     lock: LockArgs,
-    /// The nonce of the new update lock, base64, as `--sign-only` printed it,
-    /// to rebuild the same transaction. Needs `--blockhash`, which limits it
-    /// to a short window. Default: a fresh random one. Never use a nonce that
-    /// an earlier transaction has used: its unlock is public.
-    #[arg(long, value_parser = parse_nonce, requires = "blockhash")]
+    /// The nonce of the new update lock (16 bytes, base64, not a durable
+    /// nonce), as `--sign-only` printed it, to rebuild the same transaction.
+    /// Needs `--blockhash` or a durable `--nonce`; pass `--blockhash` with
+    /// `--nonce` too, to tie the run to the signed message.
+    /// Default: a fresh random one. Never use a lock nonce that an earlier
+    /// transaction has used: its unlock is public.
+    #[arg(long, value_parser = parse_nonce, requires = "lifetime")]
     lock_nonce: Option<LockNonce>,
 }
 
@@ -301,7 +305,7 @@ mod tests {
     }
 
     /// A lock nonce is 16 bytes, only for `register` and `update`, and only
-    /// together with the blockhash that bounds its use.
+    /// together with the blockhash or the durable nonce that bounds its use.
     #[test]
     fn lock_nonce_needs_a_blockhash_and_fits_register_and_update() {
         let a = "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk";
@@ -321,6 +325,15 @@ mod tests {
                 "{cmd}"
             );
             assert!(!ok(cmd, &["--lock-nonce", &nonce]), "{cmd}");
+            assert!(ok(cmd, &["--lock-nonce", &nonce, "--nonce", a]), "{cmd}");
+            assert!(
+                ok(
+                    cmd,
+                    &["--lock-nonce", &nonce, "--nonce", a, "--blockhash", hash]
+                ),
+                "{cmd}"
+            );
+            assert!(!ok(cmd, &["--nonce-authority", a]), "{cmd}");
             let short = encode_base64(&[7; 15]);
             assert!(
                 !ok(cmd, &["--lock-nonce", &short, "--blockhash", hash]),

@@ -33,17 +33,30 @@ pub struct MockRpc {
     pub node: Arc<Shared>,
 }
 
-pub type Shared = (Mutex<Vec<Transaction>>, Mutex<Option<(Address, Vec<u8>)>>);
+/// The sent transactions; the registry's owner and data, served for any
+/// other address; and other accounts by address, with their owner and data.
+pub type Shared = (
+    Mutex<Vec<Transaction>>,
+    Mutex<Option<(Address, Vec<u8>)>>,
+    Mutex<Vec<(Address, Address, Vec<u8>)>>,
+);
 
 pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, String> {
-    let (sent, registry) = node;
+    let (sent, registry, accounts) = node;
     let ctx = |value: Value| json!({ "context": { "slot": 1 }, "value": value });
+    let asked = params[0].as_str().unwrap_or("");
+    let other = accounts
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(address, ..)| address.to_string() == asked)
+        .map(|(_, owner, data)| (*owner, data.clone()));
     Ok(match method {
-        "getAccountInfo" => ctx(match &*registry.lock().unwrap() {
+        "getAccountInfo" => ctx(match other.or_else(|| registry.lock().unwrap().clone()) {
             None => Value::Null,
             Some((owner, data)) => json!({
                 "lamports": 1_684_320, "owner": owner.to_string(),
-                "data": [BASE64.encode(data), "base64"],
+                "data": [BASE64.encode(&data), "base64"],
                 "executable": false, "rentEpoch": 0, "space": data.len(),
             }),
         }),
@@ -269,6 +282,21 @@ pub fn registered(f: &Fixture) -> [u8; 16] {
     reg.pack(&mut data).unwrap();
     *f.rpc.node.1.lock().unwrap() = Some((f.program_id, data));
     nonce
+}
+
+/// Makes `address` an initialized nonce account of `authority` that holds
+/// the durable nonce `durable`.
+pub fn nonce_account(f: &Fixture, address: Address, authority: Address, durable: [u8; 32]) {
+    let mut data = vec![0u8; 80];
+    data[0] = 1;
+    data[4] = 1;
+    data[8..40].copy_from_slice(&authority.to_bytes());
+    data[40..72].copy_from_slice(&durable);
+    data[72..80].copy_from_slice(&5000u64.to_le_bytes());
+    let system = Address::new_from_array([0; 32]);
+    let mut accounts = f.rpc.node.2.lock().unwrap();
+    accounts.retain(|(a, ..)| *a != address);
+    accounts.push((address, system, data));
 }
 
 /// `update` of the wallet to the imported key, with `extra` arguments.

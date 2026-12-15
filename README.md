@@ -211,8 +211,7 @@ examples/a-imported-keys.sh                          # end to end on a local val
   encrypt them yourself, for example with [age](https://age-encryption.org)
   (`age -p -o <SCHEME>-<INDEX>.sk.age <SCHEME>-<INDEX>.sk`, then delete the plaintext) or
   `gpg --symmetric <SCHEME>-<INDEX>.sk`.
-- Signing through a hardware wallet directly (for example `usb://ledger`) and
-  durable nonces, so the offline signature does not race the blockhash.
+- Signing through a hardware wallet directly (for example `usb://ledger`).
 
 ## License
 
