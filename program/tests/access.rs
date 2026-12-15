@@ -9,12 +9,12 @@ use {
         result::ProgramResult,
     },
     solana_account::Account,
+    solana_address::Address,
     solana_instruction::{AccountMeta, Instruction},
     solana_pq_key_registry_interface::{
         error::RegistryError, instruction, lock::lock_of, SYSTEM_PROGRAM_ID,
     },
     solana_program_error::ProgramError,
-    solana_pubkey::Pubkey,
 };
 
 #[test]
@@ -23,7 +23,7 @@ fn instructions_must_be_top_level() {
     // A program the wallet signs a transaction for. It sends a registry
     // instruction on through CPI with the wallet's signature, which carries
     // into the CPI.
-    let caller = Pubkey::new_unique();
+    let caller = Address::new_unique();
     env.mollusk
         .add_program(&caller, "solana_pq_key_registry_cpi_caller");
     let program = (
@@ -69,7 +69,7 @@ fn instructions_must_be_top_level() {
     assert_eq!(r.program_result, custom(RegistryError::NotTopLevel));
     assert_eq!(r.get_account(&env.registry).unwrap(), &registered);
 
-    let dest = Pubkey::new_unique();
+    let dest = Address::new_unique();
     let r = env.mollusk.process_instruction(
         &via_cpi(&env.close_ix(env.wallet, dest, UNLOCK_0)),
         &[
@@ -106,7 +106,7 @@ fn instructions_must_be_top_level() {
 fn update_and_close_check_ownership() {
     let env = setup();
     let acct = env.registered([7; 32]);
-    let other = Pubkey::new_unique();
+    let other = Address::new_unique();
 
     // Another wallet cannot update or close this registry.
     let mut ix = env.update_ix(other, [9; 32], UNLOCK_0);
@@ -189,7 +189,7 @@ fn update_and_close_check_ownership() {
     assert_eq!(r.program_result, custom(RegistryError::Uninitialized));
 
     // Valid-looking registry data at an address that is not the PDA.
-    let fake = Pubkey::new_unique();
+    let fake = Address::new_unique();
     let mut ix = env.update_ix(env.wallet, [9; 32], UNLOCK_0);
     ix.accounts[1].pubkey = fake;
     let r = env.mollusk.process_instruction(
@@ -203,7 +203,7 @@ fn update_and_close_check_ownership() {
 
     // An account owned by another program.
     let mut foreign = acct;
-    foreign.owner = Pubkey::new_unique();
+    foreign.owner = Address::new_unique();
     let r = env.mollusk.process_instruction(
         &env.update_ix(env.wallet, [9; 32], UNLOCK_0),
         &[(env.wallet, system_account(SOL)), (env.registry, foreign)],
@@ -227,7 +227,7 @@ fn update_and_close_need_the_unlock() {
         ],
     );
     assert_eq!(r.program_result, custom(RegistryError::WrongUnlock));
-    let dest = Pubkey::new_unique();
+    let dest = Address::new_unique();
     let r = env.mollusk.process_instruction(
         &env.close_ix(env.wallet, dest, wrong),
         &[
@@ -243,7 +243,7 @@ fn update_and_close_need_the_unlock() {
 fn update_and_close_need_the_signature_and_accounts() {
     let env = setup();
     let acct = env.registered([7; 32]);
-    let dest = Pubkey::new_unique();
+    let dest = Address::new_unique();
     let update_accounts = [
         (env.wallet, system_account(SOL)),
         (env.registry, acct.clone()),

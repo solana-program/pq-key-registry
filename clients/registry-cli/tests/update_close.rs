@@ -7,8 +7,8 @@ mod common;
 use {
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
     common::*,
+    solana_address::Address,
     solana_keypair::{write_keypair_file, Keypair},
-    solana_pubkey::Pubkey,
     solana_signer::Signer,
 };
 
@@ -61,7 +61,7 @@ fn signer_refuses_an_address_that_is_already_signed() {
     let payer = Keypair::new();
     write_keypair_file(&payer, f.path("payer.json")).unwrap();
     let fee_payer = f.path("payer.json").display().to_string();
-    let hash = Pubkey::new_unique().to_string();
+    let hash = Address::new_unique().to_string();
     let sig = payer.sign_message(b"x").to_string();
 
     let out = register(
@@ -152,7 +152,7 @@ fn update_refuses_the_current_lock_nonce() {
         &[
             "--sign-only",
             "--blockhash",
-            &Pubkey::new_unique().to_string(),
+            &Address::new_unique().to_string(),
             "--lock-nonce",
             &BASE64.encode(current),
         ],

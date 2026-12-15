@@ -3,6 +3,7 @@
 use {
     crate::{import::ImportSpec, wallet::WalletArgs},
     clap::{Args, ValueEnum},
+    solana_address::Address,
     solana_pq_key_registry_interface::scheme::SchemeId,
     solana_pq_key_registry_keys::{
         backend::{RustCryptoBackend, SignatureBackend},
@@ -12,7 +13,6 @@ use {
         keyset::KeySet,
         tree::{self, Commitment},
     },
-    solana_pubkey::Pubkey,
     std::{fs, io::Write, path::PathBuf, time::Instant},
 };
 
@@ -87,7 +87,7 @@ impl KeyArgs {
     /// is in use. With `verbose` it prints the self-check progress.
     pub fn checked_commitment(
         &self,
-        address: &Pubkey,
+        address: &Address,
         seed: Option<&WalletSeed>,
         verbose: bool,
     ) -> Result<Commitment, String> {

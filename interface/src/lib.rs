@@ -42,14 +42,16 @@ pub const REGISTRY_SEED: &[u8] = b"registry";
 
 /// The System Program's ID.
 #[cfg(feature = "alloc")]
-pub const SYSTEM_PROGRAM_ID: solana_pubkey::Pubkey = solana_pubkey::Pubkey::new_from_array([0; 32]);
+pub const SYSTEM_PROGRAM_ID: solana_address::Address =
+    solana_address::Address::new_from_array([0; 32]);
 
 /// The registry PDA of `wallet`, and its bump: `[REGISTRY_SEED, wallet]`
 /// under `program_id`.
 #[cfg(feature = "alloc")]
 pub fn find_registry_address(
-    program_id: &solana_pubkey::Pubkey,
-    wallet: &solana_pubkey::Pubkey,
-) -> (solana_pubkey::Pubkey, u8) {
-    solana_pubkey::Pubkey::find_program_address(&[REGISTRY_SEED, wallet.as_ref()], program_id)
+    program_id: &solana_address::Address,
+    wallet: &solana_address::Address,
+) -> (solana_address::Address, u8) {
+    solana_address::Address::derive_program_address(&[REGISTRY_SEED, wallet.as_ref()], program_id)
+        .expect("a bump seed gives an off-curve address")
 }

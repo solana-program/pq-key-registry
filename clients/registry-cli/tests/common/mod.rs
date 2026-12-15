@@ -6,13 +6,13 @@
 use {
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
     serde_json::{json, Value},
+    solana_address::Address,
     solana_keypair::{write_keypair_file, Keypair},
     solana_pq_key_registry_interface::scheme::SchemeId,
     solana_pq_key_registry_keys::{
         backend::{RustCryptoBackend, SignatureBackend},
         tree::SELF_CHECK_MESSAGE,
     },
-    solana_pubkey::Pubkey,
     solana_signer::Signer,
     solana_transaction::Transaction,
     std::{
@@ -33,7 +33,7 @@ pub struct MockRpc {
     pub node: Arc<Shared>,
 }
 
-pub type Shared = (Mutex<Vec<Transaction>>, Mutex<Option<(Pubkey, Vec<u8>)>>);
+pub type Shared = (Mutex<Vec<Transaction>>, Mutex<Option<(Address, Vec<u8>)>>);
 
 pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, String> {
     let (sent, registry) = node;
@@ -50,7 +50,7 @@ pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, Str
         "getBalance" => ctx(json!(0)),
         "getMinimumBalanceForRentExemption" => json!(1_684_320),
         "getLatestBlockhash" => ctx(json!({
-            "blockhash": Pubkey::new_from_array([7; 32]).to_string(),
+            "blockhash": Address::new_from_array([7; 32]).to_string(),
             "lastValidBlockHeight": 1000,
         })),
         "getBlockHeight" => json!(10),
@@ -136,7 +136,7 @@ impl MockRpc {
 pub struct Fixture {
     pub dir: PathBuf,
     pub rpc: MockRpc,
-    pub program_id: Pubkey,
+    pub program_id: Address,
     /// Stands in for a hardware wallet: the CLI is given its address only.
     pub wallet: Keypair,
 }
@@ -149,7 +149,7 @@ impl Fixture {
         Self {
             dir,
             rpc: MockRpc::start(),
-            program_id: Pubkey::new_unique(),
+            program_id: Address::new_unique(),
             wallet: Keypair::new(),
         }
     }

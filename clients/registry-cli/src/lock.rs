@@ -3,6 +3,7 @@
 use {
     crate::{session::Session, verbose::veprintln},
     clap::Args,
+    solana_address::Address,
     solana_pq_key_registry_cli_common::secret::{read_line_secret, PassphraseArg},
     solana_pq_key_registry_interface::{
         lock::{lock_of, LockNonce},
@@ -10,7 +11,6 @@ use {
         state::Registry,
     },
     solana_pq_key_registry_keys::derive::{new_lock_nonce, LockSecret, WalletSeed},
-    solana_pubkey::Pubkey,
     zeroize::Zeroizing,
 };
 
@@ -43,7 +43,7 @@ pub(crate) struct NewLockArgs {
 impl NewLockArgs {
     /// The lock secret of the new passphrase, if one is given: the one
     /// `update` sets in place of the current one. Always asked for twice.
-    pub(crate) fn secret(&self, wallet: &Pubkey) -> Result<Option<LockSecret>, String> {
+    pub(crate) fn secret(&self, wallet: &Address) -> Result<Option<LockSecret>, String> {
         PassphraseSource {
             given: &self.new_lock_passphrase,
             label: "New lock passphrase: ",
@@ -59,7 +59,7 @@ impl LockArgs {
     /// set from scratch (`register`).
     pub(crate) fn secret(
         &self,
-        wallet: &Pubkey,
+        wallet: &Address,
         confirm: bool,
     ) -> Result<Option<LockSecret>, String> {
         PassphraseSource {
@@ -151,7 +151,7 @@ pub(crate) struct PassphraseSource<'a> {
 
 impl PassphraseSource<'_> {
     /// The lock secret of the passphrase, or `None` if there is no source.
-    pub(crate) fn secret(&self, wallet: &Pubkey) -> Result<Option<LockSecret>, String> {
+    pub(crate) fn secret(&self, wallet: &Address) -> Result<Option<LockSecret>, String> {
         let passphrase = match self.given {
             None => return Ok(None),
             Some(arg) => read_line_secret(arg, self.label, self.confirm)?,
@@ -235,7 +235,7 @@ mod tests {
             let args = LockArgs {
                 lock_passphrase: Some(PassphraseArg::File(file.clone())),
             };
-            let wallet = Pubkey::new_from_array([4; 32]);
+            let wallet = Address::new_from_array([4; 32]);
             fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
             assert!(args.secret(&wallet, true).is_err());
             fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
@@ -243,7 +243,7 @@ mod tests {
         let args = LockArgs {
             lock_passphrase: Some(PassphraseArg::File(file.clone())),
         };
-        let wallet = Pubkey::new_from_array([4; 32]);
+        let wallet = Address::new_from_array([4; 32]);
         let got = args.secret(&wallet, true).unwrap().unwrap();
         let want = LockSecret::from_passphrase("correct horse", &wallet.to_bytes()).unwrap();
         assert_eq!(got.lock(&[0; 16]), want.lock(&[0; 16]));

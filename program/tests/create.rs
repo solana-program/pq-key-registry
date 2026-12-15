@@ -5,6 +5,7 @@ mod common;
 use {
     common::*,
     mollusk_svm::{program::keyed_account_for_system_program, result::ProgramResult},
+    solana_address::Address,
     solana_pq_key_registry_interface::{
         error::RegistryError,
         instruction,
@@ -13,7 +14,6 @@ use {
         SYSTEM_PROGRAM_ID,
     },
     solana_program_error::ProgramError,
-    solana_pubkey::Pubkey,
 };
 
 #[test]
@@ -50,7 +50,7 @@ fn create_update_close() {
     );
 
     // The revealed unlock no longer opens anything.
-    let dest = Pubkey::new_unique();
+    let dest = Address::new_unique();
     let r = env.mollusk.process_instruction(
         &env.close_ix(env.wallet, dest, UNLOCK_0),
         &[
@@ -120,7 +120,7 @@ fn create_rejects_bad_input() {
     assert_eq!(r.program_result, custom(RegistryError::ZeroLock));
 
     // The registry of another wallet.
-    let other = Pubkey::new_unique();
+    let other = Address::new_unique();
     let mut ix = env.create_ix(other, [7; 32]);
     ix.accounts[1].pubkey = env.registry;
     let r = env.mollusk.process_instruction(
@@ -169,7 +169,7 @@ fn create_rejects_bad_input() {
     );
 
     // Another account in place of the System Program.
-    let not_system = Pubkey::new_unique();
+    let not_system = Address::new_unique();
     let mut ix = env.create_ix(env.wallet, [7; 32]);
     ix.accounts[2].pubkey = not_system;
     let r = env.mollusk.process_instruction(

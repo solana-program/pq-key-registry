@@ -13,21 +13,17 @@ crate-type = ["cdylib"]
 [dependencies]
 pinocchio = { workspace = true }
 pinocchio-system = { workspace = true }
+solana-address = { workspace = true, features = ["curve25519"] }
 solana-pq-key-registry-interface = { workspace = true }
 
-# Off-chain builds (tests, IDE) need a software curve check for
-# `find_program_address`; on SBF it is a syscall.
-[target.'cfg(not(any(target_os = "solana", target_arch = "bpf")))'.dependencies]
-solana-address = { workspace = true, features = ["curve25519"] }
-
 [dev-dependencies]
+solana-address = { workspace = true, features = ["atomic"] }
 # Tests run the compiled program: `cargo build-sbf` first.
 mollusk-svm = { workspace = true }
 solana-pq-key-registry-interface = { workspace = true, features = ["alloc"] }
 solana-account = { workspace = true }
 solana-instruction = { workspace = true }
 solana-program-error = { workspace = true }
-solana-pubkey = { workspace = true }
 
 [lints]
 workspace = true

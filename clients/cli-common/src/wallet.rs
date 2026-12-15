@@ -3,10 +3,10 @@
 use {
     crate::secret::{read_line_secret, read_private_file, PassphraseArg},
     clap::{ArgGroup, Args},
+    solana_address::Address,
     solana_derivation_path::DerivationPath,
     solana_keypair::{seed_derivable::keypair_from_seed_and_derivation_path, Keypair},
     solana_pq_key_registry_keys::derive::WalletSeed,
-    solana_pubkey::Pubkey,
     solana_signer::Signer,
     std::path::{Path, PathBuf},
     zeroize::Zeroizing,
@@ -34,7 +34,7 @@ pub struct WalletArgs {
     /// The address of a wallet whose seed this tool cannot read, such as a
     /// hardware wallet. Needs `--import-key` for every key.
     #[arg(long, value_parser = parse_wallet_address)]
-    pub wallet_address: Option<Pubkey>,
+    pub wallet_address: Option<Address>,
     /// The wallet's BIP39 mnemonic (English): `ASK` asks for it on the
     /// terminal, anything else is a file that holds the words (only you can
     /// read it). The wallet is derived at Solana path
@@ -57,8 +57,8 @@ pub fn read_keypair(path: &Path) -> Result<Keypair, String> {
 
 /// A wallet address is an ed25519 public key. An off-curve address, such as a
 /// PDA, cannot sign, so the transaction could never be completed.
-fn parse_wallet_address(s: &str) -> Result<Pubkey, String> {
-    let address: Pubkey = s.parse().map_err(|e| format!("{e}"))?;
+fn parse_wallet_address(s: &str) -> Result<Address, String> {
+    let address: Address = s.parse().map_err(|e| format!("{e}"))?;
     if !address.is_on_curve() {
         return Err(format!(
             "{address} is off the ed25519 curve, so it cannot sign"
@@ -101,7 +101,7 @@ impl WalletArgs {
 
     /// The wallet address and its keypair, or `None` for a wallet given by
     /// address only. Loads the keypair once.
-    pub fn load(&self) -> Result<(Pubkey, Option<Keypair>), String> {
+    pub fn load(&self) -> Result<(Address, Option<Keypair>), String> {
         match self.wallet_address {
             Some(address) => Ok((address, None)),
             None => {
@@ -113,7 +113,7 @@ impl WalletArgs {
 
     /// The wallet address and, unless it is given by address only, its seed.
     /// For commands that need no signer.
-    pub fn identity(&self) -> Result<(Pubkey, Option<WalletSeed>), String> {
+    pub fn identity(&self) -> Result<(Address, Option<WalletSeed>), String> {
         let (address, keypair) = self.load()?;
         Ok((address, keypair.as_ref().map(WalletSeed::from_keypair)))
     }
@@ -211,7 +211,7 @@ mod tests {
     fn wallet_address_must_be_on_curve() {
         let on_curve = Keypair::new().pubkey();
         assert_eq!(parse_wallet_address(&on_curve.to_string()), Ok(on_curve));
-        let (pda, _) = Pubkey::find_program_address(&[b"x"], &Pubkey::new_unique());
+        let (pda, _) = Address::derive_program_address(&[b"x"], &Address::new_unique()).unwrap();
         assert!(parse_wallet_address(&pda.to_string()).is_err());
         assert!(parse_wallet_address("not an address").is_err());
     }

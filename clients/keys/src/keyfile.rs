@@ -33,11 +33,11 @@ use {
     },
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
     serde::{Deserialize, Serialize},
+    solana_address::Address,
     solana_pq_key_registry_interface::{
         merkle::{leaf_hash, public_key_hash, Hash32, EMPTY_LEAF},
         scheme::{SchemeId, NUM_LEAVES},
     },
-    solana_pubkey::Pubkey,
 };
 
 pub const KEY_FILE_FORMAT: &str = "solana-pq-key-registry/v1/keys";
@@ -90,7 +90,7 @@ impl KeyFile {
     pub fn from_commitment(c: &Commitment) -> Self {
         Self {
             format: KEY_FILE_FORMAT.into(),
-            wallet: Pubkey::new_from_array(c.wallet).to_string(),
+            wallet: Address::new_from_array(c.wallet).to_string(),
             key_set: c.key_set.to_string(),
             root: encode_base64(&c.root()),
             keys: c
@@ -123,7 +123,7 @@ impl KeyFile {
     }
 
     /// The wallet address.
-    pub fn wallet(&self) -> Result<Pubkey, Error> {
+    pub fn wallet(&self) -> Result<Address, Error> {
         self.wallet
             .parse()
             .map_err(|e| bad(format!("wallet {:?}: {e}", self.wallet)))
@@ -225,7 +225,7 @@ mod tests {
         t.wallet = "not base58".into();
         assert!(t.verify().is_err());
         let mut t = file.clone();
-        t.wallet = solana_pubkey::Pubkey::new_from_array([1; 32]).to_string();
+        t.wallet = solana_address::Address::new_from_array([1; 32]).to_string();
         assert!(t.verify().is_err());
 
         // A root that commits to an extra key in an unused leaf.

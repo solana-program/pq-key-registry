@@ -173,7 +173,8 @@ fn process_create(
         return Err(ProgramError::IncorrectProgramId);
     }
     let (expected, bump) =
-        Address::find_program_address(&[REGISTRY_SEED, wallet.address().as_ref()], program_id);
+        Address::derive_program_address(&[REGISTRY_SEED, wallet.address().as_ref()], program_id)
+            .ok_or(ProgramError::InvalidSeeds)?;
     if *registry.address() != expected {
         return Err(err(RegistryError::InvalidRegistryAddress));
     }

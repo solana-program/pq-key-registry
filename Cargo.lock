@@ -3991,6 +3991,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "serde_json",
+ "solana-address 2.9.1",
  "solana-commitment-config",
  "solana-hash",
  "solana-instruction 4.0.0",
@@ -3999,7 +4000,6 @@ dependencies = [
  "solana-pq-key-registry-cli-common",
  "solana-pq-key-registry-interface",
  "solana-pq-key-registry-keys",
- "solana-pubkey 4.4.0",
  "solana-rpc-client",
  "solana-rpc-client-api",
  "solana-signature",
@@ -4017,11 +4017,11 @@ dependencies = [
  "bip39",
  "clap",
  "rpassword",
+ "solana-address 2.9.1",
  "solana-derivation-path",
  "solana-keypair",
  "solana-pq-key-registry-interface",
  "solana-pq-key-registry-keys",
- "solana-pubkey 4.4.0",
  "solana-signer",
  "zeroize",
 ]
@@ -4038,9 +4038,9 @@ name = "solana-pq-key-registry-interface"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "solana-address 2.9.1",
  "solana-instruction 4.0.0",
  "solana-pq-key-registry-interface",
- "solana-pubkey 4.4.0",
  "solana-sha256-hasher",
  "solana-system-interface",
 ]
@@ -4061,9 +4061,9 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "slh-dsa",
+ "solana-address 2.9.1",
  "solana-keypair",
  "solana-pq-key-registry-interface",
- "solana-pubkey 4.4.0",
  "solana-signer",
  "tide-fn-dsa",
  "unicode-normalization",
@@ -4082,7 +4082,6 @@ dependencies = [
  "solana-instruction 4.0.0",
  "solana-pq-key-registry-interface",
  "solana-program-error",
- "solana-pubkey 4.4.0",
 ]
 
 [[package]]

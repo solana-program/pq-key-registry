@@ -8,8 +8,8 @@ mod common;
 use {
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
     common::*,
+    solana_address::Address,
     solana_keypair::Keypair,
-    solana_pubkey::Pubkey,
     solana_signer::Signer,
 };
 
@@ -106,7 +106,7 @@ fn signer_refuses_a_signature_of_another_key() {
     let out = register(&f, &key_file, &["--blockhash", &blockhash]);
     assert!(text(&out).contains("missing signature"), "{}", text(&out));
     // Not a required signer.
-    let other = Pubkey::new_unique();
+    let other = Address::new_unique();
     let sig = f.wallet.sign_message(&message).to_string();
     let out = register(
         &f,
@@ -129,7 +129,7 @@ fn signer_refuses_a_signature_of_another_key() {
         &key_file,
         &[
             "--blockhash",
-            &Pubkey::new_unique().to_string(),
+            &Address::new_unique().to_string(),
             "--signer",
             &format!("{address}={sig}"),
         ],

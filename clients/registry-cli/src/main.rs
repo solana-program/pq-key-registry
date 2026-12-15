@@ -11,12 +11,12 @@ mod session;
 use {
     chain::{Client, NetArgs, SignerArgs},
     clap::{Args, Parser, Subcommand},
+    solana_address::Address,
     solana_pq_key_registry_cli_common::{
         keys::KeyArgs, parse_root, read_key_file, wallet::WalletArgs,
     },
     solana_pq_key_registry_interface::{lock::LockNonce, merkle::Hash32},
     solana_pq_key_registry_keys::keyfile::{decode_base64, encode_base64},
-    solana_pubkey::Pubkey,
     std::{path::PathBuf, process::ExitCode},
 };
 
@@ -92,7 +92,7 @@ enum Command {
         signer: SignerArgs,
         /// Where the rent deposit goes. Default: the wallet.
         #[arg(long)]
-        destination: Option<Pubkey>,
+        destination: Option<Address>,
         #[command(flatten)]
         lock: LockArgs,
     },
@@ -103,7 +103,7 @@ enum Command {
         net: NetArgs,
         /// Wallet address. Default: the wallet recorded in `--key-file`.
         #[arg(long, required_unless_present = "key_file")]
-        wallet: Option<Pubkey>,
+        wallet: Option<Address>,
         /// Key file to compare against (it is verified first).
         #[arg(long)]
         key_file: Option<PathBuf>,

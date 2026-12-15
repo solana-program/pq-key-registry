@@ -21,8 +21,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 slh-dsa = { workspace = true }
+solana-address = { workspace = true, features = ["atomic"] }
 solana-keypair = { workspace = true }
-solana-pubkey = { workspace = true }
 solana-signer = { workspace = true }
 tide-fn-dsa = { workspace = true }
 unicode-normalization = { workspace = true }

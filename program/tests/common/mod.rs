@@ -9,6 +9,7 @@
 use {
     mollusk_svm::{program::keyed_account_for_system_program, result::ProgramResult, Mollusk},
     solana_account::Account,
+    solana_address::Address,
     solana_instruction::Instruction,
     solana_pq_key_registry_interface::{
         error::RegistryError,
@@ -18,7 +19,6 @@ use {
         SYSTEM_PROGRAM_ID,
     },
     solana_program_error::ProgramError,
-    solana_pubkey::Pubkey,
 };
 
 pub const SOL: u64 = 1_000_000_000;
@@ -32,16 +32,16 @@ pub const UNLOCK_1: [u8; 32] = [0x33; 32];
 
 pub struct Env {
     pub mollusk: Mollusk,
-    pub program_id: Pubkey,
-    pub wallet: Pubkey,
-    pub registry: Pubkey,
+    pub program_id: Address,
+    pub wallet: Address,
+    pub registry: Address,
     pub bump: u8,
 }
 
 pub fn setup() -> Env {
-    let program_id = Pubkey::new_unique();
+    let program_id = Address::new_unique();
     let mollusk = Mollusk::new(&program_id, "solana_pq_key_registry_program");
-    let wallet = Pubkey::new_unique();
+    let wallet = Address::new_unique();
     let (registry, bump) = find_registry_address(&program_id, &wallet);
     Env {
         mollusk,
@@ -66,12 +66,12 @@ impl Env {
     }
 
     /// `Create` with the lock opened by [`UNLOCK_0`].
-    pub fn create_ix(&self, wallet: Pubkey, root: [u8; 32]) -> Instruction {
+    pub fn create_ix(&self, wallet: Address, root: [u8; 32]) -> Instruction {
         instruction::create(&self.program_id, &wallet, root, NONCE_0, lock_of(&UNLOCK_0))
     }
 
     /// `Update` with `unlock`, setting the lock opened by [`UNLOCK_1`].
-    pub fn update_ix(&self, wallet: Pubkey, new_root: [u8; 32], unlock: [u8; 32]) -> Instruction {
+    pub fn update_ix(&self, wallet: Address, new_root: [u8; 32], unlock: [u8; 32]) -> Instruction {
         instruction::update(
             &self.program_id,
             &wallet,
@@ -82,7 +82,7 @@ impl Env {
         )
     }
 
-    pub fn close_ix(&self, wallet: Pubkey, destination: Pubkey, unlock: [u8; 32]) -> Instruction {
+    pub fn close_ix(&self, wallet: Address, destination: Address, unlock: [u8; 32]) -> Instruction {
         instruction::close(&self.program_id, &wallet, &destination, unlock)
     }
 

@@ -5,17 +5,17 @@ use {
         chain::{Auth, Client, NetArgs, OfflineArgs, Sent, SignerArgs},
         verbose::vprintln,
     },
+    solana_address::Address,
     solana_keypair::Keypair,
     solana_pq_key_registry_cli_common::{keys::KeyArgs, wallet::WalletArgs},
     solana_pq_key_registry_interface::lock::LockNonce,
     solana_pq_key_registry_keys::{derive::WalletSeed, keyfile::encode_base64, tree::Commitment},
-    solana_pubkey::Pubkey,
 };
 
 /// The connection and signers of an on-chain command.
 pub(crate) struct Session {
     pub(crate) client: Client,
-    pub(crate) wallet: Pubkey,
+    pub(crate) wallet: Address,
     /// The wallet's keypair; `None` if it is signed for elsewhere.
     pub(crate) keypair: Option<Keypair>,
     /// The wallet's seed; `None` if this tool cannot read it.

@@ -17,12 +17,12 @@ clap = { workspace = true }
 solana-pq-key-registry-cli-common = { workspace = true }
 solana-pq-key-registry-interface = { workspace = true, features = ["alloc"] }
 solana-pq-key-registry-keys = { workspace = true }
+solana-address = { workspace = true, features = ["atomic", "curve25519"] }
 solana-commitment-config = { workspace = true }
 solana-hash = { workspace = true }
 solana-instruction = { workspace = true }
 solana-instruction-error = { workspace = true }
 solana-keypair = { workspace = true, features = ["seed-derivable"] }
-solana-pubkey = { workspace = true, features = ["curve25519"] }
 solana-rpc-client = { workspace = true }
 solana-rpc-client-api = { workspace = true }
 solana-signature = { workspace = true }

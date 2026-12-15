@@ -4,6 +4,7 @@
 use {
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
     clap::Args,
+    solana_address::Address,
     solana_commitment_config::CommitmentConfig,
     solana_hash::Hash,
     solana_instruction::Instruction,
@@ -18,7 +19,6 @@ use {
         state::{Registry, ACCOUNT_LEN},
         PROGRAM_ID,
     },
-    solana_pubkey::Pubkey,
     solana_rpc_client::rpc_client::RpcClient,
     solana_rpc_client_api::client_error::Error as ClientError,
     solana_signature::Signature,
@@ -39,7 +39,7 @@ pub struct NetArgs {
     /// Registry program ID. Required until a real program ID is set in the
     /// interface crate (`PROGRAM_ID` is all zeros).
     #[arg(long)]
-    program_id: Option<Pubkey>,
+    program_id: Option<Address>,
 }
 
 /// Who pays. The wallet itself signs every registry instruction.
@@ -72,11 +72,11 @@ pub struct OfflineArgs {
     /// `ADDRESS=SIGNATURE` of a signer that signed elsewhere, the signature
     /// in base58; repeatable.
     #[arg(long = "signer", value_name = "ADDRESS=SIGNATURE", value_parser = parse_signer_signature)]
-    signers: Vec<(Pubkey, Signature)>,
+    signers: Vec<(Address, Signature)>,
 }
 
 /// `ADDRESS=SIGNATURE`, the signature in base58.
-fn parse_signer_signature(s: &str) -> Result<(Pubkey, Signature), String> {
+fn parse_signer_signature(s: &str) -> Result<(Address, Signature), String> {
     let (key, sig) = s.split_once('=').ok_or("expected ADDRESS=SIGNATURE")?;
     Ok((
         key.parse().map_err(|e| format!("{key}: {e}"))?,
@@ -95,7 +95,7 @@ impl SignerArgs {
 /// too, if it is another account. A signer given as `None` is signed for
 /// elsewhere (for example by a hardware wallet), see [`OfflineArgs`].
 pub struct Auth<'a> {
-    pub wallet: Pubkey,
+    pub wallet: Address,
     pub keypair: Option<&'a Keypair>,
     /// The fee payer, if not the wallet.
     pub payer: Option<&'a Keypair>,
@@ -110,8 +110,8 @@ pub enum Sent {
     SignOnly {
         blockhash: Hash,
         message: String,
-        signed: Vec<(Pubkey, Signature)>,
-        missing: Vec<Pubkey>,
+        signed: Vec<(Address, Signature)>,
+        missing: Vec<Address>,
     },
 }
 
@@ -124,7 +124,7 @@ const UNLOCK_REVEALED: &str =
 /// An RPC connection to the registry program.
 pub struct Client {
     rpc: RpcClient,
-    program_id: Pubkey,
+    program_id: Address,
 }
 
 fn rpc_url(moniker: &str) -> &str {
@@ -140,7 +140,7 @@ fn rpc_url(moniker: &str) -> &str {
 /// A readable message for a failed transaction `tx`, naming registry errors.
 /// Custom error codes are decoded only when the failing instruction belongs
 /// to the registry program: other programs' codes overlap with it.
-fn describe_send(e: ClientError, program_id: &Pubkey, tx: &Transaction) -> String {
+fn describe_send(e: ClientError, program_id: &Address, tx: &Transaction) -> String {
     let program_of = |index: u8| {
         let ix = tx.message.instructions.get(usize::from(index))?;
         tx.message
@@ -169,10 +169,10 @@ impl Client {
     pub fn new(net: &NetArgs) -> Result<Self, String> {
         let program_id = match net.program_id {
             Some(id) => id,
-            None if PROGRAM_ID != [0; 32] => Pubkey::new_from_array(PROGRAM_ID),
+            None if PROGRAM_ID != [0; 32] => Address::new_from_array(PROGRAM_ID),
             None => return Err("no program ID is configured yet: pass --program-id".into()),
         };
-        if program_id == Pubkey::new_from_array([0; 32]) {
+        if program_id == Address::new_from_array([0; 32]) {
             return Err("the program ID is the System Program's (all zeros)".into());
         }
         Ok(Self {
@@ -182,12 +182,12 @@ impl Client {
     }
 
     /// `[REGISTRY_SEED, wallet]` under the registry program.
-    pub fn registry_address(&self, wallet: &Pubkey) -> Pubkey {
+    pub fn registry_address(&self, wallet: &Address) -> Address {
         find_registry_address(&self.program_id, wallet).0
     }
 
     /// The wallet's registry, or `None` if it has no registered root.
-    pub fn fetch(&self, wallet: &Pubkey) -> Result<Option<Registry>, String> {
+    pub fn fetch(&self, wallet: &Address) -> Result<Option<Registry>, String> {
         let address = self.registry_address(wallet);
         let Some(account) = self
             .rpc
@@ -332,7 +332,12 @@ impl Client {
         self.send(&[ix], auth, true)
     }
 
-    pub fn close(&self, auth: &Auth, destination: &Pubkey, unlock: Hash32) -> Result<Sent, String> {
+    pub fn close(
+        &self,
+        auth: &Auth,
+        destination: &Address,
+        unlock: Hash32,
+    ) -> Result<Sent, String> {
         let ix = instruction::close(&self.program_id, &auth.wallet, destination, unlock);
         self.send(&[ix], auth, true)
     }
@@ -346,10 +351,10 @@ mod tests {
     #[test]
     fn registry_errors_are_decoded_from_the_transaction() {
         let payer = Keypair::new();
-        let program = Pubkey::new_unique();
+        let program = Address::new_unique();
         let registry_ix = instruction::close(&program, &payer.pubkey(), &payer.pubkey(), [1; 32]);
         let other_ix = instruction::close(
-            &Pubkey::new_unique(),
+            &Address::new_unique(),
             &payer.pubkey(),
             &payer.pubkey(),
             [1; 32],

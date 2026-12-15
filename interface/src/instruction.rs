@@ -7,8 +7,8 @@ use crate::{lock::LockNonce, merkle::Hash32};
 use {
     crate::{find_registry_address, SYSTEM_PROGRAM_ID},
     alloc::vec::Vec,
+    solana_address::Address,
     solana_instruction::{AccountMeta, Instruction},
-    solana_pubkey::Pubkey,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,8 +137,8 @@ impl RegistryInstruction {
 /// runs.
 #[cfg(feature = "alloc")]
 pub fn create(
-    program_id: &Pubkey,
-    wallet: &Pubkey,
+    program_id: &Address,
+    wallet: &Address,
     root: Hash32,
     lock_nonce: LockNonce,
     lock: Hash32,
@@ -166,9 +166,9 @@ pub fn create(
 /// already at the PDA count toward it.
 #[cfg(feature = "alloc")]
 pub fn create_with_deposit(
-    program_id: &Pubkey,
-    payer: &Pubkey,
-    wallet: &Pubkey,
+    program_id: &Address,
+    payer: &Address,
+    wallet: &Address,
     deposit: u64,
     root: Hash32,
     lock_nonce: LockNonce,
@@ -185,8 +185,8 @@ pub fn create_with_deposit(
 /// `new_root` and its lock with `next_lock`.
 #[cfg(feature = "alloc")]
 pub fn update(
-    program_id: &Pubkey,
-    wallet: &Pubkey,
+    program_id: &Address,
+    wallet: &Address,
     new_root: Hash32,
     unlock: Hash32,
     next_lock_nonce: LockNonce,
@@ -212,9 +212,9 @@ pub fn update(
 /// and sends its lamports to `destination`.
 #[cfg(feature = "alloc")]
 pub fn close(
-    program_id: &Pubkey,
-    wallet: &Pubkey,
-    destination: &Pubkey,
+    program_id: &Address,
+    wallet: &Address,
+    destination: &Address,
     unlock: Hash32,
 ) -> Instruction {
     Instruction::new_with_bytes(
@@ -299,9 +299,9 @@ mod tests {
     #[test]
     fn create_with_deposit_funds_the_registry_first() {
         let (program_id, payer, wallet) = (
-            Pubkey::new_unique(),
-            Pubkey::new_unique(),
-            Pubkey::new_unique(),
+            Address::new_unique(),
+            Address::new_unique(),
+            Address::new_unique(),
         );
         let [transfer, create_ix] =
             create_with_deposit(&program_id, &payer, &wallet, 42, [1; 32], [2; 16], [3; 32]);
