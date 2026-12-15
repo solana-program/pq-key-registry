@@ -4,7 +4,7 @@
 //! network code: registering the root is `solana-pq-key-registry`.
 
 use {
-    clap::{Parser, Subcommand},
+    clap::{ArgGroup, Parser, Subcommand},
     solana_hash::Hash,
     solana_pq_key_registry_cli_common::{
         import::read_base64_file,
@@ -69,20 +69,24 @@ enum Command {
         /// Path to the key file.
         path: PathBuf,
     },
-    /// Make a key pair from fresh randomness, outside any wallet, to commit
-    /// with `--import-key`. Writes `PREFIX.pk` (public key), `PREFIX.sig` (its
-    /// signature of the self-check message) and `PREFIX.sk` (the secret key),
-    /// in base64. The wallet's backup does not cover it: keep `PREFIX.sk`.
+    /// Make a key pair from fresh randomness, outside any wallet. Writes
+    /// `PREFIX.pk` (public key) and `PREFIX.sk` (the secret key), in base64.
+    /// The wallet's backup does not cover it: keep `PREFIX.sk`.
     NewKey {
         /// Signature scheme ID in hex, see `schemes`.
         #[arg(long, value_parser = parse_scheme)]
         scheme: SchemeId,
-        /// Path prefix of the three files. Never overwrites.
+        /// Path prefix of the files. Never overwrites.
         #[arg(long)]
         out: String,
+        /// Also write `PREFIX.sig`, the key's base64 signature of the
+        /// self-check message, which `--import-key` needs.
+        #[arg(long)]
+        self_check_signature: bool,
     },
     /// Sign a message with a secret key made by `new-key`, and print the
     /// signature in base64.
+    #[command(group(ArgGroup::new("signed").required(true).args(["message", "self_check"])))]
     Sign {
         /// Signature scheme ID in hex, see `schemes`.
         #[arg(long, value_parser = parse_scheme)]
@@ -92,11 +96,7 @@ enum Command {
         secret_key: PathBuf,
         /// File with the message to sign, in base64 on one line, as
         /// `base64 -w0` writes it.
-        #[arg(
-            long,
-            required_unless_present = "self_check",
-            conflicts_with = "self_check"
-        )]
+        #[arg(long)]
         message: Option<PathBuf>,
         /// Sign the self-check message instead of a file.
         #[arg(long)]
@@ -105,6 +105,7 @@ enum Command {
     /// Check a signature against a public key, offline: the self-check
     /// signature that `--import-key` needs, or a signature of a file. Prints
     /// `ok`, or fails.
+    #[command(group(ArgGroup::new("signed").required(true).args(["message", "self_check"])))]
     Verify {
         /// Signature scheme ID in hex, see `schemes`.
         #[arg(long, value_parser = parse_scheme)]
@@ -116,17 +117,28 @@ enum Command {
         #[arg(long)]
         signature: PathBuf,
         /// File with the signed message, in base64 on one line, as
-        /// `base64 -w0` writes it. Default: the self-check message.
+        /// `base64 -w0` writes it.
         #[arg(long)]
         message: Option<PathBuf>,
+        /// Check a signature of the self-check message instead of a file.
+        #[arg(long)]
+        self_check: bool,
     },
 }
 
-/// Makes a key pair from fresh randomness and writes `PREFIX.pk`, `PREFIX.sig`
-/// and `PREFIX.sk`. Refuses to overwrite.
-fn new_key(scheme: SchemeId, prefix: &str) -> Result<(), String> {
-    let paths = ["pk", "sig", "sk"].map(|ext| PathBuf::from(format!("{prefix}.{ext}")));
-    if let Some(p) = paths.iter().find(|p| p.exists()) {
+/// Makes a key pair from fresh randomness and writes `PREFIX.pk` and
+/// `PREFIX.sk`, and with `self_check_signature` also `PREFIX.sig`. Refuses to
+/// overwrite.
+fn new_key(scheme: SchemeId, prefix: &str, self_check_signature: bool) -> Result<(), String> {
+    // Refuse if any of the three files exists, with the flag or without: a
+    // `PREFIX.sig` left beside a new key pair would not verify against it.
+    let pk_path = PathBuf::from(format!("{prefix}.pk"));
+    let sig_path = PathBuf::from(format!("{prefix}.sig"));
+    let sk_path = PathBuf::from(format!("{prefix}.sk"));
+    if let Some(p) = [&pk_path, &sig_path, &sk_path]
+        .into_iter()
+        .find(|p| p.exists())
+    {
         return Err(format!("{}: exists already", p.display()));
     }
     let backend = RustCryptoBackend;
@@ -141,21 +153,27 @@ fn new_key(scheme: SchemeId, prefix: &str) -> Result<(), String> {
     if !backend.verify(scheme, &kp.public_key, SELF_CHECK_MESSAGE, &signature) {
         return Err("the new key does not verify its own signature".into());
     }
-    for (path, bytes) in paths
-        .iter()
-        .zip([&kp.public_key, &signature, &*kp.secret_key])
-    {
+    let files: Vec<(&Path, &[u8])> = if self_check_signature {
+        vec![
+            (&pk_path, &kp.public_key),
+            (&sig_path, &signature),
+            (&sk_path, &kp.secret_key),
+        ]
+    } else {
+        vec![(&pk_path, &kp.public_key), (&sk_path, &kp.secret_key)]
+    };
+    for (i, (path, bytes)) in files.iter().enumerate() {
         let text = Zeroizing::new(encode_base64(bytes) + "\n");
         if let Err(e) = create_private(path, text.as_bytes()) {
             // Leave no partial set: a public key without its secret key is
             // useless, and a rerun would refuse the files left behind.
-            for done in paths.iter().take_while(|p| *p != path) {
+            for (done, _) in &files[..i] {
                 let _ = fs::remove_file(done);
             }
             return Err(format!("{}: {e}", path.display()));
         }
     }
-    for path in &paths {
+    for (path, _) in &files {
         eprintln!("wrote {}", path.display());
     }
     Ok(())
@@ -247,7 +265,11 @@ fn run(cli: Cli) -> Result<(), String> {
             println!("wallet: {}", f.wallet);
             Ok(())
         }
-        Command::NewKey { scheme, out } => new_key(scheme, &out),
+        Command::NewKey {
+            scheme,
+            out,
+            self_check_signature,
+        } => new_key(scheme, &out, self_check_signature),
         Command::Sign {
             scheme,
             secret_key,
@@ -262,6 +284,7 @@ fn run(cli: Cli) -> Result<(), String> {
             public_key,
             signature,
             message,
+            ..
         } => {
             verify(scheme, &public_key, &signature, message.as_ref())?;
             println!("ok");
@@ -285,16 +308,16 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    /// `new-key` writes a key pair whose signature verifies, `sign`
-    /// reproduces the self-check signature from the secret key, and `sign`
-    /// refuses a message file that is not base64.
+    /// `new-key --self-check-signature` writes a key pair whose signature
+    /// verifies, `sign` reproduces the self-check signature from the secret
+    /// key, and `sign` refuses a message file that is not base64.
     #[test]
     fn new_key_then_sign() {
         let dir = std::env::temp_dir().join(format!("pq-new-key-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let prefix = dir.join("k").display().to_string();
         let scheme = SchemeId::MlDsa44;
-        new_key(scheme, &prefix).unwrap();
+        new_key(scheme, &prefix, true).unwrap();
         let file = |ext: &str| PathBuf::from(format!("{prefix}.{ext}"));
         let pk = read_base64_file(&file("pk")).unwrap();
         let sig = read_base64_file(&file("sig")).unwrap();
@@ -305,7 +328,7 @@ mod tests {
             encode_base64(&sig)
         );
         // A second run refuses to overwrite.
-        assert!(new_key(scheme, &prefix).is_err());
+        assert!(new_key(scheme, &prefix, true).is_err());
         // Another message gives another signature that verifies.
         fs::write(dir.join("m"), encode_base64(b"hello")).unwrap();
         let other = sign(scheme, &file("sk"), Some(&dir.join("m"))).unwrap();
@@ -327,7 +350,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let prefix = dir.join("k").display().to_string();
         let scheme = SchemeId::MlDsa44;
-        new_key(scheme, &prefix).unwrap();
+        new_key(scheme, &prefix, true).unwrap();
         let file = |ext: &str| PathBuf::from(format!("{prefix}.{ext}"));
         // The self-check signature of `new-key`.
         verify(scheme, &file("pk"), &file("sig"), None).unwrap();
@@ -372,6 +395,63 @@ mod tests {
         let err = verify(SchemeId::MlDsa65, &file("pk"), &file("sig"), None).unwrap_err();
         assert!(err.contains("bytes"), "{err}");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Without `--self-check-signature`, `new-key` writes only the key pair,
+    /// and the signature `sign --self-check` makes from it verifies.
+    #[test]
+    fn new_key_without_signature() {
+        let dir = std::env::temp_dir().join(format!("pq-new-key-nosig-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let prefix = dir.join("k").display().to_string();
+        let scheme = SchemeId::MlDsa44;
+        new_key(scheme, &prefix, false).unwrap();
+        let file = |ext: &str| PathBuf::from(format!("{prefix}.{ext}"));
+        assert!(file("pk").exists() && file("sk").exists());
+        assert!(!file("sig").exists());
+        fs::write(file("sig"), sign(scheme, &file("sk"), None).unwrap()).unwrap();
+        verify(scheme, &file("pk"), &file("sig"), None).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `new-key` refuses a prefix whose `PREFIX.sig` exists, even without
+    /// `--self-check-signature`: the old signature would sit beside a key pair
+    /// it does not verify against.
+    #[test]
+    fn new_key_refuses_existing_signature() {
+        let dir = std::env::temp_dir().join(format!("pq-new-key-oldsig-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let prefix = dir.join("k").display().to_string();
+        let file = |ext: &str| PathBuf::from(format!("{prefix}.{ext}"));
+        fs::write(file("sig"), "old\n").unwrap();
+        let err = new_key(SchemeId::MlDsa44, &prefix, false).unwrap_err();
+        assert!(err.contains("exists already"), "{err}");
+        assert!(!file("pk").exists() && !file("sk").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `verify`, like `sign`, needs exactly one of `--self-check` and
+    /// `--message`, and the error without either names both.
+    #[test]
+    fn verify_needs_self_check_or_message() {
+        for (cmd, key) in [("verify", "--public-key"), ("sign", "--secret-key")] {
+            let parse = |extra: &[&str]| {
+                let mut args = vec!["x", cmd, "--scheme", "0x0101", key, "k"];
+                if cmd == "verify" {
+                    args.extend_from_slice(&["--signature", "k.sig"]);
+                }
+                args.extend_from_slice(extra);
+                Cli::try_parse_from(args)
+            };
+            assert!(parse(&["--self-check"]).is_ok());
+            assert!(parse(&["--message", "m"]).is_ok());
+            assert!(parse(&["--self-check", "--message", "m"]).is_err());
+            let err = parse(&[]).err().unwrap().to_string();
+            assert!(
+                err.contains("--self-check") && err.contains("--message"),
+                "{err}"
+            );
+        }
     }
 
     /// Malformed roots are refused by clap, before any work.

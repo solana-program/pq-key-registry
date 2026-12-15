@@ -23,7 +23,7 @@ WALLET="$(solana-keygen pubkey wallet.json)"
 fund payer.json
 
 step "The key holder makes an ML-DSA-44 key: mldsa44.pk, mldsa44.sig (and the secret, mldsa44.sk)"
-run "$KEYGEN" new-key --scheme 0x0101 --out mldsa44
+run "$KEYGEN" new-key --scheme 0x0101 --out mldsa44 --self-check-signature
 demo_passphrase passphrase.txt
 
 REGISTER=(register --wallet-address "$WALLET" "${NET[@]}" --fee-payer payer.json

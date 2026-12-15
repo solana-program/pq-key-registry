@@ -49,8 +49,9 @@ KEY_ARGS=(--keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig)
 ```
 
 Check a key's files before you register it: `solana-pq-keys verify --scheme
-0x0101 --public-key mldsa44.pk --signature mldsa44.sig` prints `ok` if the
-signature is a valid signature of the self-check message by that public key.
+0x0101 --public-key mldsa44.pk --signature mldsa44.sig --self-check` prints
+`ok` if the signature is a valid signature of the self-check message by that
+public key.
 
 Add more keys with more `--keys` and `--import-key` entries. Then set
 `WALLET_ARGS` like this:
@@ -75,12 +76,15 @@ Add more keys with more `--keys` and `--import-key` entries. Then set
 ### 1b. You have no PQ keys: make them now
 
 `solana-pq-keys new-key` makes a key pair from fresh randomness, outside any
-wallet, and writes its public key, its signature of the
-[self-check message](PROTOCOL.md#self-check) and its secret key. The keys are
-then imported, as in 1a, and the wallet is the one you already use.
+wallet, and writes its public key and its secret key. With
+`--self-check-signature` it also writes the key's signature of the
+[self-check message](PROTOCOL.md#self-check), which importing needs; for a key
+made without it, `solana-pq-keys sign --scheme 0x0101 --secret-key mldsa44.sk
+--self-check > mldsa44.sig` writes it later. The keys are then imported, as in
+1a, and the wallet is the one you already use.
 
 ```sh
-solana-pq-keys new-key --scheme 0x0101 --out mldsa44   # mldsa44.pk, .sig, .sk
+solana-pq-keys new-key --scheme 0x0101 --out mldsa44 --self-check-signature   # mldsa44.pk, .sig, .sk
 KEY_ARGS=(--keys 0x0101=1 --import-key 0x0101:0:mldsa44.pk:mldsa44.sig)
 ```
 
