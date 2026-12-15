@@ -89,7 +89,8 @@ enum Command {
         /// File with the base64 secret key.
         #[arg(long)]
         secret_key: PathBuf,
-        /// File with the message to sign, as raw bytes.
+        /// File with the message to sign, in base64 on one line, as
+        /// `base64 -w0` writes it.
         #[arg(
             long,
             required_unless_present = "self_check",
@@ -113,8 +114,8 @@ enum Command {
         /// File with the base64 signature.
         #[arg(long)]
         signature: PathBuf,
-        /// File with the signed message, as raw bytes. Default: the
-        /// self-check message.
+        /// File with the signed message, in base64 on one line, as
+        /// `base64 -w0` writes it. Default: the self-check message.
         #[arg(long)]
         message: Option<PathBuf>,
     },
@@ -159,7 +160,8 @@ fn new_key(scheme: SchemeId, prefix: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The base64 signature of the self-check message, or of the file `message`.
+/// The base64 signature of the self-check message, or of the base64 file
+/// `message`.
 fn sign(scheme: SchemeId, secret_key: &Path, message: Option<&PathBuf>) -> Result<String, String> {
     let text = read_private_file(secret_key)?;
     let secret_key = Zeroizing::new(
@@ -167,7 +169,7 @@ fn sign(scheme: SchemeId, secret_key: &Path, message: Option<&PathBuf>) -> Resul
             .ok_or_else(|| format!("{}: not base64", secret_key.display()))?,
     );
     let message = match message {
-        Some(path) => fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?,
+        Some(path) => read_base64_file(path)?,
         None => SELF_CHECK_MESSAGE.to_vec(),
     };
     let signature = RustCryptoBackend
@@ -176,8 +178,8 @@ fn sign(scheme: SchemeId, secret_key: &Path, message: Option<&PathBuf>) -> Resul
     Ok(encode_base64(&signature))
 }
 
-/// Checks `signature` of the self-check message, or of the file `message`,
-/// against `public_key`.
+/// Checks `signature` of the self-check message, or of the base64 file
+/// `message`, against `public_key`.
 fn verify(
     scheme: SchemeId,
     public_key: &PathBuf,
@@ -187,7 +189,7 @@ fn verify(
     let public_key = read_base64_file(public_key)?;
     let signature = read_base64_file(signature)?;
     let message = match message {
-        Some(path) => fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?,
+        Some(path) => read_base64_file(path)?,
         None => SELF_CHECK_MESSAGE.to_vec(),
     };
     if public_key.len() != scheme.public_key_len() {
@@ -282,8 +284,9 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    /// `new-key` writes a key pair whose signature verifies, and `sign`
-    /// reproduces the self-check signature from the secret key.
+    /// `new-key` writes a key pair whose signature verifies, `sign`
+    /// reproduces the self-check signature from the secret key, and `sign`
+    /// refuses a message file that is not base64.
     #[test]
     fn new_key_then_sign() {
         let dir = std::env::temp_dir().join(format!("pq-new-key-{}", std::process::id()));
@@ -303,15 +306,20 @@ mod tests {
         // A second run refuses to overwrite.
         assert!(new_key(scheme, &prefix).is_err());
         // Another message gives another signature that verifies.
-        fs::write(dir.join("m"), b"hello").unwrap();
+        fs::write(dir.join("m"), encode_base64(b"hello")).unwrap();
         let other = sign(scheme, &file("sk"), Some(&dir.join("m"))).unwrap();
         let other = solana_pq_key_registry_keys::keyfile::decode_base64(&other).unwrap();
         assert!(RustCryptoBackend.verify(scheme, &pk, b"hello", &other));
+        // A message file that is not base64.
+        fs::write(dir.join("raw"), "not base64!").unwrap();
+        let err = sign(scheme, &file("sk"), Some(&dir.join("raw"))).unwrap_err();
+        assert!(err.contains("not base64"), "{err}");
         fs::remove_dir_all(&dir).unwrap();
     }
 
     /// `verify` accepts what `new-key` and `sign` write, and refuses a wrong
-    /// message, a tampered signature and a public key of the wrong scheme.
+    /// message, a message that is not base64, a tampered signature and a
+    /// public key of the wrong scheme.
     #[test]
     fn verify_checks_the_signature_and_the_key() {
         let dir = std::env::temp_dir().join(format!("pq-verify-{}", std::process::id()));
@@ -323,7 +331,7 @@ mod tests {
         // The self-check signature of `new-key`.
         verify(scheme, &file("pk"), &file("sig"), None).unwrap();
         // A signature of a file, made by `sign`.
-        fs::write(dir.join("m"), b"hello").unwrap();
+        fs::write(dir.join("m"), encode_base64(b"hello")).unwrap();
         let sig = sign(scheme, &file("sk"), Some(&dir.join("m"))).unwrap();
         fs::write(dir.join("m.sig"), sig + "\n").unwrap();
         verify(
@@ -336,7 +344,7 @@ mod tests {
         // The same signature is not one of the self-check message.
         assert!(verify(scheme, &file("pk"), &dir.join("m.sig"), None).is_err());
         // Another message.
-        fs::write(dir.join("other"), b"bye").unwrap();
+        fs::write(dir.join("other"), encode_base64(b"bye")).unwrap();
         assert!(verify(
             scheme,
             &file("pk"),
@@ -344,6 +352,16 @@ mod tests {
             Some(&dir.join("other"))
         )
         .is_err());
+        // A message file that is not base64.
+        fs::write(dir.join("raw"), "not base64!").unwrap();
+        let err = verify(
+            scheme,
+            &file("pk"),
+            &dir.join("m.sig"),
+            Some(&dir.join("raw")),
+        )
+        .unwrap_err();
+        assert!(err.contains("not base64"), "{err}");
         // A tampered signature.
         let mut bytes = read_base64_file(&file("sig")).unwrap();
         bytes[0] ^= 1;

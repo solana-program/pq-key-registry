@@ -212,7 +212,7 @@ Options:
       --scheme <SCHEME>          Signature scheme ID in hex, see `schemes`
   -v, --verbose                  Also print the progress of the self-check
       --secret-key <SECRET_KEY>  File with the base64 secret key
-      --message <MESSAGE>        File with the message to sign, as raw bytes
+      --message <MESSAGE>        File with the message to sign, in base64 on one line, as `base64 -w0` writes it
       --self-check               Sign the self-check message instead of a file
   -h, --help                     Print help
 ```
@@ -229,7 +229,7 @@ Options:
   -v, --verbose                  Also print the progress of the self-check
       --public-key <PUBLIC_KEY>  File with the base64 public key
       --signature <SIGNATURE>    File with the base64 signature
-      --message <MESSAGE>        File with the signed message, as raw bytes. Default: the self-check message
+      --message <MESSAGE>        File with the signed message, in base64 on one line, as `base64 -w0` writes it. Default: the self-check message
   -h, --help                     Print help
 ```
 
