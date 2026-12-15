@@ -11,9 +11,7 @@ use {
     solana_account::Account,
     solana_address::Address,
     solana_instruction::{AccountMeta, Instruction},
-    solana_pq_key_registry_interface::{
-        error::RegistryError, instruction, lock::lock_of, SYSTEM_PROGRAM_ID,
-    },
+    solana_pq_key_registry_interface::{error::RegistryError, instruction, lock::lock_of},
     solana_program_error::ProgramError,
 };
 
@@ -52,7 +50,7 @@ fn instructions_must_be_top_level() {
     );
     assert_eq!(r.program_result, custom(RegistryError::NotTopLevel));
     let acct = r.get_account(&env.registry).unwrap();
-    assert_eq!(acct.owner, SYSTEM_PROGRAM_ID);
+    assert_eq!(acct.owner, solana_system_interface::program::id());
     assert!(acct.data.is_empty());
 
     // `Update` and `Close` with the right unlock, as one leaked by an expired

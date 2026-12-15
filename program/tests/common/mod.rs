@@ -17,7 +17,6 @@ use {
         find_registry_address, instruction,
         lock::{lock_of, LockNonce},
         state::ACCOUNT_LEN,
-        SYSTEM_PROGRAM_ID,
     },
     solana_program_error::ProgramError,
 };
@@ -59,7 +58,7 @@ pub fn setup() -> Env {
 }
 
 pub fn system_account(lamports: u64) -> Account {
-    Account::empty(lamports, &SYSTEM_PROGRAM_ID)
+    Account::empty(lamports, &solana_system_interface::program::id())
 }
 
 pub fn custom(e: RegistryError) -> ProgramResult {

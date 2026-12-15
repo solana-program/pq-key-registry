@@ -15,16 +15,18 @@ pinocchio = { workspace = true }
 pinocchio-system = { workspace = true }
 solana-address = { workspace = true, features = ["curve25519"] }
 solana-hash = { workspace = true }
-solana-pq-key-registry-interface = { workspace = true }
+solana-pq-key-registry-interface = { workspace = true, features = ["wincode"] }
+wincode = { workspace = true }
 
 [dev-dependencies]
-solana-address = { workspace = true, features = ["atomic"] }
 # Tests run the compiled program: `cargo build-sbf` first.
 mollusk-svm = { workspace = true }
-solana-pq-key-registry-interface = { workspace = true, features = ["alloc"] }
 solana-account = { workspace = true }
+solana-address = { workspace = true, features = ["atomic"] }
+solana-pq-key-registry-interface = { workspace = true, features = ["alloc"] }
 solana-instruction = { workspace = true }
 solana-program-error = { workspace = true }
+solana-system-interface = { workspace = true }
 
 [lints]
 workspace = true

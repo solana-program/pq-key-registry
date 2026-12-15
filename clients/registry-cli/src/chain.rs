@@ -15,7 +15,7 @@ use {
         error::RegistryError,
         find_registry_address, instruction,
         lock::LockNonce,
-        state::{Registry, ACCOUNT_LEN},
+        state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
         PROGRAM_ID,
     },
     solana_rpc_client::rpc_client::RpcClient,
@@ -25,6 +25,7 @@ use {
     solana_transaction::Transaction,
     solana_transaction_error::TransactionError,
     std::path::PathBuf,
+    wincode::ZeroCopy,
 };
 
 /// Which cluster and program to talk to.
@@ -200,10 +201,11 @@ impl Client {
             // Only lamports sent to the not-yet-created PDA.
             return Ok(None);
         }
-        let reg = Registry::unpack_initialized(&account.data)
-            .filter(|r| r.wallet == wallet.to_bytes())
+        let reg = Registry::from_bytes(&account.data)
+            .ok()
+            .filter(|r| r.account_version == ACCOUNT_VERSION && r.wallet == wallet.to_bytes())
             .ok_or_else(|| format!("registry account {address} is malformed"))?;
-        Ok(Some(reg))
+        Ok(Some(reg.clone()))
     }
 
     /// Builds the transaction of `ixs` and signs it with the keypairs `auth`

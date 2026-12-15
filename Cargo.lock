@@ -4045,6 +4045,7 @@ dependencies = [
  "solana-pq-key-registry-interface",
  "solana-sha256-hasher",
  "solana-system-interface",
+ "wincode",
 ]
 
 [[package]]
@@ -4086,6 +4087,8 @@ dependencies = [
  "solana-instruction 4.0.0",
  "solana-pq-key-registry-interface",
  "solana-program-error",
+ "solana-system-interface",
+ "wincode",
 ]
 
 [[package]]

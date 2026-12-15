@@ -15,7 +15,7 @@ path = "src/main.rs"
 base64 = { workspace = true }
 clap = { workspace = true }
 solana-pq-key-registry-cli-common = { workspace = true }
-solana-pq-key-registry-interface = { workspace = true, features = ["alloc"] }
+solana-pq-key-registry-interface = { workspace = true, features = ["alloc", "wincode"] }
 solana-pq-key-registry-keys = { workspace = true }
 solana-address = { workspace = true, features = ["atomic", "curve25519"] }
 solana-commitment-config = { workspace = true }
@@ -29,6 +29,7 @@ solana-signature = { workspace = true }
 solana-signer = { workspace = true }
 solana-transaction = { workspace = true }
 solana-transaction-error = { workspace = true }
+wincode = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]

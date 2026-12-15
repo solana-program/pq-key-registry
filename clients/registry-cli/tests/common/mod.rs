@@ -265,8 +265,8 @@ pub fn registered(f: &Fixture) -> [u8; 16] {
         lock_nonce: nonce,
         lock: secret.lock(&nonce),
     };
-    let mut data = vec![0u8; ACCOUNT_LEN];
-    reg.pack(&mut data).unwrap();
+    let mut data = Vec::with_capacity(ACCOUNT_LEN);
+    wincode::serialize_into(&mut data, &reg).unwrap();
     *f.rpc.node.1.lock().unwrap() = Some((f.program_id, data));
     nonce
 }

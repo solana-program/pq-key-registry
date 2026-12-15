@@ -11,9 +11,9 @@ use {
         instruction,
         lock::lock_of,
         state::{Registry, ACCOUNT_VERSION},
-        SYSTEM_PROGRAM_ID,
     },
     solana_program_error::ProgramError,
+    wincode::ZeroCopy,
 };
 
 #[test]
@@ -25,8 +25,8 @@ fn create_update_close() {
     assert_eq!(acct.owner, env.program_id);
     assert_eq!(acct.lamports, env.rent());
     assert_eq!(
-        Registry::unpack(&acct.data).unwrap(),
-        Registry {
+        Registry::from_bytes(&acct.data).unwrap(),
+        &Registry {
             account_version: ACCOUNT_VERSION,
             bump: env.bump,
             wallet: env.wallet.to_bytes(),
@@ -43,7 +43,7 @@ fn create_update_close() {
     );
     assert_eq!(r.program_result, ProgramResult::Success);
     let acct = r.get_account(&env.registry).unwrap().clone();
-    let reg = Registry::unpack(&acct.data).unwrap();
+    let reg = Registry::from_bytes(&acct.data).unwrap();
     assert_eq!(
         (reg.root, reg.lock_nonce, reg.lock),
         (h(8), NONCE_1, lock_of(UNLOCK_1.as_bytes()))
@@ -75,7 +75,7 @@ fn create_update_close() {
     let closed = r.get_account(&env.registry).unwrap();
     assert_eq!(closed.lamports, 0);
     assert!(closed.data.is_empty());
-    assert_eq!(closed.owner, SYSTEM_PROGRAM_ID);
+    assert_eq!(closed.owner, solana_system_interface::program::id());
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn create_needs_the_deposit_at_the_registry() {
     assert_eq!(r, ProgramResult::Success);
     assert_eq!(acct.owner, env.program_id);
     assert_eq!(acct.lamports, env.rent() + 1);
-    assert_eq!(Registry::unpack(&acct.data).unwrap().root, h(7));
+    assert_eq!(Registry::from_bytes(&acct.data).unwrap().root, h(7));
 }
 
 #[test]
