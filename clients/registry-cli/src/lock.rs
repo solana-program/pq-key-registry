@@ -120,7 +120,7 @@ impl<'a> SeedOrPassphrase<'a> {
             Self::Seed(s) => s.unlock(&reg.lock_nonce),
             Self::Passphrase(s) => s.unlock(&reg.lock_nonce),
         };
-        if lock_of(&Hash::new_from_array(*unlock)) != reg.lock {
+        if lock_of(&unlock) != reg.lock {
             return Err(
                 "the registered update lock does not open with this passphrase or \
                         wallet seed (a lock set with a passphrase needs it, with \

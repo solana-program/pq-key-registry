@@ -131,7 +131,7 @@ fn load(
     if *registry.address() != expected {
         return Err(err(RegistryError::InvalidRegistryAddress));
     }
-    if lock_of(unlock) != reg.lock {
+    if lock_of(unlock.as_bytes()) != reg.lock {
         return Err(err(RegistryError::WrongUnlock));
     }
     Ok(reg)

@@ -73,7 +73,13 @@ impl Env {
 
     /// `Create` with the lock opened by [`UNLOCK_0`].
     pub fn create_ix(&self, wallet: Address, root: Hash) -> Instruction {
-        instruction::create(&self.program_id, &wallet, root, NONCE_0, lock_of(&UNLOCK_0))
+        instruction::create(
+            &self.program_id,
+            &wallet,
+            root,
+            NONCE_0,
+            lock_of(UNLOCK_0.as_bytes()),
+        )
     }
 
     /// `Update` with `unlock`, setting the lock opened by [`UNLOCK_1`].
@@ -84,7 +90,7 @@ impl Env {
             new_root,
             unlock,
             NONCE_1,
-            lock_of(&UNLOCK_1),
+            lock_of(UNLOCK_1.as_bytes()),
         )
     }
 

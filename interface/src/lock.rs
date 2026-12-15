@@ -29,8 +29,10 @@ pub type LockNonce = [u8; 16];
 pub const ZERO_LOCK: Hash = Hash::new_from_array([0u8; 32]);
 
 /// The lock that `unlock` opens.
-pub fn lock_of(unlock: &Hash) -> Hash {
-    hashv(&[&tag_len(LOCK_TAG), LOCK_TAG, unlock.as_ref()])
+///
+/// Takes a raw byte array to allow for proper zeroizing from clients.
+pub fn lock_of(unlock: &[u8; 32]) -> Hash {
+    hashv(&[&tag_len(LOCK_TAG), LOCK_TAG, unlock])
 }
 
 #[cfg(test)]
@@ -47,7 +49,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            hex::encode(lock_of(&Hash::new_from_array(unlock))),
+            hex::encode(lock_of(&unlock)),
             "9a08104f66c8bfdc4b2ef92710cdcaa9ceaeb68ecaf6e0bdb402f21cf4df69ae"
         );
     }

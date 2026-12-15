@@ -96,7 +96,7 @@ impl WalletSeed {
 
     /// The lock set with `nonce`: what `Create` and `Update` store.
     pub fn lock(&self, nonce: &LockNonce) -> Hash {
-        lock_of_unlock(&self.unlock(nonce))
+        lock_of(&self.unlock(nonce))
     }
 }
 
@@ -105,11 +105,6 @@ fn prk(secret: &[u8; 32]) -> Hkdf<Sha256> {
     // The salt is a public constant: nothing to zeroize.
     let salt = [&tag_len(SALT)[..], SALT].concat();
     Hkdf::<Sha256>::new(Some(&salt), secret)
-}
-
-/// The lock that `unlock` opens.
-fn lock_of_unlock(unlock: &[u8; 32]) -> Hash {
-    lock_of(&Hash::new_from_array(*unlock))
 }
 
 fn unlock_of(prk: &Hkdf<Sha256>, nonce: &LockNonce) -> Zeroizing<[u8; 32]> {
@@ -175,7 +170,7 @@ impl LockSecret {
 
     /// The lock set with `nonce`: what `Create` and `Update` store.
     pub fn lock(&self, nonce: &LockNonce) -> Hash {
-        lock_of_unlock(&self.unlock(nonce))
+        lock_of(&self.unlock(nonce))
     }
 }
 

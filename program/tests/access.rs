@@ -152,7 +152,7 @@ fn update_and_close_check_ownership() {
             h(9),
             UNLOCK_0,
             NONCE_0,
-            lock_of(&UNLOCK_0),
+            lock_of(UNLOCK_0.as_bytes()),
         ),
         &[
             (env.wallet, system_account(SOL)),

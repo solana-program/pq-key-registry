@@ -32,7 +32,7 @@ fn create_update_close() {
             wallet: env.wallet.to_bytes(),
             root: h(7),
             lock_nonce: NONCE_0,
-            lock: lock_of(&UNLOCK_0),
+            lock: lock_of(UNLOCK_0.as_bytes()),
         }
     );
 
@@ -46,7 +46,7 @@ fn create_update_close() {
     let reg = Registry::unpack(&acct.data).unwrap();
     assert_eq!(
         (reg.root, reg.lock_nonce, reg.lock),
-        (h(8), NONCE_1, lock_of(&UNLOCK_1))
+        (h(8), NONCE_1, lock_of(UNLOCK_1.as_bytes()))
     );
 
     // The revealed unlock no longer opens anything.
