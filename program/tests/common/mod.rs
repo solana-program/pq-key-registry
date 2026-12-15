@@ -10,6 +10,7 @@ use {
     mollusk_svm::{program::keyed_account_for_system_program, result::ProgramResult, Mollusk},
     solana_account::Account,
     solana_address::Address,
+    solana_hash::Hash,
     solana_instruction::Instruction,
     solana_pq_key_registry_interface::{
         error::RegistryError,
@@ -25,10 +26,15 @@ pub const SOL: u64 = 1_000_000_000;
 
 /// The lock `Create` sets in these tests, and the unlock that opens it.
 pub const NONCE_0: LockNonce = [0x22; 16];
-pub const UNLOCK_0: [u8; 32] = [0x11; 32];
+pub const UNLOCK_0: Hash = h(0x11);
 /// The lock `Update` sets in these tests, and the unlock that opens it.
 pub const NONCE_1: LockNonce = [0x44; 16];
-pub const UNLOCK_1: [u8; 32] = [0x33; 32];
+pub const UNLOCK_1: Hash = h(0x33);
+
+/// The hash whose 32 bytes are all `b`.
+pub const fn h(b: u8) -> Hash {
+    Hash::new_from_array([b; 32])
+}
 
 pub struct Env {
     pub mollusk: Mollusk,
@@ -66,12 +72,12 @@ impl Env {
     }
 
     /// `Create` with the lock opened by [`UNLOCK_0`].
-    pub fn create_ix(&self, wallet: Address, root: [u8; 32]) -> Instruction {
+    pub fn create_ix(&self, wallet: Address, root: Hash) -> Instruction {
         instruction::create(&self.program_id, &wallet, root, NONCE_0, lock_of(&UNLOCK_0))
     }
 
     /// `Update` with `unlock`, setting the lock opened by [`UNLOCK_1`].
-    pub fn update_ix(&self, wallet: Address, new_root: [u8; 32], unlock: [u8; 32]) -> Instruction {
+    pub fn update_ix(&self, wallet: Address, new_root: Hash, unlock: Hash) -> Instruction {
         instruction::update(
             &self.program_id,
             &wallet,
@@ -82,13 +88,13 @@ impl Env {
         )
     }
 
-    pub fn close_ix(&self, wallet: Address, destination: Address, unlock: [u8; 32]) -> Instruction {
+    pub fn close_ix(&self, wallet: Address, destination: Address, unlock: Hash) -> Instruction {
         instruction::close(&self.program_id, &wallet, &destination, unlock)
     }
 
     /// Runs `Create` against a registry account in state `registry_account`
     /// and returns the result and the resulting registry account.
-    pub fn create(&self, registry_account: Account, root: [u8; 32]) -> (ProgramResult, Account) {
+    pub fn create(&self, registry_account: Account, root: Hash) -> (ProgramResult, Account) {
         let r = self.mollusk.process_instruction(
             &self.create_ix(self.wallet, root),
             &[
@@ -108,7 +114,7 @@ impl Env {
     }
 
     /// A registry account as `Create` leaves it.
-    pub fn registered(&self, root: [u8; 32]) -> Account {
+    pub fn registered(&self, root: Hash) -> Account {
         let (r, acct) = self.create(self.funded(), root);
         assert_eq!(r, ProgramResult::Success);
         acct

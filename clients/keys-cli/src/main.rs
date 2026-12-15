@@ -5,13 +5,14 @@
 
 use {
     clap::{Parser, Subcommand},
+    solana_hash::Hash,
     solana_pq_key_registry_cli_common::{
         import::read_base64_file,
         keys::{create_private, KeyArgs},
         parse_root, read_key_file,
         secret::read_private_file,
     },
-    solana_pq_key_registry_interface::{merkle::Hash32, scheme::SchemeId},
+    solana_pq_key_registry_interface::scheme::SchemeId,
     solana_pq_key_registry_keys::{
         backend::{os_random, RustCryptoBackend, SignatureBackend},
         kat,
@@ -60,7 +61,7 @@ enum Command {
         keys: KeyArgs,
         /// Expected root, base64.
         #[arg(long, value_parser = parse_root)]
-        root: Hash32,
+        root: Hash,
     },
     /// Check a key file offline: rebuild the root from its keys. Needs no
     /// secret.
@@ -226,7 +227,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Root(args) => {
             let (address, seed) = args.wallet.identity()?;
             let c = args.checked_commitment(&address, seed.as_ref(), verbose)?;
-            println!("{}", encode_base64(&c.root()));
+            println!("{}", encode_base64(c.root().as_ref()));
             args.write_outputs(&c, seed.as_ref())
         }
         Command::SelfCheck { keys, root } => {

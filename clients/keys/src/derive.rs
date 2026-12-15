@@ -28,10 +28,10 @@
 use {
     hkdf::Hkdf,
     sha2::Sha256,
+    solana_hash::Hash,
     solana_keypair::Keypair,
     solana_pq_key_registry_interface::{
         lock::{lock_of, LockNonce, UNLOCK_TAG},
-        merkle::Hash32,
         scheme::SchemeId,
         tag_len,
     },
@@ -88,14 +88,15 @@ impl WalletSeed {
         out
     }
 
-    /// The unlock of the lock set with `nonce`.
-    pub fn unlock(&self, nonce: &LockNonce) -> Zeroizing<Hash32> {
+    /// The unlock of the lock set with `nonce`. A secret, so it is kept as
+    /// zeroizing bytes: convert it to a [`solana_hash::Hash`] only to send it.
+    pub fn unlock(&self, nonce: &LockNonce) -> Zeroizing<[u8; 32]> {
         unlock_of(&self.hkdf(), nonce)
     }
 
     /// The lock set with `nonce`: what `Create` and `Update` store.
-    pub fn lock(&self, nonce: &LockNonce) -> Hash32 {
-        lock_of(&self.unlock(nonce))
+    pub fn lock(&self, nonce: &LockNonce) -> Hash {
+        lock_of_unlock(&self.unlock(nonce))
     }
 }
 
@@ -106,7 +107,12 @@ fn prk(secret: &[u8; 32]) -> Hkdf<Sha256> {
     Hkdf::<Sha256>::new(Some(&salt), secret)
 }
 
-fn unlock_of(prk: &Hkdf<Sha256>, nonce: &LockNonce) -> Zeroizing<Hash32> {
+/// The lock that `unlock` opens.
+fn lock_of_unlock(unlock: &[u8; 32]) -> Hash {
+    lock_of(&Hash::new_from_array(*unlock))
+}
+
+fn unlock_of(prk: &Hkdf<Sha256>, nonce: &LockNonce) -> Zeroizing<[u8; 32]> {
     let info = [&tag_len(UNLOCK_TAG)[..], UNLOCK_TAG, nonce].concat();
     let mut out = Zeroizing::new([0u8; 32]);
     prk.expand(&info, &mut out[..])
@@ -161,14 +167,15 @@ impl LockSecret {
         Ok(Self(*out))
     }
 
-    /// The unlock of the lock set with `nonce`.
-    pub fn unlock(&self, nonce: &LockNonce) -> Zeroizing<Hash32> {
+    /// The unlock of the lock set with `nonce`. A secret, so it is kept as
+    /// zeroizing bytes: convert it to a [`solana_hash::Hash`] only to send it.
+    pub fn unlock(&self, nonce: &LockNonce) -> Zeroizing<[u8; 32]> {
         unlock_of(&prk(&self.0), nonce)
     }
 
     /// The lock set with `nonce`: what `Create` and `Update` store.
-    pub fn lock(&self, nonce: &LockNonce) -> Hash32 {
-        lock_of(&self.unlock(nonce))
+    pub fn lock(&self, nonce: &LockNonce) -> Hash {
+        lock_of_unlock(&self.unlock(nonce))
     }
 }
 

@@ -42,7 +42,7 @@ fn instructions_must_be_top_level() {
 
     // `Create`.
     let r = env.mollusk.process_instruction(
-        &via_cpi(&env.create_ix(env.wallet, [7; 32])),
+        &via_cpi(&env.create_ix(env.wallet, h(7))),
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, env.funded()),
@@ -57,9 +57,9 @@ fn instructions_must_be_top_level() {
 
     // `Update` and `Close` with the right unlock, as one leaked by an expired
     // or dropped transaction.
-    let registered = env.registered([7; 32]);
+    let registered = env.registered(h(7));
     let r = env.mollusk.process_instruction(
-        &via_cpi(&env.update_ix(env.wallet, [8; 32], UNLOCK_0)),
+        &via_cpi(&env.update_ix(env.wallet, h(8), UNLOCK_0)),
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, registered.clone()),
@@ -84,7 +84,7 @@ fn instructions_must_be_top_level() {
 
     // The same instructions as instructions of the transaction.
     let r = env.mollusk.process_instruction(
-        &env.update_ix(env.wallet, [8; 32], UNLOCK_0),
+        &env.update_ix(env.wallet, h(8), UNLOCK_0),
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, registered),
@@ -105,11 +105,11 @@ fn instructions_must_be_top_level() {
 #[test]
 fn update_and_close_check_ownership() {
     let env = setup();
-    let acct = env.registered([7; 32]);
+    let acct = env.registered(h(7));
     let other = Address::new_unique();
 
     // Another wallet cannot update or close this registry.
-    let mut ix = env.update_ix(other, [9; 32], UNLOCK_0);
+    let mut ix = env.update_ix(other, h(9), UNLOCK_0);
     ix.accounts[1].pubkey = env.registry;
     let r = env.mollusk.process_instruction(
         &ix,
@@ -126,7 +126,7 @@ fn update_and_close_check_ownership() {
 
     // Zero root.
     let r = env.mollusk.process_instruction(
-        &env.update_ix(env.wallet, [0; 32], UNLOCK_0),
+        &env.update_ix(env.wallet, h(0), UNLOCK_0),
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, acct.clone()),
@@ -136,14 +136,7 @@ fn update_and_close_check_ownership() {
 
     // Zero next lock.
     let r = env.mollusk.process_instruction(
-        &instruction::update(
-            &env.program_id,
-            &env.wallet,
-            [9; 32],
-            UNLOCK_0,
-            NONCE_1,
-            [0; 32],
-        ),
+        &instruction::update(&env.program_id, &env.wallet, h(9), UNLOCK_0, NONCE_1, h(0)),
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, acct.clone()),
@@ -156,7 +149,7 @@ fn update_and_close_check_ownership() {
         &instruction::update(
             &env.program_id,
             &env.wallet,
-            [9; 32],
+            h(9),
             UNLOCK_0,
             NONCE_0,
             lock_of(&UNLOCK_0),
@@ -180,7 +173,7 @@ fn update_and_close_check_ownership() {
 
     // No registration.
     let r = env.mollusk.process_instruction(
-        &env.update_ix(env.wallet, [9; 32], UNLOCK_0),
+        &env.update_ix(env.wallet, h(9), UNLOCK_0),
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, Account::default()),
@@ -190,7 +183,7 @@ fn update_and_close_check_ownership() {
 
     // Valid-looking registry data at an address that is not the PDA.
     let fake = Address::new_unique();
-    let mut ix = env.update_ix(env.wallet, [9; 32], UNLOCK_0);
+    let mut ix = env.update_ix(env.wallet, h(9), UNLOCK_0);
     ix.accounts[1].pubkey = fake;
     let r = env.mollusk.process_instruction(
         &ix,
@@ -205,7 +198,7 @@ fn update_and_close_check_ownership() {
     let mut foreign = acct;
     foreign.owner = Address::new_unique();
     let r = env.mollusk.process_instruction(
-        &env.update_ix(env.wallet, [9; 32], UNLOCK_0),
+        &env.update_ix(env.wallet, h(9), UNLOCK_0),
         &[(env.wallet, system_account(SOL)), (env.registry, foreign)],
     );
     assert_eq!(
@@ -217,10 +210,10 @@ fn update_and_close_check_ownership() {
 #[test]
 fn update_and_close_need_the_unlock() {
     let env = setup();
-    let acct = env.registered([7; 32]);
-    let wrong = [0x99; 32];
+    let acct = env.registered(h(7));
+    let wrong = h(0x99);
     let r = env.mollusk.process_instruction(
-        &env.update_ix(env.wallet, [8; 32], wrong),
+        &env.update_ix(env.wallet, h(8), wrong),
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, acct.clone()),
@@ -242,7 +235,7 @@ fn update_and_close_need_the_unlock() {
 #[test]
 fn update_and_close_need_the_signature_and_accounts() {
     let env = setup();
-    let acct = env.registered([7; 32]);
+    let acct = env.registered(h(7));
     let dest = Address::new_unique();
     let update_accounts = [
         (env.wallet, system_account(SOL)),
@@ -256,7 +249,7 @@ fn update_and_close_need_the_signature_and_accounts() {
     let failure = |e| ProgramResult::Failure(e);
 
     // The wallet did not sign.
-    let mut ix = env.update_ix(env.wallet, [8; 32], UNLOCK_0);
+    let mut ix = env.update_ix(env.wallet, h(8), UNLOCK_0);
     ix.accounts[0].is_signer = false;
     let r = env.mollusk.process_instruction(&ix, &update_accounts);
     assert_eq!(
@@ -272,7 +265,7 @@ fn update_and_close_need_the_signature_and_accounts() {
     );
 
     // The registry is not writable.
-    let mut ix = env.update_ix(env.wallet, [8; 32], UNLOCK_0);
+    let mut ix = env.update_ix(env.wallet, h(8), UNLOCK_0);
     ix.accounts[1].is_writable = false;
     let r = env.mollusk.process_instruction(&ix, &update_accounts);
     assert_eq!(r.program_result, failure(ProgramError::InvalidArgument));
@@ -293,7 +286,7 @@ fn update_and_close_need_the_signature_and_accounts() {
     );
 
     // Data that is not an instruction.
-    let mut ix = env.update_ix(env.wallet, [8; 32], UNLOCK_0);
+    let mut ix = env.update_ix(env.wallet, h(8), UNLOCK_0);
     ix.data.pop();
     let r = env.mollusk.process_instruction(&ix, &update_accounts);
     assert_eq!(

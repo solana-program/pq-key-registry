@@ -167,7 +167,7 @@ mod tests {
             "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk"
         );
         assert_eq!(
-            encode_base64(&commitment.root()),
+            encode_base64(commitment.root().as_ref()),
             "6N1aOfrehWgbhKtEpKh4l4RdCbKB9EuUz4fcudR44uU="
         );
         let _ = std::fs::remove_file(file);

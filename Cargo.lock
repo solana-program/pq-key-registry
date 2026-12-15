@@ -4019,6 +4019,7 @@ dependencies = [
  "rpassword",
  "solana-address 2.9.1",
  "solana-derivation-path",
+ "solana-hash",
  "solana-keypair",
  "solana-pq-key-registry-interface",
  "solana-pq-key-registry-keys",
@@ -4039,6 +4040,7 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "solana-address 2.9.1",
+ "solana-hash",
  "solana-instruction 4.0.0",
  "solana-pq-key-registry-interface",
  "solana-sha256-hasher",
@@ -4062,6 +4064,7 @@ dependencies = [
  "sha2 0.11.3",
  "slh-dsa",
  "solana-address 2.9.1",
+ "solana-hash",
  "solana-keypair",
  "solana-pq-key-registry-interface",
  "solana-signer",
@@ -4079,6 +4082,7 @@ dependencies = [
  "pinocchio-system",
  "solana-account",
  "solana-address 2.9.1",
+ "solana-hash",
  "solana-instruction 4.0.0",
  "solana-pq-key-registry-interface",
  "solana-program-error",
@@ -4089,6 +4093,7 @@ name = "solana-pq-keys"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "solana-hash",
  "solana-pq-key-registry-cli-common",
  "solana-pq-key-registry-interface",
  "solana-pq-key-registry-keys",

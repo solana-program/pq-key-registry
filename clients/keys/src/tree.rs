@@ -2,10 +2,9 @@
 
 use {
     crate::{backend::SignatureBackend, derive::WalletSeed, keyset::KeySet, Error},
+    solana_hash::Hash,
     solana_pq_key_registry_interface::{
-        merkle::{
-            leaf_hash, node_hash, public_key_hash, registered_root, Hash32, MerkleProof, EMPTY_LEAF,
-        },
+        merkle::{leaf_hash, node_hash, public_key_hash, registered_root, MerkleProof, EMPTY_LEAF},
         scheme::{SchemeId, NUM_LEAVES, TREE_HEIGHT},
     },
 };
@@ -16,11 +15,11 @@ pub const SELF_CHECK_MESSAGE: &[u8] = b"solana-pq-key-registry/v1/self-check";
 /// A full binary Merkle tree over [`NUM_LEAVES`] leaves.
 pub struct KeyTree {
     /// `layers[0]` are the leaves, `layers[TREE_HEIGHT]` is `[tree_root]`.
-    layers: Vec<Vec<Hash32>>,
+    layers: Vec<Vec<Hash>>,
 }
 
 impl KeyTree {
-    pub fn from_leaves(leaves: Vec<Hash32>) -> Self {
+    pub fn from_leaves(leaves: Vec<Hash>) -> Self {
         assert_eq!(leaves.len(), NUM_LEAVES);
         let mut layers = vec![leaves];
         while layers.last().unwrap().len() > 1 {
@@ -38,16 +37,16 @@ impl KeyTree {
     }
 
     /// The tree root; the registered root also binds the wallet and key set.
-    pub fn tree_root(&self) -> Hash32 {
+    pub fn tree_root(&self) -> Hash {
         self.layers[TREE_HEIGHT][0]
     }
 
-    pub fn leaf(&self, index: usize) -> Hash32 {
+    pub fn leaf(&self, index: usize) -> Hash {
         self.layers[0][index]
     }
 
     pub fn proof(&self, index: usize) -> MerkleProof {
-        let mut proof = [[0u8; 32]; TREE_HEIGHT];
+        let mut proof = [Hash::default(); TREE_HEIGHT];
         let mut idx = index;
         for (level, p) in proof.iter_mut().enumerate() {
             *p = self.layers[level][idx ^ 1];
@@ -89,13 +88,13 @@ pub struct Commitment {
 
 impl Commitment {
     /// The root to register: binds the wallet, the key set and the tree.
-    pub fn root(&self) -> Hash32 {
+    pub fn root(&self) -> Hash {
         root_of(&self.wallet, &self.key_set, &self.tree)
     }
 }
 
 /// The registered root of `tree` for `wallet` and `key_set`.
-pub fn root_of(wallet: &[u8; 32], key_set: &KeySet, tree: &KeyTree) -> Hash32 {
+pub fn root_of(wallet: &[u8; 32], key_set: &KeySet, tree: &KeyTree) -> Hash {
     registered_root(wallet, &key_set.encoded(), &tree.tree_root())
 }
 

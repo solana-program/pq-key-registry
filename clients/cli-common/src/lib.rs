@@ -21,7 +21,7 @@ pub fn read_key_file(
 }
 
 /// A root, 32 bytes in base64, for clap.
-pub fn parse_root(s: &str) -> Result<solana_pq_key_registry_interface::merkle::Hash32, String> {
+pub fn parse_root(s: &str) -> Result<solana_hash::Hash, String> {
     solana_pq_key_registry_keys::keyfile::decode_hash(s)
         .ok_or_else(|| "root must be 32 bytes, base64".into())
 }

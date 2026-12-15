@@ -12,10 +12,11 @@ use {
     chain::{Client, NetArgs, SignerArgs},
     clap::{Args, Parser, Subcommand},
     solana_address::Address,
+    solana_hash::Hash,
     solana_pq_key_registry_cli_common::{
         keys::KeyArgs, parse_root, read_key_file, wallet::WalletArgs,
     },
-    solana_pq_key_registry_interface::{lock::LockNonce, merkle::Hash32},
+    solana_pq_key_registry_interface::lock::LockNonce,
     solana_pq_key_registry_keys::keyfile::{decode_base64, encode_base64},
     std::{path::PathBuf, process::ExitCode},
 };
@@ -109,7 +110,7 @@ enum Command {
         key_file: Option<PathBuf>,
         /// Root to compare against, base64 (e.g. from `root`).
         #[arg(long, value_parser = parse_root)]
-        root: Option<Hash32>,
+        root: Option<Hash>,
     },
 }
 
@@ -124,14 +125,14 @@ fn register(args: SendArgs) -> Result<(), String> {
     if let Some(reg) = s.client.fetch(&s.wallet)? {
         return Err(format!(
             "already registered (root {}); use `update`",
-            encode_base64(&reg.root)
+            encode_base64(reg.root.as_ref())
         ));
     }
     let c = args
         .keys
         .checked_commitment(&s.wallet, s.seed.as_ref(), verbose::is_verbose())?;
     let root = c.root();
-    vprintln!("root:     {}", encode_base64(&root));
+    vprintln!("root:     {}", encode_base64(root.as_ref()));
     vprintln!("keys:     {}", args.keys.keys);
     let secret = args.lock.secret(&s.wallet, true)?;
     let (nonce, lock) =
@@ -164,8 +165,8 @@ fn update(
         .keys
         .checked_commitment(&s.wallet, s.seed.as_ref(), verbose::is_verbose())?;
     let root = c.root();
-    vprintln!("old root: {}", encode_base64(&current.root));
-    vprintln!("new root: {}", encode_base64(&root));
+    vprintln!("old root: {}", encode_base64(current.root.as_ref()));
+    vprintln!("new root: {}", encode_base64(root.as_ref()));
     vprintln!("keys:     {}", args.keys.keys);
     if root == current.root {
         println!("root unchanged; rotating the update lock");
@@ -179,9 +180,13 @@ fn update(
     if nonce == current.lock_nonce {
         return Err("--lock-nonce is the current one: its unlock is already public".into());
     }
-    let sent = s
-        .client
-        .update(&s.auth(), root, *opened.unlock, nonce, next_lock)?;
+    let sent = s.client.update(
+        &s.auth(),
+        root,
+        Hash::new_from_array(*opened.unlock),
+        nonce,
+        next_lock,
+    )?;
     finish(
         &args.keys,
         sent,
@@ -208,7 +213,11 @@ fn run(cli: Cli) -> Result<(), String> {
             let current = s.client.fetch(&s.wallet)?.ok_or("not registered")?;
             let opened = lock.open(&s, &current)?;
             let destination = destination.unwrap_or(s.wallet);
-            let sent = s.client.close(&s.auth(), &destination, *opened.unlock)?;
+            let sent = s.client.close(
+                &s.auth(),
+                &destination,
+                Hash::new_from_array(*opened.unlock),
+            )?;
             report(
                 sent,
                 Kind::Close,
@@ -242,7 +251,7 @@ fn run(cli: Cli) -> Result<(), String> {
             println!("registry: {}", client.registry_address(&wallet));
             let registered = client.fetch(&wallet)?.map(|r| r.root);
             match registered {
-                Some(r) => println!("root:     {}", encode_base64(&r)),
+                Some(r) => println!("root:     {}", encode_base64(r.as_ref())),
                 None => println!("root:     (not registered)"),
             }
             let mut expected = Vec::new();

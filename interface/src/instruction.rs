@@ -1,8 +1,7 @@
 //! Instruction encoding: a one-byte discriminator followed by fixed-layout
 //! fields. See [`docs/PROTOCOL.md`](https://github.com/solana-program/pq-key-registry/blob/main/docs/PROTOCOL.md#instructions) for the account lists.
 
-use crate::{lock::LockNonce, merkle::Hash32};
-
+use {crate::lock::LockNonce, solana_hash::Hash};
 #[cfg(feature = "alloc")]
 use {
     crate::{find_registry_address, SYSTEM_PROGRAM_ID},
@@ -20,9 +19,9 @@ pub enum RegistryInstruction {
     ///
     /// Accounts: `[s] wallet`, `[w] registry`, `[] system_program`.
     Create {
-        root: Hash32,
+        root: Hash,
         lock_nonce: LockNonce,
-        lock: Hash32,
+        lock: Hash,
     },
 
     /// `[1, new_root:[32], unlock:[32], next_lock_nonce:[16], next_lock:[32]]`.
@@ -32,17 +31,17 @@ pub enum RegistryInstruction {
     ///
     /// Accounts: `[s] wallet`, `[w] registry`.
     Update {
-        new_root: Hash32,
-        unlock: Hash32,
+        new_root: Hash,
+        unlock: Hash,
         next_lock_nonce: LockNonce,
-        next_lock: Hash32,
+        next_lock: Hash,
     },
 
     /// `[2, unlock:[32]]`. Checks `unlock` against the stored lock, then
     /// deletes the registry and sends its lamports to `destination`.
     ///
     /// Accounts: `[s] wallet`, `[w] registry`, `[w] destination`.
-    Close { unlock: Hash32 },
+    Close { unlock: Hash },
 }
 
 pub mod tag {
@@ -68,6 +67,10 @@ impl Reader<'_> {
         Some(*head)
     }
 
+    fn hash(&mut self) -> Option<Hash> {
+        self.take().map(Hash::new_from_array)
+    }
+
     /// `Some(())` if every byte was consumed.
     fn finish(self) -> Option<()> {
         self.0.is_empty().then_some(())
@@ -80,17 +83,17 @@ impl RegistryInstruction {
         let mut r = Reader(rest);
         let ix = match t {
             tag::CREATE => Self::Create {
-                root: r.take()?,
+                root: r.hash()?,
                 lock_nonce: r.take()?,
-                lock: r.take()?,
+                lock: r.hash()?,
             },
             tag::UPDATE => Self::Update {
-                new_root: r.take()?,
-                unlock: r.take()?,
+                new_root: r.hash()?,
+                unlock: r.hash()?,
                 next_lock_nonce: r.take()?,
-                next_lock: r.take()?,
+                next_lock: r.hash()?,
             },
-            tag::CLOSE => Self::Close { unlock: r.take()? },
+            tag::CLOSE => Self::Close { unlock: r.hash()? },
             _ => return None,
         };
         r.finish()?;
@@ -107,9 +110,9 @@ impl RegistryInstruction {
                 lock,
             } => {
                 v.push(tag::CREATE);
-                v.extend_from_slice(root);
+                v.extend_from_slice(root.as_ref());
                 v.extend_from_slice(lock_nonce);
-                v.extend_from_slice(lock);
+                v.extend_from_slice(lock.as_ref());
             }
             Self::Update {
                 new_root,
@@ -118,14 +121,14 @@ impl RegistryInstruction {
                 next_lock,
             } => {
                 v.push(tag::UPDATE);
-                v.extend_from_slice(new_root);
-                v.extend_from_slice(unlock);
+                v.extend_from_slice(new_root.as_ref());
+                v.extend_from_slice(unlock.as_ref());
                 v.extend_from_slice(next_lock_nonce);
-                v.extend_from_slice(next_lock);
+                v.extend_from_slice(next_lock.as_ref());
             }
             Self::Close { unlock } => {
                 v.push(tag::CLOSE);
-                v.extend_from_slice(unlock);
+                v.extend_from_slice(unlock.as_ref());
             }
         }
         v
@@ -139,9 +142,9 @@ impl RegistryInstruction {
 pub fn create(
     program_id: &Address,
     wallet: &Address,
-    root: Hash32,
+    root: Hash,
     lock_nonce: LockNonce,
-    lock: Hash32,
+    lock: Hash,
 ) -> Instruction {
     Instruction::new_with_bytes(
         *program_id,
@@ -170,9 +173,9 @@ pub fn create_with_deposit(
     payer: &Address,
     wallet: &Address,
     deposit: u64,
-    root: Hash32,
+    root: Hash,
     lock_nonce: LockNonce,
-    lock: Hash32,
+    lock: Hash,
 ) -> [Instruction; 2] {
     let registry = find_registry_address(program_id, wallet).0;
     [
@@ -187,10 +190,10 @@ pub fn create_with_deposit(
 pub fn update(
     program_id: &Address,
     wallet: &Address,
-    new_root: Hash32,
-    unlock: Hash32,
+    new_root: Hash,
+    unlock: Hash,
     next_lock_nonce: LockNonce,
-    next_lock: Hash32,
+    next_lock: Hash,
 ) -> Instruction {
     Instruction::new_with_bytes(
         *program_id,
@@ -215,7 +218,7 @@ pub fn close(
     program_id: &Address,
     wallet: &Address,
     destination: &Address,
-    unlock: Hash32,
+    unlock: Hash,
 ) -> Instruction {
     Instruction::new_with_bytes(
         *program_id,
@@ -232,21 +235,25 @@ pub fn close(
 mod tests {
     use super::*;
 
+    fn h(b: u8) -> Hash {
+        Hash::new_from_array([b; 32])
+    }
+
     #[test]
     fn roundtrip() {
         for ix in [
             RegistryInstruction::Create {
-                root: [9; 32],
+                root: h(9),
                 lock_nonce: [1; 16],
-                lock: [2; 32],
+                lock: h(2),
             },
             RegistryInstruction::Update {
-                new_root: [8; 32],
-                unlock: [3; 32],
+                new_root: h(8),
+                unlock: h(3),
                 next_lock_nonce: [4; 16],
-                next_lock: [5; 32],
+                next_lock: h(5),
             },
-            RegistryInstruction::Close { unlock: [6; 32] },
+            RegistryInstruction::Close { unlock: h(6) },
         ] {
             assert_eq!(RegistryInstruction::unpack(&ix.pack()), Some(ix));
         }
@@ -255,18 +262,18 @@ mod tests {
     #[test]
     fn layout() {
         let create = RegistryInstruction::Create {
-            root: [9; 32],
+            root: h(9),
             lock_nonce: [1; 16],
-            lock: [2; 32],
+            lock: h(2),
         }
         .pack();
         assert_eq!(create.len(), len::CREATE);
         assert_eq!((create[0], create[1], create[33], create[49]), (0, 9, 1, 2));
         let update = RegistryInstruction::Update {
-            new_root: [8; 32],
-            unlock: [3; 32],
+            new_root: h(8),
+            unlock: h(3),
             next_lock_nonce: [4; 16],
-            next_lock: [5; 32],
+            next_lock: h(5),
         }
         .pack();
         assert_eq!(update.len(), len::UPDATE);
@@ -275,7 +282,7 @@ mod tests {
             (1, 8, 3, 4, 5)
         );
         assert_eq!(
-            RegistryInstruction::Close { unlock: [6; 32] }.pack(),
+            RegistryInstruction::Close { unlock: h(6) }.pack(),
             [&[2u8][..], &[6; 32]].concat()
         );
     }
@@ -304,15 +311,12 @@ mod tests {
             Address::new_unique(),
         );
         let [transfer, create_ix] =
-            create_with_deposit(&program_id, &payer, &wallet, 42, [1; 32], [2; 16], [3; 32]);
+            create_with_deposit(&program_id, &payer, &wallet, 42, h(1), [2; 16], h(3));
         let registry = find_registry_address(&program_id, &wallet).0;
         assert_eq!(
             transfer,
             solana_system_interface::instruction::transfer(&payer, &registry, 42)
         );
-        assert_eq!(
-            create_ix,
-            create(&program_id, &wallet, [1; 32], [2; 16], [3; 32])
-        );
+        assert_eq!(create_ix, create(&program_id, &wallet, h(1), [2; 16], h(3)));
     }
 }
