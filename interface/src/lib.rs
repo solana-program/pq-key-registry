@@ -40,14 +40,8 @@ pub const fn tag_len(tag: &[u8]) -> [u8; 1] {
 /// Seed prefix for registry PDAs: `[REGISTRY_SEED, wallet_address]`.
 pub const REGISTRY_SEED: &[u8] = b"registry";
 
-/// The System Program's ID.
-#[cfg(feature = "alloc")]
-pub const SYSTEM_PROGRAM_ID: solana_address::Address =
-    solana_address::Address::new_from_array([0; 32]);
-
 /// The registry PDA of `wallet`, and its bump: `[REGISTRY_SEED, wallet]`
 /// under `program_id`.
-#[cfg(feature = "alloc")]
 pub fn find_registry_address(
     program_id: &solana_address::Address,
     wallet: &solana_address::Address,

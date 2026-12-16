@@ -16,22 +16,24 @@ rustdoc-args = ["--cfg=docsrs"]
 # Off-chain helpers: instruction packing and builders, PDA derivation. The
 # on-chain program only unpacks, so it builds without this.
 alloc = [
-    "dep:solana-address",
     "dep:solana-instruction",
     "dep:solana-system-interface",
+    "wincode",
 ]
+wincode = [ "dep:wincode", "solana-hash/wincode" ]
 
 [dependencies]
-solana-address = { workspace = true, optional = true, features = ["curve25519"] }
+solana-address = { workspace = true, features = ["curve25519"] }
 solana-hash = { workspace = true }
 solana-instruction = { workspace = true, optional = true }
 solana-sha256-hasher = { workspace = true }
-solana-system-interface = { workspace = true, optional = true }
+solana-system-interface = { workspace = true, optional = true, features = ["wincode"] }
+wincode = { workspace = true, optional = true, features = ["derive"] }
 
 [dev-dependencies]
 solana-address = { workspace = true, features = ["atomic"] }
 hex = { workspace = true }
-solana-pq-key-registry-interface = { path = ".", features = ["alloc"] }
+solana-pq-key-registry-interface = { path = ".", features = ["alloc", "wincode"] }
 
 [lints]
 workspace = true

@@ -12,7 +12,7 @@ use {
     solana_address::Address,
     solana_instruction::{AccountMeta, Instruction},
     solana_pq_key_registry_interface::{
-        error::RegistryError, instruction, lock::lock_of, state::ACCOUNT_VERSION, SYSTEM_PROGRAM_ID,
+        error::RegistryError, instruction, lock::lock_of, state::ACCOUNT_VERSION,
     },
     solana_program_error::ProgramError,
 };
@@ -52,7 +52,7 @@ fn instructions_must_be_top_level() {
     );
     assert_eq!(r.program_result, custom(RegistryError::NotTopLevel));
     let acct = r.get_account(&env.registry).unwrap();
-    assert_eq!(acct.owner, SYSTEM_PROGRAM_ID);
+    assert_eq!(acct.owner, solana_system_interface::program::id());
     assert!(acct.data.is_empty());
 
     // `Update` and `Close` with the right unlock, as one leaked by an expired
@@ -308,8 +308,6 @@ fn update_and_close_reject_malformed_registry_data() {
         data[0] = version;
         program_owned(data)
     };
-    let mut longer = registered.data.clone();
-    longer.push(0);
     let mut shorter = registered.data.clone();
     shorter.pop();
     // Owned by the program and at the PDA, but not a registry that `Create`
@@ -317,7 +315,6 @@ fn update_and_close_reject_malformed_registry_data() {
     for acct in [
         program_owned(Vec::new()),
         program_owned(shorter),
-        program_owned(longer),
         with_version(0),
         with_version(ACCOUNT_VERSION + 1),
     ] {

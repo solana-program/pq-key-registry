@@ -22,12 +22,13 @@ use {
     solana_hash::Hash,
     solana_pq_key_registry_interface::{
         error::RegistryError,
-        instruction::RegistryInstruction,
+        instruction::{CloseData, CreateData, RegistryInstruction, UpdateData},
         lock::{lock_of, LockNonce, ZERO_LOCK},
         merkle::ZERO_ROOT,
         state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
         REGISTRY_SEED,
     },
+    wincode::ZeroCopy,
 };
 
 #[cfg(any(target_os = "solana", target_arch = "bpf"))]
@@ -49,28 +50,41 @@ pub fn process_instruction(
     if stack_height() != TRANSACTION_LEVEL_STACK_HEIGHT {
         return Err(err(RegistryError::NotTopLevel));
     }
-    let ix = RegistryInstruction::unpack(instruction_data)
+    let (discriminant, rest) = instruction_data
+        .split_first()
         .ok_or(ProgramError::InvalidInstructionData)?;
-    match ix {
-        RegistryInstruction::Create {
-            root,
-            lock_nonce,
-            lock,
-        } => process_create(program_id, accounts, &root, &lock_nonce, &lock),
-        RegistryInstruction::Update {
-            new_root,
-            unlock,
-            next_lock_nonce,
-            next_lock,
-        } => process_update(
-            program_id,
-            accounts,
-            &new_root,
-            &unlock,
-            &next_lock_nonce,
-            &next_lock,
-        ),
-        RegistryInstruction::Close { unlock } => process_close(program_id, accounts, &unlock),
+    let instruction_discriminant =
+        wincode::deserialize(&[*discriminant]).map_err(|_| ProgramError::InvalidInstructionData)?;
+    match instruction_discriminant {
+        RegistryInstruction::Create => {
+            let CreateData {
+                root,
+                lock_nonce,
+                lock,
+            } = CreateData::from_bytes(rest).map_err(|_| ProgramError::InvalidInstructionData)?;
+            process_create(program_id, accounts, root, lock_nonce, lock)
+        }
+        RegistryInstruction::Update => {
+            let UpdateData {
+                new_root,
+                unlock,
+                next_lock_nonce,
+                next_lock,
+            } = UpdateData::from_bytes(rest).map_err(|_| ProgramError::InvalidInstructionData)?;
+            process_update(
+                program_id,
+                accounts,
+                new_root,
+                unlock,
+                next_lock_nonce,
+                next_lock,
+            )
+        }
+        RegistryInstruction::Close => {
+            let CloseData { unlock } =
+                CloseData::from_bytes(rest).map_err(|_| ProgramError::InvalidInstructionData)?;
+            process_close(program_id, accounts, unlock)
+        }
     }
 }
 
@@ -94,15 +108,11 @@ fn stack_height() -> u64 {
     0
 }
 
-/// Checks that `registry` is `wallet`'s initialized registry, that `wallet`
-/// signed and that `unlock` opens the registry's lock, and returns its
-/// contents.
-fn load(
+fn check_registry_account(
     program_id: &Address,
     wallet: &AccountView,
     registry: &AccountView,
-    unlock: &Hash,
-) -> Result<Registry, ProgramError> {
+) -> Result<(), ProgramError> {
     if !wallet.is_signer() {
         return Err(ProgramError::MissingRequiredSignature);
     }
@@ -116,8 +126,24 @@ fn load(
             ProgramError::IllegalOwner
         });
     }
-    let reg = Registry::unpack_initialized(&registry.try_borrow()?)
-        .ok_or(ProgramError::InvalidAccountData)?;
+    Ok(())
+}
+
+/// Checks that `registry` is `wallet`'s initialized registry, that `wallet`
+/// signed and that `unlock` opens the registry's lock, and returns its
+/// contents.
+fn load<'r>(
+    registry_address: &Address,
+    registry_data: &'r mut [u8],
+    program_id: &Address,
+    wallet: &AccountView,
+    unlock: &Hash,
+) -> Result<&'r mut Registry, ProgramError> {
+    let reg =
+        Registry::from_bytes_mut(registry_data).map_err(|_| ProgramError::InvalidAccountData)?;
+    if reg.account_version != ACCOUNT_VERSION {
+        return Err(ProgramError::InvalidAccountData);
+    }
     if reg.wallet != wallet.address().to_bytes() {
         return Err(err(RegistryError::WalletMismatch));
     }
@@ -128,7 +154,7 @@ fn load(
         Some(reg.bump),
         program_id,
     );
-    if *registry.address() != expected {
+    if *registry_address != expected {
         return Err(err(RegistryError::InvalidRegistryAddress));
     }
     if lock_of(unlock.as_bytes()) != reg.lock {
@@ -203,16 +229,16 @@ fn process_create(
     }
     .invoke_signed(&[signer])?;
 
-    Registry {
-        account_version: ACCOUNT_VERSION,
-        bump,
-        wallet: wallet.address().to_bytes(),
-        root: *root,
-        lock_nonce: *lock_nonce,
-        lock: *lock,
-    }
-    .pack(&mut registry.try_borrow_mut()?)
-    .ok_or(ProgramError::InvalidAccountData)
+    let mut registry_data = registry.try_borrow_mut()?;
+    let reg = Registry::from_bytes_mut(&mut registry_data)
+        .map_err(|_| ProgramError::InvalidAccountData)?;
+    reg.account_version = ACCOUNT_VERSION;
+    reg.bump = bump;
+    reg.wallet = wallet.address().to_bytes();
+    reg.root = *root;
+    reg.lock_nonce = *lock_nonce;
+    reg.lock = *lock;
+    Ok(())
 }
 
 /// Accounts: `[s] wallet`, `[w] registry`.
@@ -227,7 +253,16 @@ fn process_update(
     let [wallet, registry, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    let mut reg = load(program_id, wallet, registry, unlock)?;
+    check_registry_account(program_id, wallet, registry)?;
+    let registry_address = *registry.address();
+    let mut registry_data = registry.try_borrow_mut()?;
+    let reg = load(
+        &registry_address,
+        &mut registry_data,
+        program_id,
+        wallet,
+        unlock,
+    )?;
     if *new_root == ZERO_ROOT {
         return Err(err(RegistryError::ZeroRoot));
     }
@@ -242,8 +277,7 @@ fn process_update(
     reg.root = *new_root;
     reg.lock_nonce = *next_lock_nonce;
     reg.lock = *next_lock;
-    reg.pack(&mut registry.try_borrow_mut()?)
-        .ok_or(ProgramError::InvalidAccountData)
+    Ok(())
 }
 
 /// Accounts: `[s] wallet`, `[w] registry`, `[w] destination`.
@@ -255,7 +289,18 @@ fn process_close(
     let [wallet, registry, destination, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    load(program_id, wallet, registry, unlock)?;
+    check_registry_account(program_id, wallet, registry)?;
+    {
+        let registry_address = *registry.address();
+        let mut registry_data = registry.try_borrow_mut()?;
+        load(
+            &registry_address,
+            &mut registry_data,
+            program_id,
+            wallet,
+            unlock,
+        )?;
+    }
     if !destination.is_writable() {
         return Err(ProgramError::InvalidArgument);
     }
