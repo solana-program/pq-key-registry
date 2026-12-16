@@ -15,7 +15,6 @@ use {
         error::RegistryError,
         find_registry_address, instruction,
         lock::LockNonce,
-        merkle::Hash32,
         state::{Registry, ACCOUNT_LEN},
         PROGRAM_ID,
     },
@@ -287,9 +286,9 @@ impl Client {
     pub fn create(
         &self,
         auth: &Auth,
-        root: Hash32,
+        root: Hash,
         lock_nonce: LockNonce,
-        lock: Hash32,
+        lock: Hash,
     ) -> Result<Sent, String> {
         let registry = self.registry_address(&auth.wallet);
         let rent = self
@@ -316,10 +315,10 @@ impl Client {
     pub fn update(
         &self,
         auth: &Auth,
-        new_root: Hash32,
-        unlock: Hash32,
+        new_root: Hash,
+        unlock: Hash,
         next_lock_nonce: LockNonce,
-        next_lock: Hash32,
+        next_lock: Hash,
     ) -> Result<Sent, String> {
         let ix = instruction::update(
             &self.program_id,
@@ -332,12 +331,7 @@ impl Client {
         self.send(&[ix], auth, true)
     }
 
-    pub fn close(
-        &self,
-        auth: &Auth,
-        destination: &Address,
-        unlock: Hash32,
-    ) -> Result<Sent, String> {
+    pub fn close(&self, auth: &Auth, destination: &Address, unlock: Hash) -> Result<Sent, String> {
         let ix = instruction::close(&self.program_id, &auth.wallet, destination, unlock);
         self.send(&[ix], auth, true)
     }
@@ -352,12 +346,13 @@ mod tests {
     fn registry_errors_are_decoded_from_the_transaction() {
         let payer = Keypair::new();
         let program = Address::new_unique();
-        let registry_ix = instruction::close(&program, &payer.pubkey(), &payer.pubkey(), [1; 32]);
+        let unlock = Hash::new_from_array([1; 32]);
+        let registry_ix = instruction::close(&program, &payer.pubkey(), &payer.pubkey(), unlock);
         let other_ix = instruction::close(
             &Address::new_unique(),
             &payer.pubkey(),
             &payer.pubkey(),
-            [1; 32],
+            unlock,
         );
         let tx = Transaction::new_with_payer(&[other_ix, registry_ix], Some(&payer.pubkey()));
         let fail = |index: u8| {

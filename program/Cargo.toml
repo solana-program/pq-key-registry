@@ -14,6 +14,7 @@ crate-type = ["cdylib"]
 pinocchio = { workspace = true }
 pinocchio-system = { workspace = true }
 solana-address = { workspace = true, features = ["curve25519"] }
+solana-hash = { workspace = true }
 solana-pq-key-registry-interface = { workspace = true }
 
 [dev-dependencies]

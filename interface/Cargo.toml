@@ -23,6 +23,7 @@ alloc = [
 
 [dependencies]
 solana-address = { workspace = true, optional = true, features = ["curve25519"] }
+solana-hash = { workspace = true }
 solana-instruction = { workspace = true, optional = true }
 solana-sha256-hasher = { workspace = true }
 solana-system-interface = { workspace = true, optional = true }

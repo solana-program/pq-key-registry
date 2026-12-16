@@ -261,7 +261,7 @@ pub fn registered(f: &Fixture) -> [u8; 16] {
         account_version: 1,
         bump: 0,
         wallet: address.to_bytes(),
-        root: [1; 32],
+        root: solana_hash::Hash::new_from_array([1; 32]),
         lock_nonce: nonce,
         lock: secret.lock(&nonce),
     };

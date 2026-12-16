@@ -19,11 +19,12 @@ use {
         AccountView, Address, ProgramResult,
     },
     pinocchio_system::instructions::CreateAccountAllowPrefund,
+    solana_hash::Hash,
     solana_pq_key_registry_interface::{
         error::RegistryError,
         instruction::RegistryInstruction,
         lock::{lock_of, LockNonce, ZERO_LOCK},
-        merkle::{Hash32, ZERO_ROOT},
+        merkle::ZERO_ROOT,
         state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
         REGISTRY_SEED,
     },
@@ -100,7 +101,7 @@ fn load(
     program_id: &Address,
     wallet: &AccountView,
     registry: &AccountView,
-    unlock: &Hash32,
+    unlock: &Hash,
 ) -> Result<Registry, ProgramError> {
     if !wallet.is_signer() {
         return Err(ProgramError::MissingRequiredSignature);
@@ -130,7 +131,7 @@ fn load(
     if *registry.address() != expected {
         return Err(err(RegistryError::InvalidRegistryAddress));
     }
-    if lock_of(unlock) != reg.lock {
+    if lock_of(unlock.as_bytes()) != reg.lock {
         return Err(err(RegistryError::WrongUnlock));
     }
     Ok(reg)
@@ -148,9 +149,9 @@ fn load(
 fn process_create(
     program_id: &Address,
     accounts: &mut [AccountView],
-    root: &Hash32,
+    root: &Hash,
     lock_nonce: &LockNonce,
-    lock: &Hash32,
+    lock: &Hash,
 ) -> ProgramResult {
     let [wallet, registry, system_program, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -218,10 +219,10 @@ fn process_create(
 fn process_update(
     program_id: &Address,
     accounts: &mut [AccountView],
-    new_root: &Hash32,
-    unlock: &Hash32,
+    new_root: &Hash,
+    unlock: &Hash,
     next_lock_nonce: &LockNonce,
-    next_lock: &Hash32,
+    next_lock: &Hash,
 ) -> ProgramResult {
     let [wallet, registry, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -249,7 +250,7 @@ fn process_update(
 fn process_close(
     program_id: &Address,
     accounts: &mut [AccountView],
-    unlock: &Hash32,
+    unlock: &Hash,
 ) -> ProgramResult {
     let [wallet, registry, destination, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);

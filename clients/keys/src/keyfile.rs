@@ -34,8 +34,9 @@ use {
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
     serde::{Deserialize, Serialize},
     solana_address::Address,
+    solana_hash::Hash,
     solana_pq_key_registry_interface::{
-        merkle::{leaf_hash, public_key_hash, Hash32, EMPTY_LEAF},
+        merkle::{leaf_hash, public_key_hash, EMPTY_LEAF},
         scheme::{SchemeId, NUM_LEAVES},
     },
 };
@@ -81,8 +82,8 @@ pub fn decode_base64(s: &str) -> Option<Vec<u8>> {
 }
 
 /// Decodes a 32-byte hash written in standard base64.
-pub fn decode_hash(s: &str) -> Option<Hash32> {
-    decode_base64(s)?.try_into().ok()
+pub fn decode_hash(s: &str) -> Option<Hash> {
+    decode_base64(s)?.try_into().ok().map(Hash::new_from_array)
 }
 
 impl KeyFile {
@@ -92,7 +93,7 @@ impl KeyFile {
             format: KEY_FILE_FORMAT.into(),
             wallet: Address::new_from_array(c.wallet).to_string(),
             key_set: c.key_set.to_string(),
-            root: encode_base64(&c.root()),
+            root: encode_base64(c.root().as_ref()),
             keys: c
                 .keys
                 .iter()
@@ -118,7 +119,7 @@ impl KeyFile {
         Ok(f)
     }
 
-    pub fn root(&self) -> Result<Hash32, Error> {
+    pub fn root(&self) -> Result<Hash, Error> {
         decode_hash(&self.root).ok_or_else(|| bad("root must be 32 bytes, base64"))
     }
 
@@ -233,13 +234,10 @@ mod tests {
         for k in &c.keys {
             leaves[k.leaf_index] = c.tree.leaf(k.leaf_index);
         }
-        leaves[set.len()] = [9; 32];
+        leaves[set.len()] = Hash::new_from_array([9; 32]);
         let mut t = file.clone();
-        t.root = encode_base64(&root_of(
-            &wallet.address(),
-            &set,
-            &KeyTree::from_leaves(leaves),
-        ));
+        t.root =
+            encode_base64(root_of(&wallet.address(), &set, &KeyTree::from_leaves(leaves)).as_ref());
         assert!(t.verify().is_err());
 
         // Unknown fields and the wallet are checked when parsing.

@@ -11,6 +11,7 @@ version = { workspace = true }
 # secrets. Anything that talks to the cluster is in `solana-pq-key-registry`.
 [dependencies]
 clap = { workspace = true }
+solana-hash = { workspace = true }
 solana-pq-key-registry-cli-common = { workspace = true }
 solana-pq-key-registry-interface = { workspace = true, features = ["alloc"] }
 solana-pq-key-registry-keys = { workspace = true }

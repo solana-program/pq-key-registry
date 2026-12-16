@@ -4,10 +4,10 @@ use {
     crate::{session::Session, verbose::veprintln},
     clap::Args,
     solana_address::Address,
+    solana_hash::Hash,
     solana_pq_key_registry_cli_common::secret::{read_line_secret, PassphraseArg},
     solana_pq_key_registry_interface::{
         lock::{lock_of, LockNonce},
-        merkle::Hash32,
         state::Registry,
     },
     solana_pq_key_registry_keys::derive::{new_lock_nonce, LockSecret, WalletSeed},
@@ -104,7 +104,7 @@ impl<'a> SeedOrPassphrase<'a> {
 
     /// A lock to set, with `nonce` if given (to rebuild a transaction that
     /// `--sign-only` printed), else a fresh random one.
-    pub(crate) fn next(self, nonce: Option<LockNonce>) -> (LockNonce, Hash32) {
+    pub(crate) fn next(self, nonce: Option<LockNonce>) -> (LockNonce, Hash) {
         let nonce = nonce.unwrap_or_else(new_lock_nonce);
         let lock = match self {
             Self::Seed(s) => s.lock(&nonce),
@@ -114,8 +114,8 @@ impl<'a> SeedOrPassphrase<'a> {
     }
 
     /// The unlock of `reg`'s lock, checked against it before anything is
-    /// sent.
-    pub(crate) fn current(self, reg: &Registry) -> Result<Zeroizing<Hash32>, String> {
+    /// sent. A secret, so it stays zeroizing bytes until it is sent.
+    pub(crate) fn current(self, reg: &Registry) -> Result<Zeroizing<[u8; 32]>, String> {
         let unlock = match self {
             Self::Seed(s) => s.unlock(&reg.lock_nonce),
             Self::Passphrase(s) => s.unlock(&reg.lock_nonce),
@@ -134,7 +134,7 @@ impl<'a> SeedOrPassphrase<'a> {
 
 /// A registered lock, opened.
 pub(crate) struct OpenedLock {
-    pub(crate) unlock: Zeroizing<Hash32>,
+    pub(crate) unlock: Zeroizing<[u8; 32]>,
     /// The lock secret of the passphrase, if one is used.
     pub(crate) secret: Option<LockSecret>,
 }
@@ -177,12 +177,12 @@ mod tests {
         }
     }
 
-    fn registry(wallet: [u8; 32], lock_nonce: LockNonce, lock: Hash32) -> Registry {
+    fn registry(wallet: [u8; 32], lock_nonce: LockNonce, lock: Hash) -> Registry {
         Registry {
             account_version: 1,
             bump: 0,
             wallet,
-            root: [1; 32],
+            root: Hash::new_from_array([1; 32]),
             lock_nonce,
             lock,
         }

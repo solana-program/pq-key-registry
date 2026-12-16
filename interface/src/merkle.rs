@@ -22,63 +22,56 @@ use {
         scheme::{SchemeId, NUM_LEAVES, TREE_HEIGHT},
         tag_len,
     },
+    solana_hash::Hash,
     solana_sha256_hasher::hashv,
 };
-
-pub type Hash32 = [u8; 32];
 
 pub const LEAF_TAG: &[u8] = b"solana-pq-key-registry/v1/leaf";
 pub const NODE_TAG: &[u8] = b"solana-pq-key-registry/v1/node";
 pub const ROOT_TAG: &[u8] = b"solana-pq-key-registry/v1/root";
 
 /// Value of an unused leaf.
-pub const EMPTY_LEAF: Hash32 = [0u8; 32];
+pub const EMPTY_LEAF: Hash = Hash::new_from_array([0u8; 32]);
 
 /// The all-zero root, which `Create` and `Update` reject. It means nothing
 /// to the runtime: a real root is a hash output, so the check only catches a
 /// client that sends an unset buffer.
-pub const ZERO_ROOT: Hash32 = [0u8; 32];
+pub const ZERO_ROOT: Hash = Hash::new_from_array([0u8; 32]);
 
-pub type MerkleProof = [Hash32; TREE_HEIGHT];
+pub type MerkleProof = [Hash; TREE_HEIGHT];
 
-pub fn public_key_hash(public_key: &[u8]) -> Hash32 {
-    hashv(&[public_key]).to_bytes()
+pub fn public_key_hash(public_key: &[u8]) -> Hash {
+    hashv(&[public_key])
 }
 
-pub fn leaf_hash(scheme: SchemeId, key_index: u16, public_key_hash: &Hash32) -> Hash32 {
+pub fn leaf_hash(scheme: SchemeId, key_index: u16, public_key_hash: &Hash) -> Hash {
     hashv(&[
         &tag_len(LEAF_TAG),
         LEAF_TAG,
         &scheme.to_u16().to_le_bytes(),
         &key_index.to_le_bytes(),
-        public_key_hash,
+        public_key_hash.as_ref(),
     ])
-    .to_bytes()
 }
 
-pub fn node_hash(left: &Hash32, right: &Hash32) -> Hash32 {
-    hashv(&[&tag_len(NODE_TAG), NODE_TAG, left, right]).to_bytes()
+pub fn node_hash(left: &Hash, right: &Hash) -> Hash {
+    hashv(&[&tag_len(NODE_TAG), NODE_TAG, left.as_ref(), right.as_ref()])
 }
 
 /// The registered root of a tree: binds the wallet and the encoded key set.
-pub fn registered_root(wallet: &[u8; 32], key_set: &EncodedKeySet, tree_root: &Hash32) -> Hash32 {
+pub fn registered_root(wallet: &[u8; 32], key_set: &EncodedKeySet, tree_root: &Hash) -> Hash {
     hashv(&[
         &tag_len(ROOT_TAG),
         ROOT_TAG,
         wallet,
         key_set.as_bytes(),
-        tree_root,
+        tree_root.as_ref(),
     ])
-    .to_bytes()
 }
 
 /// Recomputes the tree root from a leaf, its index and its sibling path, or
 /// `None` if `leaf_index` is not a leaf of the tree.
-pub fn tree_root_from_proof(
-    leaf: &Hash32,
-    leaf_index: usize,
-    proof: &MerkleProof,
-) -> Option<Hash32> {
+pub fn tree_root_from_proof(leaf: &Hash, leaf_index: usize, proof: &MerkleProof) -> Option<Hash> {
     if leaf_index >= NUM_LEAVES {
         return None;
     }
@@ -100,12 +93,12 @@ pub fn tree_root_from_proof(
 /// index the key set assigns it, leads through `proof` to a tree whose
 /// registered root is `root`.
 pub fn verify_key(
-    root: &Hash32,
+    root: &Hash,
     wallet: &[u8; 32],
     key_set: &EncodedKeySet,
     scheme: SchemeId,
     key_index: u16,
-    public_key_hash: &Hash32,
+    public_key_hash: &Hash,
     proof: &MerkleProof,
 ) -> bool {
     let Some(leaf_index) = key_set.leaf_index(scheme, key_index) else {
@@ -130,9 +123,9 @@ mod tests {
         let set = EncodedKeySet::parse(&set).unwrap();
         let wallet = [5; 32];
         let pk = public_key_hash(b"pk");
-        let l0 = [1u8; 32];
+        let l0 = Hash::new_from_array([1u8; 32]);
         let l1 = leaf_hash(SchemeId::MlDsa44, 1, &pk);
-        let mut proof = [[7u8; 32]; TREE_HEIGHT];
+        let mut proof = [Hash::new_from_array([7u8; 32]); TREE_HEIGHT];
         proof[0] = l0;
         let mut tree_root = node_hash(&l0, &l1);
         for sib in &proof[1..] {
@@ -216,11 +209,15 @@ mod tests {
     #[test]
     fn hashes_use_length_prefixed_tags() {
         assert_eq!(
-            hex::encode(node_hash(&[0; 32], &[0; 32])),
+            hex::encode(node_hash(&EMPTY_LEAF, &EMPTY_LEAF)),
             "18eec22946d429680b2888948213af05560bfbd60004f0f9e64f4d78e3baa7dc"
         );
         assert_eq!(
-            hex::encode(leaf_hash(SchemeId::FnDsaR3_512, 3, &[9; 32])),
+            hex::encode(leaf_hash(
+                SchemeId::FnDsaR3_512,
+                3,
+                &Hash::new_from_array([9; 32])
+            )),
             "a2d5a546a6517510ee45ba4fe7cd62d3e06f970c40e7cfa87110f1a29136e0a1"
         );
         let set = [3, 1, 1, 1, 1, 2, 1, 1, 3, 1];
@@ -228,7 +225,7 @@ mod tests {
             hex::encode(registered_root(
                 &[1; 32],
                 &EncodedKeySet::parse(&set).unwrap(),
-                &[2; 32]
+                &Hash::new_from_array([2; 32])
             )),
             "848849b829c231da29a4560875afeadbca472549e5319b5bc55a86f03ff4c536"
         );

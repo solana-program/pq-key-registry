@@ -18,7 +18,7 @@
 //!
 //! Every field is a byte or byte array, so there is no alignment padding.
 
-use crate::{lock::LockNonce, merkle::Hash32};
+use {crate::lock::LockNonce, solana_hash::Hash};
 
 pub const ACCOUNT_VERSION: u8 = 1;
 pub const ACCOUNT_LEN: usize = 114;
@@ -29,13 +29,13 @@ pub struct Registry {
     pub account_version: u8,
     pub bump: u8,
     pub wallet: [u8; 32],
-    pub root: Hash32,
+    pub root: Hash,
     pub lock_nonce: LockNonce,
-    pub lock: Hash32,
+    pub lock: Hash,
 }
 
-// Every field is a byte or byte array, so the in-memory layout is exactly
-// the account layout.
+// Every field is a byte or byte array (`Hash` is a transparent `[u8; 32]`),
+// so the in-memory layout is exactly the account layout.
 const _: () = assert!(core::mem::size_of::<Registry>() == ACCOUNT_LEN);
 
 /// Field offsets, as in the table above.
@@ -57,9 +57,9 @@ impl Registry {
             account_version: d[offset::ACCOUNT_VERSION],
             bump: d[offset::BUMP],
             wallet: d[offset::WALLET].try_into().unwrap(),
-            root: d[offset::ROOT].try_into().unwrap(),
+            root: Hash::new_from_array(d[offset::ROOT].try_into().unwrap()),
             lock_nonce: d[offset::LOCK_NONCE].try_into().unwrap(),
-            lock: d[offset::LOCK].try_into().unwrap(),
+            lock: Hash::new_from_array(d[offset::LOCK].try_into().unwrap()),
         })
     }
 
@@ -70,9 +70,9 @@ impl Registry {
         d[offset::ACCOUNT_VERSION] = self.account_version;
         d[offset::BUMP] = self.bump;
         d[offset::WALLET].copy_from_slice(&self.wallet);
-        d[offset::ROOT].copy_from_slice(&self.root);
+        d[offset::ROOT].copy_from_slice(self.root.as_ref());
         d[offset::LOCK_NONCE].copy_from_slice(&self.lock_nonce);
-        d[offset::LOCK].copy_from_slice(&self.lock);
+        d[offset::LOCK].copy_from_slice(self.lock.as_ref());
         Some(())
     }
 
@@ -93,9 +93,9 @@ mod tests {
             account_version: ACCOUNT_VERSION,
             bump: 254,
             wallet: [1; 32],
-            root: [2; 32],
+            root: Hash::new_from_array([2; 32]),
             lock_nonce: [3; 16],
-            lock: [4; 32],
+            lock: Hash::new_from_array([4; 32]),
         };
         let mut buf = [0xffu8; ACCOUNT_LEN];
         r.pack(&mut buf).unwrap();
