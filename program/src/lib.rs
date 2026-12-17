@@ -163,15 +163,44 @@ fn load<'r>(
     Ok(reg)
 }
 
-/// Accounts: `[s] wallet`, `[w] registry`, `[] system_program`.
+/// Allocates `account`, a PDA of `seeds`, with `len` bytes and assigns it to
+/// the program, with one System Program `CreateAccountAllowPrefund` CPI,
+/// which needs the runtime feature `create_account_allow_prefund`.
 ///
-/// Moves no lamports: the client funds the registry with a System Program
+/// Moves no lamports: the client funds the account with a System Program
 /// transfer earlier in the transaction (any account can pay). Lamports
-/// already at the PDA count, so pre-funding cannot block registration.
-///
-/// Allocates and assigns the PDA with one System Program
-/// `CreateAccountAllowPrefund` CPI, which needs the runtime feature
-/// `create_account_allow_prefund`.
+/// already at the PDA count, so pre-funding cannot block the instruction.
+fn allocate(
+    program_id: &Address,
+    account: &AccountView,
+    seeds: &[Seed],
+    len: usize,
+) -> ProgramResult {
+    if account.lamports() < Rent::get()?.try_minimum_balance(len)? {
+        return Err(ProgramError::AccountNotRentExempt);
+    }
+    CreateAccountAllowPrefund {
+        to: account,
+        space: len as u64,
+        owner: program_id,
+        funding: None,
+    }
+    .invoke_signed(&[Signer::from(seeds)])
+}
+
+/// Deletes `from` and sends its lamports to `to`.
+fn close_into(from: &mut AccountView, to: &mut AccountView) -> ProgramResult {
+    let total = to
+        .lamports()
+        .checked_add(from.lamports())
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+    to.set_lamports(total);
+    // Zeroes the account's lamports, owner (back to the system program) and
+    // data length; the runtime zeroes the data.
+    from.close()
+}
+
+/// Accounts: `[s] wallet`, `[w] registry`, `[] system_program`.
 fn process_create(
     program_id: &Address,
     accounts: &mut [AccountView],
@@ -211,23 +240,12 @@ fn process_create(
         return Err(err(RegistryError::AlreadyInitialized));
     }
 
-    let bump_seed = [bump];
     let seeds = [
         Seed::from(REGISTRY_SEED),
         Seed::from(wallet.address().as_ref()),
-        Seed::from(&bump_seed),
+        Seed::from(core::slice::from_ref(&bump)),
     ];
-    let signer = Signer::from(&seeds);
-    if registry.lamports() < Rent::get()?.try_minimum_balance(ACCOUNT_LEN)? {
-        return Err(ProgramError::AccountNotRentExempt);
-    }
-    CreateAccountAllowPrefund {
-        to: registry,
-        space: ACCOUNT_LEN as u64,
-        owner: program_id,
-        funding: None,
-    }
-    .invoke_signed(&[signer])?;
+    allocate(program_id, registry, &seeds, ACCOUNT_LEN)?;
 
     let mut registry_data = registry.try_borrow_mut()?;
     let reg = Registry::from_bytes_mut(&mut registry_data)
@@ -307,13 +325,5 @@ fn process_close(
     if destination.address() == registry.address() {
         return Err(err(RegistryError::InvalidDestination));
     }
-    let lamports = registry.lamports();
-    let total = destination
-        .lamports()
-        .checked_add(lamports)
-        .ok_or(ProgramError::ArithmeticOverflow)?;
-    destination.set_lamports(total);
-    // Zeroes the registry's lamports, owner (back to the system program) and
-    // data length; the runtime zeroes the data.
-    registry.close()
+    close_into(registry, destination)
 }
