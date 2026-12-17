@@ -36,10 +36,11 @@ root, and the on-chain registry.
    Merkle root that also binds the wallet address and the key set.
 2. **Before Q-day.** The wallet registers the root in its registry account,
    authorized by its ed25519 signature, together with an update lock. It can
-   replace the root or close the account at any time, by revealing the
-   lock's secret, which only the wallet seed (or the lock passphrase) can
-   derive. The account costs a refundable deposit, the rent-exempt minimum
-   for 114 bytes (623,150 lamports, about 0.00062 SOL, on 2026-12-11).
+   replace the root or close the account at any time, by committing to the
+   change and then revealing the lock's secret, which only the wallet seed
+   (or the lock passphrase) can derive. The account costs a refundable
+   deposit, the rent-exempt minimum for 114 bytes (623,150 lamports, about
+   0.00062 SOL, on 2026-12-11).
 3. **Q-day (not this repository).** The cluster halts and restores registry
    state from a snapshot. A forged ed25519 signature cannot open the update
    lock, so a wallet that registered before the attack keeps its root in
@@ -105,8 +106,8 @@ wallet and key options.
 | | `kat` | no | Checks the signature backend against every known-answer vector. |
 | | `schemes` | no | Lists scheme IDs and key and signature sizes. |
 | `solana-pq-key-registry` | `register` | yes | Self-checks every key, then registers the resulting root with a fresh update lock. |
-| | `update` | yes | Self-checks every key, then replaces the registered root and the update lock. With the same keys, it only rotates the lock. |
-| | `close` | yes | Deletes the registry and refunds the deposit (`--destination`, default the wallet). |
+| | `update` | yes | Self-checks every key, then replaces the registered root and the update lock, in two transactions. With the same keys, it only rotates the lock. |
+| | `close` | yes | Deletes the registry and refunds the deposit (`--destination`, default the wallet), in two transactions. |
 | | `status` | no | Shows a wallet's registered root (`--wallet`, or the wallet named in `--key-file`). With `--key-file` or `--root`, fails unless it matches. |
 
 Roots are printed and read as base64, as in key files.
@@ -159,8 +160,8 @@ and [key sets and key files](docs/USAGE.md#key-sets-and-key-files).
 
 | Crate | Path | Purpose |
 |---|---|---|
-| `solana-pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, key set encoding, Merkle and root hashing, the update lock, account layout, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
-| `solana-pq-key-registry-program` | [`program/`](program) | On-chain program (pinocchio): `Create`, `Update`, `Close`. |
+| `solana-pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, key set encoding, Merkle and root hashing, the update lock and its commitments, account layouts, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
+| `solana-pq-key-registry-program` | [`program/`](program) | On-chain program (pinocchio): `Create`, `Commit`, `Update`, `Close`. |
 | `solana-pq-key-registry-keys` | [`clients/keys/`](clients/keys) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
 | `solana-pq-key-registry-cli-common` | [`clients/cli-common/`](clients/cli-common) | Wallet, key set, key file and secret handling shared by both binaries. No network code. |
 | `solana-pq-keys` | [`clients/keys-cli/`](clients/keys-cli) | The offline binary: derive, check and store keys, make new keys (`new-key`) and sign with them (`sign`). |

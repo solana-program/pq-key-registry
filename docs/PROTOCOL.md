@@ -47,6 +47,8 @@ All domain tags of v1:
 | `solana-pq-key-registry/v1/keygen` | HKDF-Expand info | Keygen seed of each key |
 | `solana-pq-key-registry/v1/unlock` | HKDF-Expand info | Unlock secret of the update lock |
 | `solana-pq-key-registry/v1/lock` | `H` | Lock from its unlock secret |
+| `solana-pq-key-registry/v1/commit-id` | `H` | Commit ID from the unlock secret |
+| `solana-pq-key-registry/v1/commit` | `H` | Binding of a commitment's action to the unlock secret |
 | `solana-pq-key-registry/v1/leaf` | `H` | Tree leaf |
 | `solana-pq-key-registry/v1/node` | `H` | Inner tree node |
 | `solana-pq-key-registry/v1/root` | `H` | Registered root from wallet, key set and tree root |
@@ -450,7 +452,8 @@ lock   = H(tag("solana-pq-key-registry/v1/lock") ‖ unlock)
 `PRK` is the one from [Key derivation](#key-derivation). The registry stores
 `lock_nonce` and `lock`. `Create` sets them. `Update` reveals the current
 `unlock`, which the program checks against `lock`, and stores the next nonce
-and lock. `Close` reveals the current `unlock`.
+and lock. `Close` reveals the current `unlock`. Neither says what to change:
+that was fixed earlier by a [commitment](#commitments).
 
 - `lock_nonce` is 16 fresh random bytes on every `Create` and `Update`. An
   unlock is public once its transaction is broadcast, so a wallet must never
@@ -468,28 +471,155 @@ and lock. `Close` reveals the current `unlock`.
 
   A client sets only a lock derived exactly as above, from the wallet seed or
   from a [passphrase](#passphrase-lock), never one it was handed.
-- The lock protects a root only while its unlock is secret, and an unlock is
-  public from the moment its transaction is broadcast, whether or not it
-  lands. From then until a transaction that sets a new lock is finalized,
-  the registry is protected by the wallet's ed25519 signature alone. If the
-  transaction does not land (expired or dropped), its unlock stays valid, so
-  the wallet must send an `Update` with a fresh lock (it may keep the same
-  root) and retry until one is finalized. A wallet must not treat itself as
-  protected while the replacing transaction is unconfirmed.
-  A transaction that is built but left unsent, for example to be signed on
-  another device, already contains its unlock: a client must say so, and
-  the unlock is as exposed as if it had been broadcast once the transaction
-  is shown or stored anywhere others can read it.
-- Known limitation: the unlock is a bearer secret. The program stores only
-  `lock`, a hash of the unlock, so it cannot check that an unlock was made
-  for a particular `new_root` or `next_lock`. Anyone who reads an unlock from
-  a broadcast `Update` or `Close` and can sign as the wallet could reuse it
-  in a transaction of their own. That takes a forged ed25519 signature, so
-  the registry must not be used once ed25519 is suspected to be forgeable:
-  register and update while it is not, and stop sending `Update` and `Close`
-  as soon as forgery is plausible.
-- Cost: 48 bytes in the account and one SHA-256 per `Update` or `Close`. The
-  chain verifies no PQ signature.
+- Cost: 48 bytes in the account. An `Update` or `Close` takes two
+  transactions, a wait for finality between them, and a deposit for the
+  commitment that the second one refunds. The chain verifies no PQ
+  signature.
+
+### Commitments
+
+The unlock is a bearer secret: the program stores only its hash, and anyone
+who reads it from a broadcast transaction holds it too. If `Update` carried
+the new root next to the unlock, whoever saw the transaction before it
+landed, and could forge the wallet's ed25519 signature, could send the same
+unlock with a root of their own first. So the change is committed before the
+unlock is shown:
+
+```text
+commit_id = H(tag("solana-pq-key-registry/v1/commit-id") ‖ unlock ‖ index:u8)
+binding   = H(tag("solana-pq-key-registry/v1/commit") ‖ unlock ‖ action:[81])
+```
+
+1. **`Commit`** creates the commitment account at the PDA
+   `[b"commit", wallet, commit_id]` and stores `binding` and `action` in it.
+   The unlock is not sent. `index` is 0, unless the accounts below it are
+   [taken](#known-limitation-a-lock-can-be-blocked).
+2. The wallet waits until that transaction is **finalized**.
+3. **`Update`** or **`Close`** sends the unlock and the index, and no
+   action. The program checks the unlock against the lock, finds the
+   commitment at the address the two give, checks its binding, and does what
+   the action says.
+
+A lock has 16 commitment accounts, at the indexes 0 to 15. **The lock's
+commitment is the one at the lowest index that was made with the unlock**,
+that is, whose binding checks against it. A reveal at an index above 0 also
+passes the account of every index below its own, and each of them must hold
+a commitment that was not made with the unlock (`LowerCommitUsable`
+otherwise, also for an account that is still empty).
+
+`action` is the operation and its fields, 81 bytes:
+
+| Operation | Encoding |
+|---|---|
+| Update | `1`, `new_root:[32]`, `next_lock_nonce:[16]`, `next_lock:[32]` |
+| Close | `2`, `destination:[32]`, 48 zero bytes |
+
+- **A commitment is never replaced.** `Commit` refuses an address that is
+  taken (`CommitAlreadyExists`), and no instruction deletes a commitment but
+  the reveal that opens it. Once the wallet's commitment is final, the
+  unlock can be public: whoever reads it can make commitments with it, but
+  only at higher indexes, or at lower ones that are still empty, and a
+  reveal opens neither while the wallet's commitment is where it is. The
+  reveal does only what was committed, whoever sends it. A reveal that does
+  not land is sent again as it is.
+- **The wallet cannot change its mind either.** A lock that is committed to
+  an update takes no other update and no close: a second commitment made
+  with the unlock, at a higher index, is never opened. The wallet finishes
+  the committed change, then commits the next one under the new lock.
+- **The action is stored in the clear.** It holds nothing secret, and a
+  wallet that lost its state, or was interrupted between the two
+  transactions, reads what it committed from the chain. It finds the account
+  from the unlock, which it derives from the nonce in the registry, by
+  reading the indexes from 0 up to the first account that is empty or made
+  with the unlock.
+- **Finality is the wallet's to wait for.** Until the commitment is final, a
+  fork without it lets whoever read the unlock commit first. The program
+  cannot see finality. It refuses a reveal less than 32 slots after its
+  commitment (`CommitTooRecent`), which rules out both in one transaction
+  and a reveal sent right behind its commitment, but is no proof of
+  finality. A client must not put the unlock into a transaction, signed or
+  not, before the commitment is finalized, together with every account
+  below its index: one of those that is missing from the finalized chain is
+  an empty index, where whoever reads the unlock can commit.
+- **`Commit` is authorized by the wallet's ed25519 signature alone.** It
+  cannot ask for the unlock, which must stay secret, and it cannot check
+  that `commit_id` belongs to the registered lock. So whoever can sign as
+  the wallet can take a commitment account, which is why a lock has 16 of
+  them and what the
+  [known limitation](#known-limitation-a-lock-can-be-blocked) of the design
+  is about.
+- `Commit` refuses what the reveal would refuse (a zero root, a zero or
+  reused lock, a `Close` into the registry or the commitment account), so
+  that the lock's commitment is not one that can never be opened. The reveal
+  checks again, against the lock it opens.
+- The commitment account holds its own rent-exempt deposit, paid like the
+  registry's with a transfer before `Commit`. `Update` sends it to the
+  wallet and `Close` to the destination, whoever paid it: a recipient named
+  in the reveal could be replaced by whoever reads the unlock. Only the
+  commitment that is opened is deleted. The accounts below it, and any
+  above it, stay as they are with their deposits: a refund to the wallet
+  would go to whoever took them, who can sign as the wallet, and make
+  taking an index free.
+
+#### Known limitation: a lock can be blocked
+
+Someone who can sign as the wallet can take a commitment account before the
+wallet does. They cannot change the root. If they do it for all 16 accounts
+of a lock, that lock is unusable.
+
+- **Who.** Anyone who can produce the wallet's ed25519 signature: an
+  attacker who forges it, once that is possible, or one who has stolen the
+  wallet's key. Nobody else, so for a wallet whose key is safe this cannot
+  happen while ed25519 holds.
+- **When.** Only between the broadcast of the owner's `Commit` and the slot
+  it lands in. The address of a commitment account follows from the unlock
+  and the index, so nobody else knows it before that transaction is seen,
+  and after it lands the address is taken. Seeing a transaction before it
+  lands takes the leader of its slot, or a node it passes on the way there.
+- **How.** The attacker reads `commit_id` from the pending transaction and
+  sends a `Commit` of their own for it, with any binding and action, that
+  lands first. The owner's `Commit` then fails with `CommitAlreadyExists`.
+  The attacker cannot compute the binding without the unlock, so their
+  account opens nothing (`WrongCommit`).
+- **What the owner does.** Commits again at the next index, and reveals
+  there. The attacker learns the address of that account only from this
+  second `Commit`, and has to outrun it too. Every account they take costs
+  them its deposit, which nothing refunds.
+- **What it costs the owner if all 16 are taken.** That lock has no
+  commitment the owner can make: the wallet can no longer `Update` or
+  `Close`. It keeps the root it has, cannot register another one, and does
+  not get the registry's deposit back. This is the same state as a lock the
+  wallet cannot open.
+- **What it never costs.** The root, the lock and the unlock. The unlock is
+  not sent before the owner's own commitment is final, and a client checks
+  the binding of every commitment it finds, so it never reveals the unlock
+  for a foreign one.
+
+The program cannot prevent this altogether. Whatever `Commit` could check
+would have to be public, and what is public an attacker can copy from the
+pending transaction.
+
+**Why not one commitment account per lock.** That is the simplest form of
+this design, and an earlier version of it: the address depends on the unlock
+alone, and `Update` and `Close` carry only the unlock. Then a single `Commit`
+that is outrun blocks the lock for good. The wallets that need `Update` the
+most are the ones whose registered keys are lost or exposed, and after the
+[restart](#lifecycle-and-q-day) such a wallet can be spent only with the keys
+of the root it is left with. One lost race should not decide that. With 16
+accounts the attacker has to win 16 races in a row, each against a
+transaction they cannot predict, and the owner can spread the attempts over
+time and over leaders. The price is one byte in the reveal, and one account
+and about 950 compute units in it for every index that was taken.
+
+**Why not any number of them.** A reveal names every account below its own,
+so the count is bounded by the transaction size, and the reveal has to stay
+cheap at the last index. The accounts have to be named because the rule that
+protects the root is "the lowest index made with the unlock". If a reveal
+could open a commitment at any address, whoever reads an unlock from a
+reveal that fails to land could commit to a root of their own and reveal it
+after the delay, and the owner would keep the root only by landing the
+reveal again first. This design accepts a lock that can be blocked, at a
+cost, in exchange for a root that cannot be replaced.
 
 ### Passphrase lock
 
@@ -552,6 +682,28 @@ account holds the rent-exempt minimum for 114 bytes,
 sysvar or `getMinimumBalanceForRentExemption` rather than hard-code it. This
 is a one-time deposit, not a recurring fee, and `Close` refunds all of it.
 
+### Commitment account
+
+One account per [commitment](#commitments), at the PDA
+`[b"commit", wallet, commit_id]`, so up to 16 per lock. The lock's
+commitment exists from `Commit` until the `Update` or `Close` that opens it.
+An account that was made without the unlock, or above the lock's commitment,
+is never opened and stays.
+
+123 bytes:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | `account_version` (= 1; 0 = uninitialized) |
+| 1 | 1 | `bump` |
+| 2 | 8 | `slot`, little-endian: the slot of `Commit` |
+| 10 | 32 | `binding` |
+| 42 | 81 | `action` |
+
+Its deposit is the rent-exempt minimum for 123 bytes, 646,325 lamports
+(about 0.00065 SOL) at the rate above, refunded by the reveal that opens
+it.
+
 ## Instructions
 
 The first byte is the discriminator; the remaining fields are fixed-layout.
@@ -559,8 +711,9 @@ The first byte is the discriminator; the remaining fields are fixed-layout.
 | # | Instruction | Data | Accounts |
 |---|---|---|---|
 | 0 | `Create` | `root:[32]`, `lock_nonce:[16]`, `lock:[32]` | `[s] wallet`, `[w] registry`, `system_program` |
-| 1 | `Update` | `new_root:[32]`, `unlock:[32]`, `next_lock_nonce:[16]`, `next_lock:[32]` | `[s] wallet`, `[w] registry` |
-| 2 | `Close` | `unlock:[32]` | `[s] wallet`, `[w] registry`, `[w] destination` |
+| 1 | `Update` | `unlock:[32]`, `index:u8` | `[s, w] wallet`, `[w] registry`, `[w] commit`, then the commitment accounts of the indexes 0 to `index - 1` |
+| 2 | `Close` | `unlock:[32]`, `index:u8` | `[s] wallet`, `[w] registry`, `[w] commit`, `[w] destination`, then the commitment accounts of the indexes 0 to `index - 1` |
+| 3 | `Commit` | `commit_id:[32]`, `binding:[32]`, `action:[81]` | `[s] wallet`, `registry`, `[w] commit`, `system_program` |
 
 - **`Create`** stores a non-zero root and a non-zero first lock in a new
   registry.
@@ -580,20 +733,36 @@ The first byte is the discriminator; the remaining fields are fixed-layout.
   1. System Program Transfer   payer → registry PDA, the rent-exempt minimum minus what it holds
   2. Registry Create           [s] wallet, [w] registry, system_program; root, lock_nonce, lock
   ```
+- **`Commit`** creates the [commitment](#commitments) account of `commit_id`
+  for a wallet that has a registry, and stores `binding`, `action` and the
+  current slot in it. The account is funded and allocated like the registry
+  in `Create`. Fails with `CommitAlreadyExists` if the account exists, and
+  with the error of the reveal if `action` is one that the reveal refuses.
 - **`Update`** checks that `H(tag(lock) ‖ unlock)` equals the stored lock,
-  then replaces the root, nonce and lock immediately. The new root and the
-  next lock must be non-zero, and the next lock must differ from the stored
-  one: the transaction reveals its unlock, so it would protect nothing.
-- **`Close`** checks the unlock the same way, then deletes the registry and
-  sends its lamports to `destination`, which must not be the registry itself.
+  and that `commit` is the commitment of this unlock at `index`: at its PDA
+  (`InvalidCommitAddress`; `NoCommit` if there is none), with the binding of
+  this unlock (`WrongCommit`), at least 32 slots old (`CommitTooRecent`),
+  and to an update (`WrongCommit`). `index` must be below 16
+  (`InvalidInstructionData`). Each account below `index` must be at the PDA
+  of its own index (`InvalidCommitAddress`) and hold a commitment whose
+  binding is not that of this unlock (`LowerCommitUsable`); these accounts
+  are only read. It then replaces the root, nonce and
+  lock with the committed ones, deletes the commitment and sends its
+  lamports to the wallet. The new root and the next lock must be non-zero,
+  and the next lock must differ from the stored one: the transaction reveals
+  its unlock, so it would protect nothing.
+- **`Close`** checks the unlock and the commitments the same way. The
+  commitment must be to a close with this `destination` (`WrongCommit`),
+  which must be neither the registry nor the commitment account. It then
+  deletes both and sends their lamports to `destination`.
 
 Every instruction is authorized by the wallet's ed25519 signature and must be
 an instruction of the transaction itself: invoked through CPI, it fails with
 `NotTopLevel`. The wallet's signature carries into CPI, so otherwise any
 program the wallet signs a transaction for could register its own root and
 lock for the wallet, which `Update` and `Close` cannot undo without that
-lock's unlock, or use an unlock leaked by an expired or dropped transaction.
-A PDA signs only through CPI, so PDAs may not register. `Update`
+lock's unlock, or take the commitment accounts of a lock.
+A PDA signs only through CPI, so PDAs may not register. `Commit`, `Update`
 and `Close` also check that the registry is owned by the program, is
 initialized, belongs to the signing wallet and sits at its PDA.
 
@@ -602,18 +771,19 @@ Failures that are not specific to the registry return built-in
 
 | Error | Meaning |
 |---|---|
-| `InvalidInstructionData` | Unknown discriminator, or data of the wrong length. |
+| `InvalidInstructionData` | Unknown discriminator, data of the wrong length, a `Commit` whose action is not one of the two encodings, or an `Update` or `Close` whose index is 16 or more. |
 | `NotEnoughAccountKeys` | Fewer accounts than the instruction takes. |
 | `MissingRequiredSignature` | The wallet did not sign. |
-| `InvalidArgument` | The registry, or the `Close` destination, is not writable. |
-| `IncorrectProgramId` | The third `Create` account is not the System Program. |
-| `InvalidSeeds` | `Create` found no valid bump seed for the registry address; practically unreachable. |
-| `AccountNotRentExempt` | `Create` with less than the deposit at the PDA. |
-| `IllegalOwner` | `Update` or `Close` on an account owned by neither this program nor the System Program. |
-| `InvalidAccountData` | `Update` or `Close` on a program account that is not an initialized registry (wrong length, or `account_version` other than 1). |
-| `ArithmeticOverflow` | `Close` would overflow the destination's lamports; unreachable with the real SOL supply. |
+| `InvalidArgument` | An account that the instruction writes is not writable: the registry (`Create`, `Update`, `Close`), the commitment (`Commit`, `Update`, `Close`), the wallet (`Update`) or the destination (`Close`). |
+| `IncorrectProgramId` | The last account of `Create` or `Commit` is not the System Program. |
+| `InvalidSeeds` | `Create` or `Commit` found no valid bump seed for the address of its account; practically unreachable. |
+| `AccountNotRentExempt` | `Create` or `Commit` with less than the deposit at the PDA. |
+| `IllegalOwner` | A registry or, in `Update` and `Close`, a commitment account (the one that is opened or one below it) owned by neither this program nor the System Program. |
+| `InvalidAccountData` | A program account that is not an initialized registry, or in `Update` and `Close` not a commitment (wrong length, `account_version` other than 1, or a malformed action). |
+| `ArithmeticOverflow` | `Update` or `Close` would overflow the lamports of the account it pays; unreachable with the real SOL supply. |
 
-Errors from the System Program CPI in `Create` pass through unchanged.
+Errors from the System Program CPI in `Create` and `Commit` pass through
+unchanged.
 
 The program's own errors are `ProgramError::Custom(code)`:
 
@@ -621,24 +791,33 @@ The program's own errors are `ProgramError::Custom(code)`:
 |---|---|---|
 | 0 | `InvalidRegistryAddress` | The registry is not at `[b"registry", wallet]`. |
 | 1 | `AlreadyInitialized` | `Create` when the PDA is not an empty System Program account: in practice, the wallet already has a registry. |
-| 2 | `Uninitialized` | `Update` or `Close` on a registry account owned by the System Program, so no registry exists. A program-owned account that is not an initialized registry fails with `InvalidAccountData`, and one owned by another program with `IllegalOwner`. |
+| 2 | `Uninitialized` | `Commit`, `Update` or `Close` on a registry account owned by the System Program, so no registry exists. A program-owned account that is not an initialized registry fails with `InvalidAccountData`, and one owned by another program with `IllegalOwner`. |
 | 3 | `ZeroRoot` | The root is all zeros. |
 | 4 | `WalletMismatch` | The registry belongs to a different wallet. |
-| 5 | `InvalidDestination` | `Close` into the registry itself. |
+| 5 | `InvalidDestination` | A `Close` into the registry or the commitment account. |
 | 6 | `WrongUnlock` | The unlock does not hash to the stored lock. |
 | 7 | `ZeroLock` | The lock to store is all zeros. |
 | 8 | `LockReused` | `Update` would store the lock it opens. |
 | 9 | `NotTopLevel` | The instruction was invoked through CPI. |
+| 10 | `InvalidCommitAddress` | The commitment account is not at `[b"commit", wallet, commit_id]`. |
+| 11 | `CommitAlreadyExists` | `Commit` to an account that already holds a commitment. |
+| 12 | `NoCommit` | `Update` or `Close` on a commitment account owned by the System Program, so nothing was committed at that index. |
+| 13 | `WrongCommit` | The commitment was not made with the unlock, or is to another operation or destination than the instruction. |
+| 14 | `CommitTooRecent` | `Update` or `Close` less than 32 slots after `Commit`. |
+| 15 | `LowerCommitUsable` | An account below the index of an `Update` or `Close` is empty, or holds a commitment made with the unlock: the reveal is not for the lock's commitment. |
 
-Compute units, measured under Mollusk: `Create` about 6,200 (most of it the
-PDA bump search and the System Program CPI), `Update` about 970, `Close`
-about 840 (each including the PDA re-derivation and the lock's SHA-256).
+Compute units, measured under Mollusk: `Create` about 6,200 and `Commit`
+3,000 to 4,500 (most of it the PDA bump search and the System Program CPI),
+`Update` about 1,900, `Close` about 1,800 (each including two PDA
+re-derivations and three more SHA-256: the lock, the commit ID and the
+binding). A reveal at an index above 0 adds about 950 for each account
+below it, so about 16,000 at the last index.
 
 ## Lifecycle and Q-day
 
 ```text
-Create ──▶ Registered ──Update (unlock)──▶ Registered (new root, new lock)
-               └──Close (unlock)──▶ (no account, rent refunded)
+Create ──▶ Registered ──Commit, then Update (unlock)──▶ Registered (new root, new lock)
+               └──Commit, then Close (unlock)──▶ (no account, rent refunded)
 
 ────────────── Q-day: halt, patch validators, restart ──────────────
   Registry state reverted to a snapshot at a slot chosen at the halt.
@@ -661,16 +840,14 @@ can forge ed25519 signatures:
   for a wallet that has none. Only the rollback undoes that, so for these
   wallets the snapshot must predate the first forgery. Choosing that slot is
   a decision made at the halt, outside this program.
-- **Changes during the attack are exposed.** An `Update` or `Close` reveals
-  its unlock as soon as it is broadcast. An attacker who sees it before it
-  lands (the leader, or any node it passes through) can use it with a forged
-  signature to set its own root and lock first. The owner's transaction then
-  fails with `WrongUnlock`, so the owner learns of it at once. Wallets should
-  stop sending `Update` and `Close` once forgeries are suspected. Splitting
-  `Update` into a commitment to `H(unlock ‖ new_root ‖ next_lock)` and a
-  reveal a few slots later would close this, but commitments authorized by
-  ed25519 alone can themselves be forged to replace or crowd out the
-  owner's, so that needs its own design and is not in v1.
+- **Changes during the attack keep their owner, but can be delayed.** A
+  reveal shows its unlock as soon as it is broadcast, and by then the
+  [commitment](#commitments) is final: whoever sees the unlock can only send
+  the same reveal. What an attacker can do is take a commitment account, by
+  seeing `Commit` before it lands and creating the account first. The owner
+  then commits at the next index. The root stays in any case, and the lock
+  is lost only to an attacker who does this 16 times in a row (see
+  [the known limitation](#known-limitation-a-lock-can-be-blocked)).
 - Legitimate `Create`, `Update` and `Close` after the snapshot slot are
   discarded too. A wallet keeps the root and lock it had at the snapshot.
 - After the restart, the patched validators no longer accept ed25519, so
@@ -722,8 +899,12 @@ A wallet or SDK that registers roots must:
 4. Derive every [update lock](#update-lock) from the wallet seed and a fresh
    random nonce, or, for a wallet without a readable seed, from a
    [passphrase](#passphrase-lock) the same way, never setting a lock it was
-   handed, and rotate the lock if a transaction that revealed an unlock
-   fails to land, treating the registry as unprotected until the rotation is
-   finalized.
-5. Keep the key file, or at least the key set if it is not the default. With
+   handed.
+5. Commit at the lowest index whose account is empty, after checking that
+   no account below it was made with the unlock. Put an unlock into a
+   transaction only once the [commitment](#commitments) it opens and every
+   account below its index are finalized, its binding checks against that
+   unlock and theirs do not, and send the same reveal again if it does not
+   land.
+6. Keep the key file, or at least the key set if it is not the default. With
    imported keys, always keep the key file.

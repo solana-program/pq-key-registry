@@ -150,7 +150,7 @@ solana-pq-key-registry register "${WALLET_ARGS[@]}" "${NET[@]}" "${KEY_ARGS[@]}"
 solana-pq-key-registry status "${NET[@]}" --key-file keys.json
 ```
 
-`--fee-payer <file>` pays the fees and the deposit if the wallet holds no SOL.
+`--fee-payer <file>` pays the fees and the deposits if the wallet holds no SOL.
 
 ### 2b. The wallet signs elsewhere
 
@@ -218,16 +218,35 @@ every address has its own tree.
   (default index 0), the path most Solana wallets, such as Phantom, use.
 - With `--keypair <file>`, the wallet is that keypair. Use this for wallets
   without a derivation path, such as those from `solana-keygen new`.
-- `--fee-payer <file>` pays the fees and the deposit, so the wallet itself
+- `--fee-payer <file>` pays the fees and the deposits, so the wallet itself
   needs no SOL.
 
-`update` and `close` reveal the secret of the current update lock. That only
-matters if an attacker can forge the wallet's signature, for example because
-its secret key is compromised or ed25519 is broken: the lock is a second
-factor on top of the wallet's signature, and once its secret is public the
-wallet's signature alone can change the registry. If such a transaction does
-not land, run `update` again (the same keys are fine) until a new lock is
-confirmed.
+`update` and `close` each send two transactions. The first commits to the
+change: the new root and lock, or where the deposit goes. The second reveals
+the secret of the current update lock, once the first is final, which takes
+about 15 seconds. The lock is a second factor on top of the wallet's
+signature, and this order keeps it one: whoever reads the revealed secret,
+and can forge the wallet's signature, finds the change already fixed (see
+[Commitments](PROTOCOL.md#commitments)).
+
+- If the command is interrupted, or the second transaction does not land,
+  run it again the same way. It finds the commitment and finishes.
+- Nothing replaces a commitment, not even you. Until the change is made,
+  the wallet takes no other `update` or `close`: finish the committed one
+  first.
+- Someone who can sign as your wallet (with a stolen key, or once ed25519
+  signatures can be forged) and sees the first transaction before it lands
+  can take the account of your commitment. They cannot change your root.
+  The first transaction then fails with `CommitAlreadyExists`: run the
+  command again. It warns that an account was taken and commits at the next
+  one; a lock has 16.
+- Known limitation: if they take all 16, the wallet can no longer `update`
+  or `close` and keeps the root it has. The tool reports this and reveals
+  nothing. See
+  [the protocol](PROTOCOL.md#known-limitation-a-lock-can-be-blocked).
+- The commitment has a deposit of its own, about 0.00065 SOL, which the fee
+  payer pays. The second transaction sends it to the wallet (`update`) or to
+  the destination (`close`).
 
 ## Wallets without a readable seed
 
@@ -273,21 +292,26 @@ root, which holds nothing temporary such as a blockhash, and a wallet the tool
 can read (`--keypair`, `--mnemonic`) signs directly.
 
 Run `register`, `update` or `close` with `--sign-only`: it signs what it can,
-sends nothing, and prints the blockhash, the message to sign and, for
-`register` and `update`, the nonce of the new lock (one `label: value` line each,
+sends nothing, and prints the blockhash, the message to sign and, when the
+transaction sets a new lock, its nonce (one `label: value` line each,
 for scripts). Sign the message with
 the wallet, then within 30 seconds (the blockhash expires after 150 slots, about 30
 seconds at 200 ms per slot)
 run the same command again, without `--sign-only` and with `--blockhash`,
-`--lock-nonce` (`register` and `update` only) and
+`--lock-nonce` (if one was printed) and
 `--signer ADDRESS=SIGNATURE` (the signature in base58),
 which rebuilds the same transaction and sends it. No key file is written
 until the transaction is confirmed.
+
+`update` and `close` send two transactions, so they take these two steps
+twice: once for the commitment and, when the tool says that it is committed,
+once more for the reveal. The second `--sign-only` run waits until the
+commitment is final before it prints anything, and prints no nonce.
 The 30 seconds include the second run's passphrase prompt (twice, for a
 new lock) and the wallet's confirmation, so use a passphrase file there,
 or be ready. `--lock-nonce` is only for the nonce that the `--sign-only`
 run just printed: never pass one that an earlier transaction used, because
-the unlock of every used nonce is public and a lock built on it is open.
+the unlock of a used nonce may be public and a lock built on it is open.
 The tool refuses only the current one.
 
 ## Key sets and key files

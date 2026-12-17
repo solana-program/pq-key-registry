@@ -15,9 +15,10 @@
 #
 # `register` self-checks the keys, creates the registry PDA
 # [b"registry", wallet] and stores the root and an update lock, taking a
-# refundable deposit. `update` and `close` reveal the lock's unlock, which
-# only the wallet seed can derive. `status` reads the PDA, so anyone can
-# check it with the key file, which holds public keys only.
+# refundable deposit. `update` and `close` first commit to the change, then
+# reveal the lock's unlock, which only the wallet seed can derive. `status`
+# reads the PDA, so anyone can check it with the key file, which holds
+# public keys only.
 #
 # DEMO ONLY: the mnemonic below is a public BIP39 test vector: never use it
 # for a real wallet. The CLI reads it from a file that only you can read (or
