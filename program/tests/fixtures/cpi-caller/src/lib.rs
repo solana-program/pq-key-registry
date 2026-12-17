@@ -2,7 +2,7 @@
 
 //! Test fixture: a program that forwards an instruction through CPI.
 //!
-//! Accounts: two or three accounts for the target program, then the target
+//! Accounts: two to four accounts for the target program, then the target
 //! program itself. Invokes it with this instruction's data and those
 //! accounts, keeping their signer and writable flags. The registry program tests use it to send
 //! registry instructions through CPI with the wallet's signature, as any
@@ -29,6 +29,7 @@ pub fn process_instruction(
     match accounts {
         [a, b, callee] => forward(callee, [&*a, &*b], instruction_data),
         [a, b, c, callee] => forward(callee, [&*a, &*b, &*c], instruction_data),
+        [a, b, c, d, callee] => forward(callee, [&*a, &*b, &*c, &*d], instruction_data),
         _ => Err(ProgramError::NotEnoughAccountKeys),
     }
 }
