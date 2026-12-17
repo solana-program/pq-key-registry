@@ -2,13 +2,16 @@
 
 use {
     crate::{
-        chain::{Auth, Client, NetArgs, OfflineArgs, Sent, SignerArgs},
+        chain::{Auth, Client, CommitSlot, NetArgs, OfflineArgs, Sent, SignerArgs},
         verbose::vprintln,
     },
     solana_address::Address,
     solana_keypair::Keypair,
     solana_pq_key_registry_cli_common::{keys::KeyArgs, wallet::WalletArgs},
-    solana_pq_key_registry_interface::lock::LockNonce,
+    solana_pq_key_registry_interface::{
+        commit::{Action, MAX_COMMITS},
+        lock::LockNonce,
+    },
     solana_pq_key_registry_keys::{derive::WalletSeed, keyfile::encode_base64, tree::Commitment},
 };
 
@@ -58,28 +61,10 @@ impl Session {
     }
 }
 
-/// The registry instruction a command sends.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Kind {
-    Register,
-    Update,
-    Close,
-}
-
-impl Kind {
-    /// `update` and `close` contain the current unlock, which the protocol
-    /// counts as public from the moment the transaction is broadcast. An
-    /// unsent one already carries it, so it is exposed wherever the printed
-    /// transaction goes, yet the lock is not rotated.
-    pub(crate) fn reveals_unlock(self) -> bool {
-        self != Kind::Register
-    }
-}
-
 /// Prints the result of a transaction and tells whether it was sent. One
 /// that was only signed is for a second run with `--signer`; `nonce` is the
 /// new lock's, which that run needs to rebuild the same transaction.
-pub(crate) fn report(sent: Sent, kind: Kind, done: &str, nonce: Option<&LockNonce>) -> bool {
+pub(crate) fn report(sent: Sent, done: &str, nonce: Option<&LockNonce>) -> bool {
     match sent {
         Sent::Confirmed(sig) => {
             println!("{done}: {sig}");
@@ -110,16 +95,86 @@ pub(crate) fn report(sent: Sent, kind: Kind, done: &str, nonce: Option<&LockNonc
                  same command again without --sign-only, with `--blockhash {blockhash}{rerun_flags}` and \
                  one `--signer ADDRESS=SIGNATURE` (base58) per missing signer."
             );
-            if kind.reveals_unlock() {
-                println!(
-                    "warning: this transaction contains the current unlock. Keep the message \
-                     private until it is sent; if it is shown, logged or lost unsent, run \
-                     `update` with a new lock to rotate it"
-                );
-            }
             false
         }
     }
+}
+
+/// Where the commitment of the lock that `unlock` opens is, or goes. Warns
+/// if someone took the indexes below it.
+pub(crate) fn find_commit(s: &Session, unlock: &[u8; 32]) -> Result<CommitSlot, String> {
+    let found = s.client.fetch_commit(&s.wallet, unlock)?;
+    if found.index > 0 {
+        eprintln!(
+            "warning: {} of the {MAX_COMMITS} commitment accounts of the current lock were \
+             not made with its unlock: someone who can sign as this wallet took them. Using \
+             the next one.",
+            found.index
+        );
+    }
+    Ok(found)
+}
+
+/// What `update` and `close` do before they reveal the unlock: commit the
+/// lock that `unlock` opens to `action` at `index`, unless it is `committed`
+/// there already, and wait until the commitment is final. Tells whether the reveal can
+/// follow in this run. It cannot if the commitment was only signed, or was
+/// sent with a signature made elsewhere: the reveal is another transaction
+/// to sign, in another run.
+pub(crate) fn commit_and_wait(
+    s: &Session,
+    unlock: &[u8; 32],
+    index: u8,
+    action: &Action,
+    committed: bool,
+) -> Result<bool, String> {
+    if !committed {
+        let nonce = match action {
+            Action::Update {
+                next_lock_nonce, ..
+            } => Some(next_lock_nonce),
+            Action::Close { .. } => None,
+        };
+        let sent = s
+            .client
+            .commit(&s.auth(), unlock, index, action)
+            .map_err(taken_hint)?;
+        if !report(sent, "committed", nonce) {
+            println!(
+                "This transaction only commits to the change. After it is sent, repeat both \
+                 steps to make the change, without --lock-nonce."
+            );
+            return Ok(false);
+        }
+        if s.offline.signed_elsewhere() {
+            println!(
+                "The change is committed, not made yet. To make it, run the same command \
+                 again with --sign-only and without --blockhash, --lock-nonce and --signer, \
+                 and sign the second transaction the same way."
+            );
+            return Ok(false);
+        }
+    }
+    println!("waiting for the commitment to be final (about 15 seconds)...");
+    s.client.wait_for_commit(&s.wallet, unlock, index)?;
+    Ok(true)
+}
+
+/// What to do after a `Commit` found its account taken: someone who can
+/// sign as the wallet saw it and got there first.
+fn taken_hint(e: String) -> String {
+    if e.contains("CommitAlreadyExists") {
+        format!(
+            "{e}\nNothing is committed: run the same command again to commit at the next index."
+        )
+    } else {
+        e
+    }
+}
+
+/// What to do after the reveal of a committed change failed.
+pub(crate) fn committed_hint(e: String) -> String {
+    format!("{e}\nThe change is committed: run the same command again to make it.")
 }
 
 /// Writes the key file and the secret files of `c` once `sent` is confirmed,
@@ -128,15 +183,21 @@ pub(crate) fn report(sent: Sent, kind: Kind, done: &str, nonce: Option<&LockNonc
 pub(crate) fn finish(
     keys: &KeyArgs,
     sent: Sent,
-    kind: Kind,
     done: &str,
     c: &Commitment,
     nonce: Option<&LockNonce>,
     seed: Option<&WalletSeed>,
 ) -> Result<(), String> {
-    if report(sent, kind, done, nonce) {
+    if report(sent, done, nonce) {
         return keys.write_outputs(c, seed);
     }
+    not_written(keys);
+    Ok(())
+}
+
+/// Says which of the files asked for were not written, because the root is
+/// not registered yet.
+pub(crate) fn not_written(keys: &KeyArgs) {
     if keys.key_file.is_some() {
         println!(
             "no key file written: the root is not registered yet. After the transaction \
@@ -149,5 +210,4 @@ pub(crate) fn finish(
              is sent, write them with `solana-pq-keys root --secret-dir` and the same keys"
         );
     }
-    Ok(())
 }

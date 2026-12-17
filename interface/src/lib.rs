@@ -11,11 +11,13 @@
 //! - [`key_set`]: the encoded key set the registered root commits to.
 //! - [`merkle`]: leaf/node/root hashing and key verification.
 //! - [`lock`]: the update lock that guards `Update` and `Close`.
-//! - [`state`]: the registry account layout.
+//! - [`commit`]: the commitment that `Update` and `Close` open.
+//! - [`state`]: the registry and commitment account layouts.
 //! - [`instruction`]: instruction encoding and, with `alloc`, builders.
 //!
 //! See [`docs/PROTOCOL.md`](https://github.com/solana-program/pq-key-registry/blob/main/docs/PROTOCOL.md) for the full protocol.
 
+pub mod commit;
 pub mod error;
 pub mod instruction;
 pub mod key_set;

@@ -1,4 +1,5 @@
-//! `Create`: the lifecycle, the deposit, and bad input.
+//! `Create`: the lifecycle, the deposit, and bad input. `Commit` and what
+//! it allows are in `commit.rs`.
 
 mod common;
 
@@ -22,7 +23,7 @@ use {
 
 #[test]
 fn create_update_close() {
-    let env = setup();
+    let mut env = setup();
 
     // Create.
     let acct = env.registered(h(7));
@@ -40,46 +41,43 @@ fn create_update_close() {
         }
     );
 
-    // Update: opens the first lock and sets the next.
-    let r = env.mollusk.process_instruction(
-        &env.update_ix(env.wallet, h(8), UNLOCK_0),
-        &[(env.wallet, system_account(SOL)), (env.registry, acct)],
-    );
+    // Update: opens the first lock and sets the committed root and lock. The
+    // commitment is deleted and its deposit goes to the wallet.
+    let commit = env.committed(&acct, UNLOCK_0, update_to(h(8)));
+    let r = env.update(&acct, &commit, UNLOCK_0);
     assert_eq!(r.program_result, ProgramResult::Success);
     let acct = r.get_account(&env.registry).unwrap().clone();
+    assert_eq!(acct.lamports, env.rent());
     let reg = Registry::from_bytes(&acct.data).unwrap();
     assert_eq!(
         (reg.root, reg.lock_nonce, reg.lock),
         (h(8), NONCE_1, lock_of(UNLOCK_1.as_bytes()))
     );
+    assert_eq!(
+        r.get_account(&env.wallet).unwrap().lamports,
+        SOL + env.commit_rent()
+    );
+    let spent = r.get_account(&env.commit_address(UNLOCK_0)).unwrap();
+    assert_eq!(spent, &Account::default());
 
     // The revealed unlock no longer opens anything.
     let dest = Address::new_unique();
-    let r = env.mollusk.process_instruction(
-        &env.close_ix(env.wallet, dest, UNLOCK_0),
-        &[
-            (env.wallet, system_account(SOL)),
-            (env.registry, acct.clone()),
-            (dest, system_account(5)),
-        ],
-    );
+    let stale = env.committed(&acct, UNLOCK_0, close_to(dest));
+    let r = env.close(&acct, &stale, dest, UNLOCK_0);
     assert_eq!(r.program_result, custom(RegistryError::WrongUnlock));
 
-    // Close.
-    let r = env.mollusk.process_instruction(
-        &env.close_ix(env.wallet, dest, UNLOCK_1),
-        &[
-            (env.wallet, system_account(SOL)),
-            (env.registry, acct),
-            (dest, system_account(5)),
-        ],
-    );
+    // Close: the registry and the commitment are deleted, and both deposits
+    // go to the destination.
+    let commit = env.committed(&acct, UNLOCK_1, close_to(dest));
+    let r = env.close(&acct, &commit, dest, UNLOCK_1);
     assert_eq!(r.program_result, ProgramResult::Success);
-    assert_eq!(r.get_account(&dest).unwrap().lamports, 5 + env.rent());
-    let closed = r.get_account(&env.registry).unwrap();
-    assert_eq!(closed.lamports, 0);
-    assert!(closed.data.is_empty());
-    assert_eq!(closed.owner, solana_system_interface::program::id());
+    assert_eq!(
+        r.get_account(&dest).unwrap().lamports,
+        5 + env.rent() + env.commit_rent()
+    );
+    for address in [env.registry, env.commit_address(UNLOCK_1)] {
+        assert_eq!(r.get_account(&address).unwrap(), &Account::default());
+    }
 }
 
 #[test]
@@ -210,12 +208,10 @@ fn create_needs_an_empty_system_account() {
 
 #[test]
 fn update_with_the_same_root_rotates_the_lock() {
-    let env = setup();
+    let mut env = setup();
     let acct = env.registered(h(7));
-    let r = env.mollusk.process_instruction(
-        &env.update_ix(env.wallet, h(7), UNLOCK_0),
-        &[(env.wallet, system_account(SOL)), (env.registry, acct)],
-    );
+    let commit = env.committed(&acct, UNLOCK_0, update_to(h(7)));
+    let r = env.update(&acct, &commit, UNLOCK_0);
     assert_eq!(r.program_result, ProgramResult::Success);
     let reg = Registry::from_bytes(&r.get_account(&env.registry).unwrap().data).unwrap();
     assert_eq!(
@@ -226,37 +222,40 @@ fn update_with_the_same_root_rotates_the_lock() {
 
 #[test]
 fn close_to_the_wallet() {
-    let env = setup();
+    let mut env = setup();
     let acct = env.registered(h(7));
-    let r = env.mollusk.process_instruction(
-        &env.close_ix(env.wallet, env.wallet, UNLOCK_0),
-        &[(env.wallet, system_account(SOL)), (env.registry, acct)],
-    );
+    let commit = env.committed(&acct, UNLOCK_0, close_to(env.wallet));
+    let r = env.close(&acct, &commit, env.wallet, UNLOCK_0);
     assert_eq!(r.program_result, ProgramResult::Success);
     assert_eq!(
         r.get_account(&env.wallet).unwrap().lamports,
-        SOL + env.rent()
+        SOL + env.rent() + env.commit_rent()
     );
     assert_eq!(r.get_account(&env.registry).unwrap().lamports, 0);
 }
 
 #[test]
 fn close_refuses_to_overflow_the_destination() {
-    let env = setup();
+    let mut env = setup();
     let acct = env.registered(h(7));
     let dest = Address::new_unique();
-    let r = env.mollusk.process_instruction(
-        &env.close_ix(env.wallet, dest, UNLOCK_0),
-        &[
-            (env.wallet, system_account(SOL)),
-            (env.registry, acct),
-            (dest, system_account(u64::MAX)),
-        ],
-    );
-    assert_eq!(
-        r.program_result,
-        ProgramResult::Failure(ProgramError::ArithmeticOverflow)
-    );
+    let commit = env.committed(&acct, UNLOCK_0, close_to(dest));
+    // The registry's lamports fit, the commitment's no longer do.
+    for held in [u64::MAX, u64::MAX - env.rent()] {
+        let r = env.mollusk.process_instruction(
+            &env.close_ix(env.wallet, dest, UNLOCK_0),
+            &[
+                (env.wallet, system_account(SOL)),
+                (env.registry, acct.clone()),
+                (env.commit_address(UNLOCK_0), commit.clone()),
+                (dest, system_account(held)),
+            ],
+        );
+        assert_eq!(
+            r.program_result,
+            ProgramResult::Failure(ProgramError::ArithmeticOverflow)
+        );
+    }
 }
 
 #[test]
@@ -313,8 +312,9 @@ fn create_with_deposit_funds_and_registers() {
 
 #[test]
 fn close_and_create_again_in_one_transaction() {
-    let env = setup();
+    let mut env = setup();
     let acct = env.registered(h(7));
+    let commit = env.committed(&acct, UNLOCK_0, close_to(env.wallet));
     let rent = env.rent();
     // Close to the wallet, which pays the deposit of the new registration
     // from the refund.
@@ -336,6 +336,7 @@ fn close_and_create_again_in_one_transaction() {
         &[
             (env.wallet, system_account(SOL)),
             (env.registry, acct),
+            (env.commit_address(UNLOCK_0), commit),
             keyed_account_for_system_program(),
         ],
     );
@@ -354,5 +355,8 @@ fn close_and_create_again_in_one_transaction() {
             lock: lock_of(UNLOCK_1.as_bytes()),
         }
     );
-    assert_eq!(r.get_account(&env.wallet).unwrap().lamports, SOL);
+    assert_eq!(
+        r.get_account(&env.wallet).unwrap().lamports,
+        SOL + env.commit_rent()
+    );
 }

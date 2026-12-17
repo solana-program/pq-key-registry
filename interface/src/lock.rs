@@ -13,6 +13,9 @@
 //! reveals the current unlock and stores the next nonce and lock; `Close`
 //! reveals the current unlock. Wallets pick a fresh random nonce every time,
 //! so they never set a lock whose unlock has been revealed.
+//!
+//! A revealed unlock is public, so a reveal carries nothing else: what it
+//! does was fixed earlier by a [commitment](crate::commit).
 
 use {crate::tag_len, solana_hash::Hash, solana_sha256_hasher::hashv};
 

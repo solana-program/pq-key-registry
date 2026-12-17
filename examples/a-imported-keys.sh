@@ -7,7 +7,8 @@
 # The keys are imported, the update lock comes from a passphrase, and the
 # wallet signs in a separate step (`--sign-only`, then `--signer`), so the
 # tool holds no secret of the wallet. Then it closes the registry the same way,
-# opening the lock with the passphrase alone.
+# opening the lock with the passphrase alone. Closing takes two transactions,
+# so the wallet signs twice.
 #
 # DEMO ONLY: `solana-pq-keys new-key` stands in for the HSM that made the
 # PQ key, and the `wallet_sign` example for the hardware wallet (it is not
@@ -49,7 +50,14 @@ run "$CLI" status "${NET[@]}" --key-file keys.json
 step "Close it: the passphrase and the nonce on chain open the lock, the wallet signs"
 CLOSE=(close --wallet-address "$WALLET" "${NET[@]}" --fee-payer payer.json
     --lock-passphrase passphrase.txt)
-run "$CLI" "${CLOSE[@]}" --sign-only | tee close-sign-only.out
-SIGNATURE="$("$EXAMPLES/wallet_sign" wallet.json "$(field "message to sign (base64):" close-sign-only.out)")"
-run "$CLI" "${CLOSE[@]}" --blockhash "$(field blockhash: close-sign-only.out)" --signer "$WALLET=$SIGNATURE"
+# Signs and sends the next transaction of `close`, in the two steps above.
+close_step() {
+    run "$CLI" "${CLOSE[@]}" --sign-only | tee close-sign-only.out
+    SIGNATURE="$("$EXAMPLES/wallet_sign" wallet.json "$(field "message to sign (base64):" close-sign-only.out)")"
+    run "$CLI" "${CLOSE[@]}" --blockhash "$(field blockhash: close-sign-only.out)" --signer "$WALLET=$SIGNATURE"
+}
+step "First transaction: commit to the close and to where the deposit goes"
+close_step
+step "Second transaction, once the first is final: reveal the lock's secret"
+close_step
 run "$CLI" status "${NET[@]}" --wallet "$WALLET"

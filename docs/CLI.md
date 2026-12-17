@@ -324,7 +324,7 @@ Network:
 
 Signing:
       --fee-payer <FEE_PAYER>
-          Keypair file that pays the fees and, for `register`, the rent deposit. Default: the wallet
+          Keypair file that pays the fees and the deposits: the registry's, for `register`, and the one of the commitment of `update` and `close`, which goes to the wallet (`update`) or the destination (`close`) when the change is done. Default: the wallet
 
       --sign-only
           Build and sign the transaction with the keypairs held here, print the blockhash, the message and the signatures, and do not send it. Nothing else is written
@@ -340,13 +340,15 @@ Lock:
           Derive the lock from a passphrase: `ASK` asks for it on the terminal, anything else is a file whose first line is read (only you can read it). It must have real entropy (see docs/PROTOCOL.md, "Passphrase lock"): the lock is public, so it can be guessed against offline
 
       --lock-nonce <LOCK_NONCE>
-          The nonce of the new update lock, base64, as `--sign-only` printed it, to rebuild the same transaction. Needs `--blockhash`, which limits it to a short window. Default: a fresh random one. Never use a nonce that an earlier transaction has used: its unlock is public
+          The nonce of the new update lock, base64, as `--sign-only` printed it, to rebuild the same transaction. Needs `--blockhash`, which limits it to a short window. Default: a fresh random one. Never use a nonce that an earlier transaction has used: its unlock may be public
 ```
 
 ### update
 
 ```text
-Self-check every key, then replace the wallet's registered root with the resulting one and set a fresh update lock. Takes no root as input, like `register`. With the same keys, it only rotates the lock
+Self-check every key, then replace the wallet's registered root with the resulting one and set a fresh update lock. Takes no root as input, like `register`. With the same keys, it only rotates the lock.
+
+Sends two transactions: the first commits to the new root and lock, the second reveals the secret of the current lock once the first is final (about 15 seconds). If it is interrupted, run it again with the same keys: the first commitment made with a lock's secret is the one that counts, and nothing replaces it.
 
 Usage: solana-pq-key-registry update [OPTIONS] <--keypair <KEYPAIR>|--wallet-address <WALLET_ADDRESS>|--mnemonic <ASK|FILE>>
 
@@ -410,7 +412,7 @@ Network:
 
 Signing:
       --fee-payer <FEE_PAYER>
-          Keypair file that pays the fees and, for `register`, the rent deposit. Default: the wallet
+          Keypair file that pays the fees and the deposits: the registry's, for `register`, and the one of the commitment of `update` and `close`, which goes to the wallet (`update`) or the destination (`close`) when the change is done. Default: the wallet
 
       --sign-only
           Build and sign the transaction with the keypairs held here, print the blockhash, the message and the signatures, and do not send it. Nothing else is written
@@ -426,7 +428,7 @@ Lock:
           Derive the lock from a passphrase: `ASK` asks for it on the terminal, anything else is a file whose first line is read (only you can read it). It must have real entropy (see docs/PROTOCOL.md, "Passphrase lock"): the lock is public, so it can be guessed against offline
 
       --lock-nonce <LOCK_NONCE>
-          The nonce of the new update lock, base64, as `--sign-only` printed it, to rebuild the same transaction. Needs `--blockhash`, which limits it to a short window. Default: a fresh random one. Never use a nonce that an earlier transaction has used: its unlock is public
+          The nonce of the new update lock, base64, as `--sign-only` printed it, to rebuild the same transaction. Needs `--blockhash`, which limits it to a short window. Default: a fresh random one. Never use a nonce that an earlier transaction has used: its unlock may be public
 
       --new-lock-passphrase <ASK|FILE>
           Set the lock of a new passphrase, in place of the current lock: `ASK` asks for it twice on the terminal, anything else is a file to read. The current lock is still opened as usual, so this also moves a seed-derived lock to a passphrase
@@ -435,39 +437,65 @@ Lock:
 ### close
 
 ```text
-Delete the wallet's registry and reclaim its rent deposit. The wallet then has no registered root
+Delete the wallet's registry and reclaim its rent deposit. The wallet then has no registered root.
+
+Sends two transactions, like `update`: the first commits to the destination of the deposit.
 
 Usage: solana-pq-key-registry close [OPTIONS] <--keypair <KEYPAIR>|--wallet-address <WALLET_ADDRESS>|--mnemonic <ASK|FILE>>
 
 Options:
-  -v, --verbose  Also print the wallet and registry addresses, the roots and the progress of the self-check
-  -h, --help     Print help
+  -v, --verbose
+          Also print the wallet and registry addresses, the roots and the progress of the self-check
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 Network:
-  -u, --url <URL>                RPC URL, or a moniker: mainnet-beta (m), devnet (d), testnet (t), localhost (l) [default: localhost]
-      --program-id <PROGRAM_ID>  Registry program ID. Required until a real program ID is set in the interface crate (`PROGRAM_ID` is all zeros)
+  -u, --url <URL>
+          RPC URL, or a moniker: mainnet-beta (m), devnet (d), testnet (t), localhost (l)
+
+          [default: localhost]
+
+      --program-id <PROGRAM_ID>
+          Registry program ID. Required until a real program ID is set in the interface crate (`PROGRAM_ID` is all zeros)
 
 Wallet:
       --keypair <KEYPAIR>
           Wallet keypair file (`solana-keygen` JSON). Use this for wallets without a derivation path, such as those from `solana-keygen new`
+
       --wallet-address <WALLET_ADDRESS>
           The address of a wallet whose seed this tool cannot read, such as a hardware wallet. Needs `--import-key` for every key
+
       --mnemonic <ASK|FILE>
           The wallet's BIP39 mnemonic (English): `ASK` asks for it on the terminal, anything else is a file that holds the words (only you can read it). The wallet is derived at Solana path `m/44'/501'/<account-index>'/0'`
+
       --bip39-passphrase <ASK|FILE>
           BIP39 passphrase ("25th word"), if the wallet uses one: `ASK` or the file whose first line it is. Without it, the passphrase is empty
+
       --account-index <ACCOUNT_INDEX>
-          Account index of the derivation path, with `--mnemonic` [default: 0]
+          Account index of the derivation path, with `--mnemonic`
+
+          [default: 0]
 
 Signing:
-      --fee-payer <FEE_PAYER>       Keypair file that pays the fees and, for `register`, the rent deposit. Default: the wallet
-      --sign-only                   Build and sign the transaction with the keypairs held here, print the blockhash, the message and the signatures, and do not send it. Nothing else is written
-      --blockhash <BLOCKHASH>       Blockhash of the transaction. Default: the latest one. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
-      --signer <ADDRESS=SIGNATURE>  `ADDRESS=SIGNATURE` of a signer that signed elsewhere, the signature in base58; repeatable
-      --destination <DESTINATION>   Where the rent deposit goes. Default: the wallet
+      --fee-payer <FEE_PAYER>
+          Keypair file that pays the fees and the deposits: the registry's, for `register`, and the one of the commitment of `update` and `close`, which goes to the wallet (`update`) or the destination (`close`) when the change is done. Default: the wallet
+
+      --sign-only
+          Build and sign the transaction with the keypairs held here, print the blockhash, the message and the signatures, and do not send it. Nothing else is written
+
+      --blockhash <BLOCKHASH>
+          Blockhash of the transaction. Default: the latest one. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
+
+      --signer <ADDRESS=SIGNATURE>
+          `ADDRESS=SIGNATURE` of a signer that signed elsewhere, the signature in base58; repeatable
+
+      --destination <DESTINATION>
+          Where the rent deposit goes. Default: the wallet
 
 Lock:
-      --lock-passphrase <ASK|FILE>  Derive the lock from a passphrase: `ASK` asks for it on the terminal, anything else is a file whose first line is read (only you can read it). It must have real entropy (see docs/PROTOCOL.md, "Passphrase lock"): the lock is public, so it can be guessed against offline
+      --lock-passphrase <ASK|FILE>
+          Derive the lock from a passphrase: `ASK` asks for it on the terminal, anything else is a file whose first line is read (only you can read it). It must have real entropy (see docs/PROTOCOL.md, "Passphrase lock"): the lock is public, so it can be guessed against offline
 ```
 
 ### status

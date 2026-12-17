@@ -24,10 +24,25 @@ pub enum RegistryError {
     /// The instruction was invoked through CPI, not as an instruction of the
     /// transaction itself.
     NotTopLevel = 9,
+    /// The commitment account does not match
+    /// `[COMMIT_SEED, wallet, commit_id]`.
+    InvalidCommitAddress = 10,
+    /// `Commit` for a lock that already has a commitment.
+    CommitAlreadyExists = 11,
+    /// `Update` or `Close` without a commitment for the unlock.
+    NoCommit = 12,
+    /// The commitment was not made with the unlock, or commits to something
+    /// else than the instruction does.
+    WrongCommit = 13,
+    /// The commitment is younger than `MIN_COMMIT_AGE_SLOTS`.
+    CommitTooRecent = 14,
+    /// A commitment account below the index of the reveal is empty, or was
+    /// made with the unlock: the reveal is not for the lock's commitment.
+    LowerCommitUsable = 15,
 }
 
 impl RegistryError {
-    pub const ALL: [RegistryError; 10] = [
+    pub const ALL: [RegistryError; 16] = [
         RegistryError::InvalidRegistryAddress,
         RegistryError::AlreadyInitialized,
         RegistryError::Uninitialized,
@@ -38,6 +53,12 @@ impl RegistryError {
         RegistryError::ZeroLock,
         RegistryError::LockReused,
         RegistryError::NotTopLevel,
+        RegistryError::InvalidCommitAddress,
+        RegistryError::CommitAlreadyExists,
+        RegistryError::NoCommit,
+        RegistryError::WrongCommit,
+        RegistryError::CommitTooRecent,
+        RegistryError::LowerCommitUsable,
     ];
 
     /// The error for a `ProgramError::Custom` code, if it is one of ours.

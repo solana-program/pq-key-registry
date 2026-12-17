@@ -8,14 +8,22 @@ use {
     serde_json::{json, Value},
     solana_address::Address,
     solana_keypair::{write_keypair_file, Keypair},
-    solana_pq_key_registry_interface::scheme::SchemeId,
+    solana_pq_key_registry_interface::{
+        commit::{binding_of, commit_id_of, find_commit_address, Action},
+        find_registry_address,
+        instruction::RegistryInstruction,
+        scheme::SchemeId,
+        state::{Commit, Registry, ACCOUNT_LEN, COMMIT_LEN, COMMIT_VERSION},
+    },
     solana_pq_key_registry_keys::{
         backend::{RustCryptoBackend, SignatureBackend},
+        derive::LockSecret,
         tree::SELF_CHECK_MESSAGE,
     },
     solana_signer::Signer,
     solana_transaction::Transaction,
     std::{
+        collections::HashMap,
         fs,
         io::{Read, Write},
         net::{TcpListener, TcpStream},
@@ -26,27 +34,38 @@ use {
     },
 };
 
-/// A JSON-RPC node that answers what the CLI asks of an empty cluster and
-/// records the transactions it is sent.
+/// A JSON-RPC node that answers what the CLI asks of a cluster with the
+/// accounts it was given, and records the transactions it is sent without
+/// running them.
 pub struct MockRpc {
     pub url: String,
     pub node: Arc<Shared>,
 }
 
-pub type Shared = (Mutex<Vec<Transaction>>, Mutex<Option<(Address, Vec<u8>)>>);
+/// The transactions sent, and the accounts by address: owner and data.
+pub type Shared = (
+    Mutex<Vec<Transaction>>,
+    Mutex<HashMap<String, (Address, Vec<u8>)>>,
+);
 
 pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, String> {
-    let (sent, registry) = node;
+    let (sent, accounts) = node;
     let ctx = |value: Value| json!({ "context": { "slot": 1 }, "value": value });
     Ok(match method {
-        "getAccountInfo" => ctx(match &*registry.lock().unwrap() {
-            None => Value::Null,
-            Some((owner, data)) => json!({
-                "lamports": 1_684_320, "owner": owner.to_string(),
-                "data": [BASE64.encode(data), "base64"],
-                "executable": false, "rentEpoch": 0, "space": data.len(),
-            }),
-        }),
+        "getAccountInfo" => ctx(
+            match accounts
+                .lock()
+                .unwrap()
+                .get(params[0].as_str().ok_or("no address")?)
+            {
+                None => Value::Null,
+                Some((owner, data)) => json!({
+                    "lamports": 1_684_320, "owner": owner.to_string(),
+                    "data": [BASE64.encode(data), "base64"],
+                    "executable": false, "rentEpoch": 0, "space": data.len(),
+                }),
+            },
+        ),
         "getBalance" => ctx(json!(0)),
         "getMinimumBalanceForRentExemption" => json!(1_684_320),
         "getLatestBlockhash" => ctx(json!({
@@ -54,6 +73,8 @@ pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, Str
             "lastValidBlockHeight": 1000,
         })),
         "getBlockHeight" => json!(10),
+        // Far past the slot of any commitment the tests make.
+        "getSlot" => json!(1000),
         "isBlockhashValid" => ctx(json!(true)),
         "sendTransaction" => {
             let b64 = params[0].as_str().ok_or("no transaction")?;
@@ -175,7 +196,7 @@ impl Fixture {
         fs::write(self.path("key.sig"), BASE64.encode(&sig)).unwrap();
         write_keypair_file(&self.wallet, self.path("wallet.json")).unwrap();
         let pass = self.path("pass");
-        fs::write(&pass, "correct horse battery staple\n").unwrap();
+        fs::write(&pass, format!("{PASSPHRASE}\n")).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -247,28 +268,101 @@ pub fn register(f: &Fixture, key_file: &Path, extra: &[&str]) -> Output {
     f.cli(&args)
 }
 
+/// The passphrase that `holder_files` writes.
+pub const PASSPHRASE: &str = "correct horse battery staple";
+
+/// The nonce of the lock that `registered` sets.
+pub const NONCE: [u8; 16] = [5; 16];
+
+/// The unlock of the lock that `registered` sets.
+pub fn unlock(f: &Fixture) -> [u8; 32] {
+    let secret = LockSecret::from_passphrase(PASSPHRASE, &f.wallet.pubkey().to_bytes()).unwrap();
+    *secret.unlock(&NONCE)
+}
+
 /// Makes the registry hold the lock of the passphrase in `holder_files`, and
 /// returns its nonce.
 pub fn registered(f: &Fixture) -> [u8; 16] {
-    use solana_pq_key_registry_interface::state::{Registry, ACCOUNT_LEN};
-    use solana_pq_key_registry_keys::derive::LockSecret;
-
     let address = f.wallet.pubkey();
-    let nonce = [5u8; 16];
-    let secret =
-        LockSecret::from_passphrase("correct horse battery staple", &address.to_bytes()).unwrap();
+    let secret = LockSecret::from_passphrase(PASSPHRASE, &address.to_bytes()).unwrap();
     let reg = Registry {
         account_version: 1,
         bump: 0,
         wallet: address.to_bytes(),
         root: solana_hash::Hash::new_from_array([1; 32]),
-        lock_nonce: nonce,
-        lock: secret.lock(&nonce),
+        lock_nonce: NONCE,
+        lock: secret.lock(&NONCE),
     };
     let mut data = Vec::with_capacity(ACCOUNT_LEN);
     wincode::serialize_into(&mut data, &reg).unwrap();
-    *f.rpc.node.1.lock().unwrap() = Some((f.program_id, data));
-    nonce
+    let registry = find_registry_address(&f.program_id, &address).0;
+    f.rpc
+        .node
+        .1
+        .lock()
+        .unwrap()
+        .insert(registry.to_string(), (f.program_id, data));
+    NONCE
+}
+
+/// Puts a commitment to `action` at `index` of the registered lock's
+/// commitment accounts, final and old enough to be opened: with the lock's
+/// `binding` if `bound`, else with one made without the unlock.
+pub fn committed(f: &Fixture, index: u8, action: Action, bound: bool) {
+    let unlock = unlock(f);
+    let commit = Commit {
+        account_version: COMMIT_VERSION,
+        bump: 0,
+        slot: 0u64.to_le_bytes(),
+        binding: binding_of(if bound { &unlock } else { &[0; 32] }, &action),
+        action: action.pack(),
+    };
+    let mut data = Vec::with_capacity(COMMIT_LEN);
+    wincode::serialize_into(&mut data, &commit).unwrap();
+    let commit_id = commit_id_of(&unlock, index);
+    let address = find_commit_address(&f.program_id, &f.wallet.pubkey(), &commit_id).0;
+    f.rpc
+        .node
+        .1
+        .lock()
+        .unwrap()
+        .insert(address.to_string(), (f.program_id, data));
+}
+
+/// The registry instruction that the last transaction sent ends with, and
+/// its data.
+pub fn last_sent(f: &Fixture) -> (RegistryInstruction, Vec<u8>) {
+    let sent = f.rpc.node.0.lock().unwrap();
+    let tx = sent.last().expect("a transaction was sent");
+    let ix = tx.message.instructions.last().unwrap();
+    assert_eq!(
+        tx.message.account_keys[usize::from(ix.program_id_index)],
+        f.program_id
+    );
+    let (discriminant, data) = ix.data.split_first().expect("a discriminator");
+    (
+        wincode::deserialize(&[*discriminant]).expect("a registry instruction"),
+        data.to_vec(),
+    )
+}
+
+/// Signs `--sign-only` output with the wallet and returns the arguments of
+/// the run that sends it: the blockhash, the nonce if one was printed, and
+/// the signature.
+pub fn signed(f: &Fixture, printed: &str) -> Vec<String> {
+    let message = BASE64
+        .decode(field(printed, "message to sign (base64):"))
+        .unwrap();
+    let mut args = vec![
+        "--blockhash".to_string(),
+        field(printed, "blockhash:"),
+        "--signer".to_string(),
+        format!("{}={}", f.wallet.pubkey(), f.wallet.sign_message(&message)),
+    ];
+    if printed.contains("lock-nonce:") {
+        args.extend(["--lock-nonce".to_string(), field(printed, "lock-nonce:")]);
+    }
+    args
 }
 
 /// `update` of the wallet to the imported key, with `extra` arguments.

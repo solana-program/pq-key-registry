@@ -12,10 +12,14 @@ use {
     solana_keypair::Keypair,
     solana_pq_key_registry_cli_common::wallet::read_keypair,
     solana_pq_key_registry_interface::{
+        commit::{
+            binding_of, commit_id_of, find_commit_address, Action, MAX_COMMITS,
+            MIN_COMMIT_AGE_SLOTS,
+        },
         error::RegistryError,
         find_registry_address, instruction,
         lock::LockNonce,
-        state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
+        state::{Commit, Registry, ACCOUNT_LEN, ACCOUNT_VERSION, COMMIT_LEN, COMMIT_VERSION},
         PROGRAM_ID,
     },
     solana_rpc_client::rpc_client::RpcClient,
@@ -24,7 +28,11 @@ use {
     solana_signer::Signer,
     solana_transaction::Transaction,
     solana_transaction_error::TransactionError,
-    std::path::PathBuf,
+    std::{
+        path::PathBuf,
+        thread::sleep,
+        time::{Duration, Instant},
+    },
     wincode::ZeroCopy,
 };
 
@@ -46,8 +54,10 @@ pub struct NetArgs {
 #[derive(Args)]
 #[command(next_help_heading = "Signing")]
 pub struct SignerArgs {
-    /// Keypair file that pays the fees and, for `register`, the rent deposit.
-    /// Default: the wallet.
+    /// Keypair file that pays the fees and the deposits: the registry's, for
+    /// `register`, and the one of the commitment of `update` and `close`,
+    /// which goes to the wallet (`update`) or the destination (`close`)
+    /// when the change is done. Default: the wallet.
     #[arg(long)]
     fee_payer: Option<PathBuf>,
     #[command(flatten)]
@@ -73,6 +83,14 @@ pub struct OfflineArgs {
     /// in base58; repeatable.
     #[arg(long = "signer", value_name = "ADDRESS=SIGNATURE", value_parser = parse_signer_signature)]
     signers: Vec<(Address, Signature)>,
+}
+
+impl OfflineArgs {
+    /// Whether this run sends a transaction that was signed elsewhere, in
+    /// part: it cannot sign another one.
+    pub fn signed_elsewhere(&self) -> bool {
+        !self.signers.is_empty()
+    }
 }
 
 /// `ADDRESS=SIGNATURE`, the signature in base58.
@@ -115,11 +133,22 @@ pub enum Sent {
     },
 }
 
-/// What to do after a failed attempt to send a transaction that contains the
-/// current unlock. Not for errors before sending, which reveal nothing.
-const UNLOCK_REVEALED: &str =
-    "warning: the transaction may have revealed the current unlock. If it did not land, \
-     run `update` (the same keys are fine, with a new lock) until a new lock is confirmed";
+/// Where the commitment of a lock is, or goes: the lowest index whose
+/// account was made with the unlock, or else is empty. The accounts below it
+/// were made by someone who can sign as the wallet and does not have the
+/// unlock; they open nothing.
+pub struct CommitSlot {
+    pub index: u8,
+    /// What the lock is committed to; `None` if the account at `index` is
+    /// empty.
+    pub action: Option<Action>,
+    /// The slot of the commitment.
+    slot: u64,
+}
+
+/// How long `update` and `close` wait for their commitment to be final,
+/// which takes about 15 seconds on a healthy cluster.
+const FINALITY_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// An RPC connection to the registry program.
 pub struct Client {
@@ -212,8 +241,8 @@ impl Client {
     /// holds and the `--signer` signatures, which must be valid. With
     /// `--sign-only` it returns the message and the signatures instead of
     /// sending; otherwise every signature must be there.
-    fn send(&self, ixs: &[Instruction], auth: &Auth, reveals_unlock: bool) -> Result<Sent, String> {
-        let payer = auth.payer.map_or(auth.wallet, |p| p.pubkey());
+    fn send(&self, ixs: &[Instruction], auth: &Auth) -> Result<Sent, String> {
+        let payer = Self::payer(auth);
         let mut tx = Transaction::new_with_payer(ixs, Some(&payer));
         let blockhash = match auth.offline.blockhash {
             Some(h) => h,
@@ -266,13 +295,7 @@ impl Client {
                 });
             }
         }
-        self.send_and_confirm_transaction(&tx).map_err(|e| {
-            if reveals_unlock {
-                format!("{e}\n{UNLOCK_REVEALED}")
-            } else {
-                e
-            }
-        })
+        self.send_and_confirm_transaction(&tx)
     }
 
     fn send_and_confirm_transaction(&self, tx: &Transaction) -> Result<Sent, String> {
@@ -282,9 +305,28 @@ impl Client {
             .map_err(|e| describe_send(e, &self.program_id, tx))
     }
 
-    /// Funds the registry up to the rent-exempt minimum (lamports already at
-    /// the PDA count) and runs `Create`, in one transaction. The fee payer
-    /// pays the deposit.
+    /// What the account at `address` lacks of the rent-exempt minimum for
+    /// `len` bytes: lamports already there count.
+    fn deposit(&self, address: &Address, len: usize) -> Result<u64, String> {
+        let rent = self
+            .rpc
+            .get_minimum_balance_for_rent_exemption(len)
+            .map_err(describe)?;
+        let held = self
+            .rpc
+            .get_balance_with_commitment(address, self.rpc.commitment())
+            .map_err(describe)?
+            .value;
+        Ok(rent.saturating_sub(held))
+    }
+
+    /// The account `auth` pays fees and deposits from.
+    fn payer(auth: &Auth) -> Address {
+        auth.payer.map_or(auth.wallet, |p| p.pubkey())
+    }
+
+    /// Funds the registry up to the rent-exempt minimum and runs `Create`,
+    /// in one transaction. The fee payer pays the deposit.
     pub fn create(
         &self,
         auth: &Auth,
@@ -293,49 +335,144 @@ impl Client {
         lock: Hash,
     ) -> Result<Sent, String> {
         let registry = self.registry_address(&auth.wallet);
-        let rent = self
-            .rpc
-            .get_minimum_balance_for_rent_exemption(ACCOUNT_LEN)
-            .map_err(describe)?;
-        let held = self
-            .rpc
-            .get_balance_with_commitment(&registry, self.rpc.commitment())
-            .map_err(describe)?
-            .value;
         let ixs = instruction::create_with_deposit(
             &self.program_id,
-            &auth.payer.map_or(auth.wallet, |p| p.pubkey()),
+            &Self::payer(auth),
             &auth.wallet,
-            rent.saturating_sub(held),
+            self.deposit(&registry, ACCOUNT_LEN)?,
             root,
             lock_nonce,
             lock,
         );
-        self.send(&ixs, auth, false)
+        self.send(&ixs, auth)
     }
 
-    pub fn update(
+    /// `[COMMIT_SEED, wallet, commit_id]` under the registry program, for
+    /// the commit ID of `unlock` at `index`.
+    fn commit_address(&self, wallet: &Address, unlock: &[u8; 32], index: u8) -> Address {
+        find_commit_address(&self.program_id, wallet, &commit_id_of(unlock, index)).0
+    }
+
+    /// Where the commitment of the lock that `unlock` opens is, or goes, as
+    /// the cluster has it at `level`. Fails if every index is taken by an
+    /// account that was not made with `unlock`.
+    fn fetch_commit_at(
+        &self,
+        wallet: &Address,
+        unlock: &[u8; 32],
+        level: CommitmentConfig,
+    ) -> Result<CommitSlot, String> {
+        for index in 0..MAX_COMMITS {
+            let address = self.commit_address(wallet, unlock, index);
+            let account = self
+                .rpc
+                .get_account_with_commitment(&address, level)
+                .map_err(describe)?
+                .value
+                // Else only lamports sent to the not-yet-created PDA.
+                .filter(|account| account.owner == self.program_id);
+            let Some(account) = account else {
+                return Ok(CommitSlot {
+                    index,
+                    action: None,
+                    slot: 0,
+                });
+            };
+            let commit = Commit::from_bytes(&account.data)
+                .ok()
+                .filter(|c| c.account_version == COMMIT_VERSION);
+            let (commit, action) = commit
+                .and_then(|c| Some((c, c.action()?)))
+                .ok_or_else(|| format!("commitment account {address} is malformed"))?;
+            if binding_of(unlock, &action) == commit.binding {
+                return Ok(CommitSlot {
+                    index,
+                    action: Some(action),
+                    slot: commit.slot(),
+                });
+            }
+        }
+        Err(format!(
+            "all {MAX_COMMITS} commitment accounts of the current lock were made without its \
+             unlock: someone who can sign as this wallet took each of them first. The \
+             registered root is safe, but `update` and `close` cannot be done with this lock"
+        ))
+    }
+
+    /// Where the commitment of the lock that `unlock` opens is, or goes.
+    pub fn fetch_commit(&self, wallet: &Address, unlock: &[u8; 32]) -> Result<CommitSlot, String> {
+        self.fetch_commit_at(wallet, unlock, self.rpc.commitment())
+    }
+
+    /// Funds the commitment account at `index` up to the rent-exempt
+    /// minimum and runs `Commit` to `action` there, for the lock that
+    /// `unlock` opens, in one transaction. The fee payer pays the deposit.
+    /// The unlock is not sent.
+    pub fn commit(
         &self,
         auth: &Auth,
-        new_root: Hash,
-        unlock: Hash,
-        next_lock_nonce: LockNonce,
-        next_lock: Hash,
+        unlock: &[u8; 32],
+        index: u8,
+        action: &Action,
     ) -> Result<Sent, String> {
-        let ix = instruction::update(
+        let address = self.commit_address(&auth.wallet, unlock, index);
+        let ixs = instruction::commit_with_deposit(
             &self.program_id,
+            &Self::payer(auth),
             &auth.wallet,
-            new_root,
-            unlock,
-            next_lock_nonce,
-            next_lock,
+            self.deposit(&address, COMMIT_LEN)?,
+            commit_id_of(unlock, index),
+            binding_of(unlock, action),
+            action,
         );
-        self.send(&[ix], auth, true)
+        self.send(&ixs, auth)
     }
 
-    pub fn close(&self, auth: &Auth, destination: &Address, unlock: Hash) -> Result<Sent, String> {
-        let ix = instruction::close(&self.program_id, &auth.wallet, destination, unlock);
-        self.send(&[ix], auth, true)
+    /// Waits until the commitment made with `unlock` at `index` is final,
+    /// is the lock's, and is old enough to be opened. Only then may the
+    /// unlock be sent, or even put in a transaction: until the commitment is
+    /// final, a fork without it lets whoever reads the unlock commit first.
+    pub fn wait_for_commit(
+        &self,
+        wallet: &Address,
+        unlock: &[u8; 32],
+        index: u8,
+    ) -> Result<(), String> {
+        let start = Instant::now();
+        loop {
+            let found = self.fetch_commit_at(wallet, unlock, CommitmentConfig::finalized())?;
+            if found.index == index && found.action.is_some() {
+                let slot = self.rpc.get_slot().map_err(describe)?;
+                if slot.saturating_sub(found.slot) >= MIN_COMMIT_AGE_SLOTS {
+                    return Ok(());
+                }
+            }
+            if start.elapsed() > FINALITY_TIMEOUT {
+                return Err(
+                    "the commitment is not final yet: run the command again later to finish".into(),
+                );
+            }
+            sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// `Update`: opens the commitment made with `unlock` at `index`.
+    pub fn update(&self, auth: &Auth, unlock: Hash, index: u8) -> Result<Sent, String> {
+        let ix = instruction::update(&self.program_id, &auth.wallet, unlock, index);
+        self.send(&[ix], auth)
+    }
+
+    /// `Close`: opens the commitment made with `unlock` at `index`, which
+    /// names `destination`.
+    pub fn close(
+        &self,
+        auth: &Auth,
+        destination: &Address,
+        unlock: Hash,
+        index: u8,
+    ) -> Result<Sent, String> {
+        let ix = instruction::close(&self.program_id, &auth.wallet, destination, unlock, index);
+        self.send(&[ix], auth)
     }
 }
 
@@ -349,12 +486,13 @@ mod tests {
         let payer = Keypair::new();
         let program = Address::new_unique();
         let unlock = Hash::new_from_array([1; 32]);
-        let registry_ix = instruction::close(&program, &payer.pubkey(), &payer.pubkey(), unlock);
+        let registry_ix = instruction::close(&program, &payer.pubkey(), &payer.pubkey(), unlock, 0);
         let other_ix = instruction::close(
             &Address::new_unique(),
             &payer.pubkey(),
             &payer.pubkey(),
             unlock,
+            0,
         );
         let tx = Transaction::new_with_payer(&[other_ix, registry_ix], Some(&payer.pubkey()));
         let fail = |index: u8| {

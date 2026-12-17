@@ -16,14 +16,14 @@ use {
     solana_pq_key_registry_cli_common::{
         keys::KeyArgs, parse_root, read_key_file, wallet::WalletArgs,
     },
-    solana_pq_key_registry_interface::lock::LockNonce,
+    solana_pq_key_registry_interface::{commit::Action, lock::LockNonce},
     solana_pq_key_registry_keys::keyfile::{decode_base64, encode_base64},
     std::{path::PathBuf, process::ExitCode},
 };
 
 use crate::{
     lock::{LockArgs, NewLockArgs, SeedOrPassphrase},
-    session::{finish, report, Kind, Session},
+    session::{commit_and_wait, committed_hint, find_commit, finish, not_written, report, Session},
     verbose::vprintln,
 };
 
@@ -56,7 +56,7 @@ struct SendArgs {
     /// The nonce of the new update lock, base64, as `--sign-only` printed it,
     /// to rebuild the same transaction. Needs `--blockhash`, which limits it
     /// to a short window. Default: a fresh random one. Never use a nonce that
-    /// an earlier transaction has used: its unlock is public.
+    /// an earlier transaction has used: its unlock may be public.
     #[arg(long, value_parser = parse_nonce, requires = "blockhash")]
     lock_nonce: Option<LockNonce>,
 }
@@ -81,9 +81,18 @@ enum Command {
     /// Self-check every key, then replace the wallet's registered root with
     /// the resulting one and set a fresh update lock. Takes no root as input,
     /// like `register`. With the same keys, it only rotates the lock.
+    ///
+    /// Sends two transactions: the first commits to the new root and lock,
+    /// the second reveals the secret of the current lock once the first is
+    /// final (about 15 seconds). If it is interrupted, run it again with the
+    /// same keys: the first commitment made with a lock's secret is the one
+    /// that counts, and nothing replaces it.
     Update(UpdateArgs),
     /// Delete the wallet's registry and reclaim its rent deposit. The wallet
     /// then has no registered root.
+    ///
+    /// Sends two transactions, like `update`: the first commits to the
+    /// destination of the deposit.
     Close {
         #[command(flatten)]
         net: NetArgs,
@@ -141,11 +150,34 @@ fn register(args: SendArgs) -> Result<(), String> {
     finish(
         &args.keys,
         sent,
-        Kind::Register,
         "registered",
         &c,
         Some(&nonce),
         s.seed.as_ref(),
+    )
+}
+
+/// What a commitment commits to, for a message about it.
+fn describe_action(action: &Action) -> String {
+    match action {
+        Action::Update { new_root, .. } => format!(
+            "an update to the root {}: finish it with `update` and the keys of that root",
+            encode_base64(new_root.as_ref())
+        ),
+        Action::Close { destination } => format!(
+            "`close` with the deposit going to {}: finish it with `close`",
+            Address::new_from_array(*destination)
+        ),
+    }
+}
+
+/// The error of a command that wants another change than the one the
+/// current lock is committed to.
+fn committed_to(action: &Action) -> String {
+    format!(
+        "the current lock is already committed to {}. The first commitment made with the \
+         unlock is the one that counts, and nothing replaces it",
+        describe_action(action)
     )
 }
 
@@ -161,6 +193,8 @@ fn update(
         .fetch(&s.wallet)?
         .ok_or("not registered; use `register`")?;
     let opened = args.lock.open(&s, &current)?;
+    let found = find_commit(&s, &opened.unlock)?;
+    let pending = found.action;
     let c = args
         .keys
         .checked_commitment(&s.wallet, s.seed.as_ref(), verbose::is_verbose())?;
@@ -172,30 +206,57 @@ fn update(
         println!("root unchanged; rotating the update lock");
     }
     let new_secret = new_lock.secret(&s.wallet)?;
-    let (nonce, next_lock) = SeedOrPassphrase::new(
+    let source = SeedOrPassphrase::new(
         s.seed.as_ref(),
         new_secret.as_ref().or(opened.secret.as_ref()),
-    )?
-    .next(args.lock_nonce);
-    if nonce == current.lock_nonce {
-        return Err("--lock-nonce is the current one: its unlock is already public".into());
-    }
-    let sent = s.client.update(
-        &s.auth(),
-        root,
-        Hash::new_from_array(*opened.unlock),
-        nonce,
-        next_lock,
     )?;
-    finish(
-        &args.keys,
-        sent,
-        Kind::Update,
-        "updated",
-        &c,
-        Some(&nonce),
-        s.seed.as_ref(),
-    )
+    let committed = pending.is_some();
+    let (next_lock_nonce, next_lock) = match pending {
+        None => {
+            let next = source.next(args.lock_nonce);
+            if next.0 == current.lock_nonce {
+                return Err(
+                    "--lock-nonce is the current one: its unlock is about to be public".into(),
+                );
+            }
+            next
+        }
+        // An earlier run committed and did not finish: this one does, if it
+        // is the same update and this wallet can open the lock it sets.
+        Some(Action::Update {
+            new_root,
+            next_lock_nonce,
+            next_lock,
+        }) if new_root == root => {
+            if source.next(Some(next_lock_nonce)).1 != next_lock {
+                return Err(
+                    "the committed update sets a lock that this passphrase or wallet seed \
+                     does not open: give the passphrase it was committed with"
+                        .into(),
+                );
+            }
+            if args.lock_nonce.is_some_and(|n| n != next_lock_nonce) {
+                return Err("--lock-nonce is not the committed one: drop it".into());
+            }
+            println!("already committed; finishing the update");
+            (next_lock_nonce, next_lock)
+        }
+        Some(other) => return Err(committed_to(&other)),
+    };
+    let action = Action::Update {
+        new_root: root,
+        next_lock_nonce,
+        next_lock,
+    };
+    if !commit_and_wait(&s, &opened.unlock, found.index, &action, committed)? {
+        not_written(&args.keys);
+        return Ok(());
+    }
+    let sent = s
+        .client
+        .update(&s.auth(), Hash::new_from_array(*opened.unlock), found.index)
+        .map_err(committed_hint)?;
+    finish(&args.keys, sent, "updated", &c, None, s.seed.as_ref())
 }
 
 fn run(cli: Cli) -> Result<(), String> {
@@ -212,15 +273,35 @@ fn run(cli: Cli) -> Result<(), String> {
             let s = Session::open(&net, &wallet, &signer)?;
             let current = s.client.fetch(&s.wallet)?.ok_or("not registered")?;
             let opened = lock.open(&s, &current)?;
-            let destination = destination.unwrap_or(s.wallet);
-            let sent = s.client.close(
-                &s.auth(),
-                &destination,
-                Hash::new_from_array(*opened.unlock),
-            )?;
+            let found = find_commit(&s, &opened.unlock)?;
+            let pending = found.action;
+            let committed = pending.is_some();
+            let wanted = destination.map(|d| d.to_bytes());
+            let destination = match pending {
+                None => wanted.unwrap_or(s.wallet.to_bytes()),
+                // An earlier run committed and did not finish: this one does.
+                Some(Action::Close { destination }) if wanted.is_none_or(|d| d == destination) => {
+                    println!("already committed; finishing the close");
+                    destination
+                }
+                Some(other) => return Err(committed_to(&other)),
+            };
+            let action = Action::Close { destination };
+            let destination = Address::new_from_array(destination);
+            if !commit_and_wait(&s, &opened.unlock, found.index, &action, committed)? {
+                return Ok(());
+            }
+            let sent = s
+                .client
+                .close(
+                    &s.auth(),
+                    &destination,
+                    Hash::new_from_array(*opened.unlock),
+                    found.index,
+                )
+                .map_err(committed_hint)?;
             report(
                 sent,
-                Kind::Close,
                 &format!("closed, deposit sent to {destination}"),
                 None,
             );
