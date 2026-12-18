@@ -1,3 +1,17 @@
+#### 2026-12-18 22:41:19.220180 UTC
+
+Solana CLI Version: solana-cli 4.4.2 (src:1def29ed; feat:9fd5a0b5, client:Agave)
+
+| Name | CUs | Delta |
+|------|------|-------|
+| create (bump 255) | 2026 | -- |
+| create (bump 254) | 2358 | -- |
+| create (bump 253) | 2690 | -- |
+| create (bump 249) | 4018 | -- |
+| update | 1337469 | -117 |
+| close (to the wallet) | 1337334 | -258 |
+| close (to another account) | 1337446 | +44 |
+
 #### 2026-12-18 21:39:56.589019 UTC
 
 Solana CLI Version: solana-cli 4.4.2 (src:1def29ed; feat:9fd5a0b5, client:Agave)
