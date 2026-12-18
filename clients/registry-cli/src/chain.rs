@@ -399,6 +399,13 @@ impl Client {
             }
         }
         self.send_and_confirm_transaction(&tx).map_err(|e| {
+            let e = match auth.offline.nonce {
+                Some(nonce) => format!(
+                    "{e}\nIf the transaction did not land, it still can for as long as nonce \
+                     account {nonce} is not advanced. To cancel it: `solana new-nonce {nonce}`"
+                ),
+                None => e,
+            };
             if reveals_unlock {
                 format!("{e}\n{UNLOCK_REVEALED}")
             } else {

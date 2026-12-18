@@ -34,15 +34,17 @@ pub struct MockRpc {
 }
 
 /// The sent transactions; the registry's owner and data, served for any
-/// other address; and other accounts by address, with their owner and data.
+/// other address; other accounts by address, with their owner and data; and
+/// whether `sendTransaction` fails, as when the node rejects a transaction.
 pub type Shared = (
     Mutex<Vec<Transaction>>,
     Mutex<Option<(Address, Vec<u8>)>>,
     Mutex<Vec<(Address, Address, Vec<u8>)>>,
+    Mutex<bool>,
 );
 
 pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, String> {
-    let (sent, registry, accounts) = node;
+    let (sent, registry, accounts, refuse_sends) = node;
     let ctx = |value: Value| json!({ "context": { "slot": 1 }, "value": value });
     let asked = params[0].as_str().unwrap_or("");
     let other = accounts
@@ -68,6 +70,9 @@ pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, Str
         })),
         "getBlockHeight" => json!(10),
         "isBlockhashValid" => ctx(json!(true)),
+        "sendTransaction" if *refuse_sends.lock().unwrap() => {
+            return Err("mock RPC: transaction refused".into())
+        }
         "sendTransaction" => {
             let b64 = params[0].as_str().ok_or("no transaction")?;
             let bytes = BASE64.decode(b64).map_err(|e| e.to_string())?;

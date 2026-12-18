@@ -323,9 +323,10 @@ solana-pq-key-registry close "${WALLET_ARGS[@]}" "${NET[@]}" --fee-payer payer.j
   keypair file, or with its address and later its `--signer`.
 - Pass the printed `--blockhash` in the second run, and for `register` and
   `update` the printed `--lock-nonce`, as above. The CLI then refuses the run
-  if the nonce account was advanced since. Without `--blockhash` it takes the
-  nonce the account holds now, and an advanced account shows only as an
-  invalid signature.
+  if the nonce account was advanced since, so the signed transaction runs at
+  most once. `--lock-nonce` needs `--blockhash`, with `--nonce` too. Without
+  `--blockhash` (`close`) the CLI takes the nonce the account holds now, and an
+  advanced account shows only as an invalid signature.
 - To cancel a signed transaction, advance the nonce account:
   `solana new-nonce <NONCE_ACCOUNT>`. Every transaction that uses the
   account advances it, so use one account per pending transaction.

@@ -41,10 +41,8 @@ struct Cli {
     command: Command,
 }
 
-/// Arguments of `register` and `update`. `lifetime` is what bounds the
-/// transaction's use: `--blockhash`, or a durable `--nonce`.
+/// Arguments of `register` and `update`.
 #[derive(Args)]
-#[group(id = "lifetime", args = ["blockhash", "nonce"], multiple = true)]
 struct SendArgs {
     #[command(flatten)]
     keys: KeyArgs,
@@ -56,11 +54,12 @@ struct SendArgs {
     lock: LockArgs,
     /// The nonce of the new update lock (16 bytes, base64, not a durable
     /// nonce), as `--sign-only` printed it, to rebuild the same transaction.
-    /// Needs `--blockhash` or a durable `--nonce`; pass `--blockhash` with
-    /// `--nonce` too, to tie the run to the signed message.
+    /// Needs the `--blockhash` printed with it, which bounds its use: a recent
+    /// blockhash expires, and with `--nonce` the nonce account must still hold
+    /// it.
     /// Default: a fresh random one. Never use a lock nonce that an earlier
     /// transaction has used: its unlock is public.
-    #[arg(long, value_parser = parse_nonce, requires = "lifetime")]
+    #[arg(long, value_parser = parse_nonce, requires = "blockhash")]
     lock_nonce: Option<LockNonce>,
 }
 
@@ -305,7 +304,7 @@ mod tests {
     }
 
     /// A lock nonce is 16 bytes, only for `register` and `update`, and only
-    /// together with the blockhash or the durable nonce that bounds its use.
+    /// together with the blockhash that bounds its use, also with `--nonce`.
     #[test]
     fn lock_nonce_needs_a_blockhash_and_fits_register_and_update() {
         let a = "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk";
@@ -325,7 +324,7 @@ mod tests {
                 "{cmd}"
             );
             assert!(!ok(cmd, &["--lock-nonce", &nonce]), "{cmd}");
-            assert!(ok(cmd, &["--lock-nonce", &nonce, "--nonce", a]), "{cmd}");
+            assert!(!ok(cmd, &["--lock-nonce", &nonce, "--nonce", a]), "{cmd}");
             assert!(
                 ok(
                     cmd,

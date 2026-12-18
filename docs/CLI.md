@@ -346,7 +346,7 @@ Lock:
           Derive the lock from a passphrase: `ASK` asks for it on the terminal, anything else is a file whose first line is read (only you can read it). It must have real entropy (see docs/PROTOCOL.md, "Passphrase lock"): the lock is public, so it can be guessed against offline
 
       --lock-nonce <LOCK_NONCE>
-          The nonce of the new update lock (16 bytes, base64, not a durable nonce), as `--sign-only` printed it, to rebuild the same transaction. Needs `--blockhash` or a durable `--nonce`; pass `--blockhash` with `--nonce` too, to tie the run to the signed message. Default: a fresh random one. Never use a lock nonce that an earlier transaction has used: its unlock is public
+          The nonce of the new update lock (16 bytes, base64, not a durable nonce), as `--sign-only` printed it, to rebuild the same transaction. Needs the `--blockhash` printed with it, which bounds its use: a recent blockhash expires, and with `--nonce` the nonce account must still hold it. Default: a fresh random one. Never use a lock nonce that an earlier transaction has used: its unlock is public
 ```
 
 ### update
@@ -438,7 +438,7 @@ Lock:
           Derive the lock from a passphrase: `ASK` asks for it on the terminal, anything else is a file whose first line is read (only you can read it). It must have real entropy (see docs/PROTOCOL.md, "Passphrase lock"): the lock is public, so it can be guessed against offline
 
       --lock-nonce <LOCK_NONCE>
-          The nonce of the new update lock (16 bytes, base64, not a durable nonce), as `--sign-only` printed it, to rebuild the same transaction. Needs `--blockhash` or a durable `--nonce`; pass `--blockhash` with `--nonce` too, to tie the run to the signed message. Default: a fresh random one. Never use a lock nonce that an earlier transaction has used: its unlock is public
+          The nonce of the new update lock (16 bytes, base64, not a durable nonce), as `--sign-only` printed it, to rebuild the same transaction. Needs the `--blockhash` printed with it, which bounds its use: a recent blockhash expires, and with `--nonce` the nonce account must still hold it. Default: a fresh random one. Never use a lock nonce that an earlier transaction has used: its unlock is public
 
       --new-lock-passphrase <ASK|FILE>
           Set the lock of a new passphrase, in place of the current lock: `ASK` asks for it twice on the terminal, anything else is a file to read. The current lock is still opened as usual, so this also moves a seed-derived lock to a passphrase

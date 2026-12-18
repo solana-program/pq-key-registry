@@ -31,9 +31,10 @@ fn advances(tx: &Transaction, nonce: &Address, authority: &Address) -> bool {
 }
 
 /// `update` with `--nonce`: `--sign-only` prints the durable nonce as the
-/// blockhash, and the second run, with `--lock-nonce` but no `--blockhash`,
-/// rebuilds the same transaction from the nonce account and sends it. The
-/// wallet pays, so it is also the default nonce authority.
+/// blockhash, and the second run, with that `--blockhash` and `--lock-nonce`,
+/// checks it against the nonce account, rebuilds the same transaction and
+/// sends it. Without `--blockhash`, `--lock-nonce` is refused. The wallet
+/// pays, so it is also the default nonce authority.
 #[test]
 fn update_with_a_durable_nonce_sign_only_then_signer() {
     let f = Fixture::new("nonce-update");
@@ -66,16 +67,32 @@ fn update_with_a_durable_nonce_sign_only_then_signer() {
         .unwrap();
     let lock_nonce = field(&printed, "lock-nonce:");
     let signature = f.wallet.sign_message(&message).to_string();
+    let signer = format!("{wallet}={signature}");
+
+    let without_blockhash = [
+        "--nonce",
+        &nonce_arg,
+        "--lock-nonce",
+        &lock_nonce,
+        "--signer",
+        &signer,
+    ];
+    let out = update(&f, &without_blockhash);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("--blockhash"), "{}", text(&out));
+    assert!(f.rpc.node.0.lock().unwrap().is_empty());
 
     let out = update(
         &f,
         &[
             "--nonce",
             &nonce_arg,
+            "--blockhash",
+            &blockhash,
             "--lock-nonce",
             &lock_nonce,
             "--signer",
-            &format!("{wallet}={signature}"),
+            &signer,
         ],
     );
     assert!(out.status.success(), "{}", text(&out));
@@ -87,6 +104,67 @@ fn update_with_a_durable_nonce_sign_only_then_signer() {
     assert!(advances(tx, &nonce, &wallet));
     let data = tx.message_data();
     assert!(tx.signatures[0].verify(wallet.as_ref(), &data));
+}
+
+/// A send that fails with `--nonce` says the signed transaction can still
+/// land until the nonce account is advanced, and how to cancel it; without
+/// `--nonce` it does not.
+#[test]
+fn a_failed_send_with_a_durable_nonce_says_how_to_cancel() {
+    let f = Fixture::new("nonce-send-fails");
+    f.holder_files();
+    registered(&f);
+    let wallet = f.wallet.pubkey();
+    let nonce = Address::new_unique();
+    nonce_account(&f, nonce, wallet, [9; 32]);
+    let nonce_arg = nonce.to_string();
+    *f.rpc.node.3.lock().unwrap() = true;
+
+    // Signs the `--sign-only` message of `update` with `flags` and sends it.
+    let rerun = |flags: &[&str]| {
+        let mut first = vec!["--sign-only"];
+        first.extend_from_slice(flags);
+        let printed = text(&update(&f, &first));
+        let message = BASE64
+            .decode(field(&printed, "message to sign (base64):"))
+            .unwrap();
+        let blockhash = field(&printed, "blockhash:");
+        let lock_nonce = field(&printed, "lock-nonce:");
+        let signer = format!("{wallet}={}", f.wallet.sign_message(&message));
+        let mut second = flags.to_vec();
+        second.extend_from_slice(&[
+            "--blockhash",
+            &blockhash,
+            "--lock-nonce",
+            &lock_nonce,
+            "--signer",
+            &signer,
+        ]);
+        update(&f, &second)
+    };
+
+    let out = rerun(&["--nonce", &nonce_arg]);
+    let printed = text(&out);
+    assert!(!out.status.success(), "{printed}");
+    assert!(printed.contains("transaction refused"), "{printed}");
+    assert!(
+        printed.contains(&format!(
+            "it still can for as long as nonce account {nonce} is not advanced"
+        )),
+        "{printed}"
+    );
+    assert!(
+        printed.contains(&format!("solana new-nonce {nonce}")),
+        "{printed}"
+    );
+    assert!(printed.contains("revealed the current unlock"), "{printed}");
+
+    let out = rerun(&[]);
+    let printed = text(&out);
+    assert!(!out.status.success(), "{printed}");
+    assert!(printed.contains("transaction refused"), "{printed}");
+    assert!(!printed.contains("new-nonce"), "{printed}");
+    assert!(f.rpc.node.0.lock().unwrap().is_empty());
 }
 
 /// A nonce authority given as a keypair file signs here; the wallet, given
@@ -124,6 +202,7 @@ fn register_with_a_nonce_authority_keypair() {
         .decode(field(&printed, "message to sign (base64):"))
         .unwrap();
     let signature = f.wallet.sign_message(&message).to_string();
+    let blockhash = field(&printed, "blockhash:");
     let lock_nonce = field(&printed, "lock-nonce:");
     let out = register(
         &f,
@@ -133,6 +212,8 @@ fn register_with_a_nonce_authority_keypair() {
             &nonce.to_string(),
             "--nonce-authority",
             &authority_file,
+            "--blockhash",
+            &blockhash,
             "--lock-nonce",
             &lock_nonce,
             "--signer",
