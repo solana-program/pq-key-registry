@@ -2,6 +2,7 @@
 //! the registry instructions.
 
 use {
+    crate::authorize::Authorized,
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
     clap::Args,
     solana_address::Address,
@@ -10,20 +11,23 @@ use {
     solana_instruction::Instruction,
     solana_instruction_error::InstructionError,
     solana_keypair::Keypair,
+    solana_message::{v1, VersionedMessage},
     solana_pq_key_registry_cli_common::wallet::read_keypair,
     solana_pq_key_registry_interface::{
+        authorization::{Authorization, PUBLIC_KEY_LEN, SIGNATURE_LEN},
         error::RegistryError,
         find_registry_address, instruction,
-        lock::LockNonce,
+        merkle::MerkleProof,
         state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
         PROGRAM_ID,
     },
+    solana_pq_key_registry_keys::keyset::KeySet,
     solana_rpc_client::rpc_client::RpcClient,
     solana_rpc_client_api::client_error::Error as ClientError,
     solana_signature::Signature,
     solana_signer::Signer,
     solana_system_interface::{instruction::advance_nonce_account, program as system_program},
-    solana_transaction::Transaction,
+    solana_transaction::versioned::VersionedTransaction,
     solana_transaction_error::TransactionError,
     std::path::PathBuf,
     wincode::ZeroCopy,
@@ -158,6 +162,42 @@ fn parse_nonce_account(address: &Address, data: &[u8]) -> Result<(Address, Hash)
     ))
 }
 
+/// The unsigned v1 transaction of `ixs`, paid for by `payer`, with
+/// `compute_unit_limit` and [`LOADED_ACCOUNTS_DATA_SIZE_LIMIT`]. Fails if it
+/// would not fit [`v1::MAX_TRANSACTION_SIZE`] once signed.
+fn transaction(
+    payer: &Address,
+    ixs: &[Instruction],
+    blockhash: Hash,
+    compute_unit_limit: u32,
+) -> Result<VersionedTransaction, String> {
+    let config = v1::TransactionConfig::empty()
+        .with_compute_unit_limit(compute_unit_limit)
+        .with_loaded_accounts_data_size_limit(LOADED_ACCOUNTS_DATA_SIZE_LIMIT);
+    let message = v1::Message::try_compile_with_config(payer, ixs, blockhash, config)
+        .map_err(|e| format!("building the transaction: {e}"))?;
+    message
+        .validate()
+        .map_err(|e| format!("building the transaction: {e}"))?;
+    let required = usize::from(message.header.num_required_signatures);
+    let size = message
+        .size()
+        .saturating_add(1)
+        .saturating_add(required.saturating_mul(v1::SIGNATURE_SIZE));
+    if size > v1::MAX_TRANSACTION_SIZE {
+        return Err(format!(
+            "the transaction takes {size} bytes, over the {} a transaction may take. A fee \
+             payer other than the wallet, a durable nonce and a registered key set of more keys \
+             or schemes each make it larger",
+            v1::MAX_TRANSACTION_SIZE
+        ));
+    }
+    Ok(VersionedTransaction {
+        signatures: vec![Signature::default(); required],
+        message: VersionedMessage::V1(message),
+    })
+}
+
 /// Who signs a registry transaction. The wallet always must; the fee payer
 /// too, if it is another account. A signer given as `None` is signed for
 /// elsewhere (for example by a hardware wallet), see [`OfflineArgs`].
@@ -186,11 +226,21 @@ pub enum Sent {
     },
 }
 
-/// What to do after a failed attempt to send a transaction that contains the
-/// current unlock. Not for errors before sending, which reveal nothing.
-const UNLOCK_REVEALED: &str =
-    "warning: the transaction may have revealed the current unlock. If it did not land, \
-     run `update` (the same keys are fine, with a new lock) until a new lock is confirmed";
+/// The compute unit limit of `register`: `Create` takes a few thousand, more
+/// for a low PDA bump (`program/benches/compute_units.md`), the transfer and
+/// the nonce advance a few hundred. A v1 transaction that names no limit gets
+/// none at all.
+const CREATE_COMPUTE_UNIT_LIMIT: u32 = 200_000;
+
+/// The compute unit limit that `update` and `close` ask for: verifying the
+/// ML-DSA-44 signature takes about 1,340,000 (`program/benches/compute_units.md`).
+/// This is the most a transaction may ask for.
+const AUTHORIZED_COMPUTE_UNIT_LIMIT: u32 = 1_400_000;
+
+/// The loaded accounts data size limit every transaction asks for: 64 MiB,
+/// the most a transaction may load and the default of a legacy transaction.
+/// A v1 transaction that names no limit may load nothing.
+const LOADED_ACCOUNTS_DATA_SIZE_LIMIT: u32 = 64 * 1024 * 1024;
 
 /// An RPC connection to the registry program.
 pub struct Client {
@@ -211,11 +261,11 @@ fn rpc_url(moniker: &str) -> &str {
 /// A readable message for a failed transaction `tx`, naming registry errors.
 /// Custom error codes are decoded only when the failing instruction belongs
 /// to the registry program: other programs' codes overlap with it.
-fn describe_send(e: ClientError, program_id: &Address, tx: &Transaction) -> String {
+fn describe_send(e: ClientError, program_id: &Address, tx: &VersionedTransaction) -> String {
     let program_of = |index: u8| {
-        let ix = tx.message.instructions.get(usize::from(index))?;
+        let ix = tx.message.instructions().get(usize::from(index))?;
         tx.message
-            .account_keys
+            .static_account_keys()
             .get(usize::from(ix.program_id_index))
     };
     match e.get_transaction_error() {
@@ -293,13 +343,22 @@ impl Client {
         parse_nonce_account(address, &account.data)
     }
 
-    /// Builds the transaction of `ixs` and signs it with the keypairs `auth`
-    /// holds and the `--signer` signatures, which must be valid. With
-    /// `--sign-only` it returns the message and the signatures instead of
-    /// sending; otherwise every signature must be there. With `--nonce` the
-    /// transaction advances the nonce account first and its blockhash is the
-    /// durable nonce.
-    fn send(&self, ixs: &[Instruction], auth: &Auth, reveals_unlock: bool) -> Result<Sent, String> {
+    /// Builds the v1 transaction of `ixs`, with `compute_unit_limit`, and
+    /// signs it with the keypairs `auth` holds and the `--signer` signatures,
+    /// which must be valid. With `--sign-only` it returns the message and the
+    /// signatures instead of sending; otherwise every signature must be
+    /// there. With `--nonce` the transaction advances the nonce account first
+    /// and its blockhash is the durable nonce.
+    ///
+    /// A v1 transaction (SIMD-0385) holds 4,096 bytes, which `Update` and
+    /// `Close` need: a legacy one holds 1,232. It carries its compute budget
+    /// in the message, not in Compute Budget instructions.
+    fn send(
+        &self,
+        ixs: &[Instruction],
+        auth: &Auth,
+        compute_unit_limit: u32,
+    ) -> Result<Sent, String> {
         let payer = auth.payer.map_or(auth.wallet, |p| p.pubkey());
         let mut held: Vec<&Keypair> = auth.payer.into_iter().chain(auth.keypair).collect();
         let (ixs, blockhash) = match auth.offline.nonce {
@@ -343,12 +402,21 @@ impl Client {
             seen.push(key);
             new
         });
-        let mut tx = Transaction::new_with_payer(&ixs, Some(&payer));
-        tx.try_partial_sign(&held, blockhash)
-            .map_err(|e| format!("signing: {e}"))?;
-        let required = usize::from(tx.message.header.num_required_signatures);
+        let mut tx = transaction(&payer, &ixs, blockhash, compute_unit_limit)?;
+        let data = tx.message.serialize();
+        let required = tx.signatures.len();
+        let signer_keys = &tx.message.static_account_keys()[..required];
+        for keypair in held {
+            let at = signer_keys
+                .iter()
+                .position(|k| *k == keypair.pubkey())
+                .ok_or_else(|| {
+                    format!("{} is not a signer of this transaction", keypair.pubkey())
+                })?;
+            tx.signatures[at] = keypair.sign_message(&data);
+        }
         for (key, sig) in &auth.offline.signers {
-            let at = tx.message.account_keys[..required]
+            let at = signer_keys
                 .iter()
                 .position(|k| k == key)
                 .ok_or_else(|| format!("{key} is not a required signer of this transaction"))?;
@@ -359,10 +427,7 @@ impl Client {
             }
             tx.signatures[at] = *sig;
         }
-        let data = tx.message_data();
-        let signers = tx.message.account_keys[..required]
-            .iter()
-            .zip(&tx.signatures);
+        let signers = signer_keys.iter().zip(&tx.signatures);
         if auth.offline.sign_only {
             let (signed, missing): (Vec<_>, Vec<_>) =
                 signers.partition(|(_, sig)| **sig != Signature::default());
@@ -393,29 +458,23 @@ impl Client {
                     format!(
                         "invalid signature of {key}: it must sign the message of the \
                          `--sign-only` run, so repeat that command with the same flags and \
-                         with its `--blockhash` and `--lock-nonce`. (The registry's balance \
-                         must also be unchanged since.){advanced}"
+                         with its `--blockhash`. (The registry must also be unchanged \
+                         since.){advanced}"
                     )
                 });
             }
         }
-        self.send_and_confirm_transaction(&tx).map_err(|e| {
-            let e = match auth.offline.nonce {
+        self.send_and_confirm_transaction(&tx)
+            .map_err(|e| match auth.offline.nonce {
                 Some(nonce) => format!(
                     "{e}\nIf the transaction did not land, it still can for as long as nonce \
-                     account {nonce} is not advanced. To cancel it: `solana new-nonce {nonce}`"
+                 account {nonce} is not advanced. To cancel it: `solana new-nonce {nonce}`"
                 ),
                 None => e,
-            };
-            if reveals_unlock {
-                format!("{e}\n{UNLOCK_REVEALED}")
-            } else {
-                e
-            }
-        })
+            })
     }
 
-    fn send_and_confirm_transaction(&self, tx: &Transaction) -> Result<Sent, String> {
+    fn send_and_confirm_transaction(&self, tx: &VersionedTransaction) -> Result<Sent, String> {
         self.rpc
             .send_and_confirm_transaction(tx)
             .map(|sig| Sent::Confirmed(sig.to_string()))
@@ -425,13 +484,7 @@ impl Client {
     /// Funds the registry up to the rent-exempt minimum (lamports already at
     /// the PDA count) and runs `Create`, in one transaction. The fee payer
     /// pays the deposit.
-    pub fn create(
-        &self,
-        auth: &Auth,
-        root: Hash,
-        lock_nonce: LockNonce,
-        lock: Hash,
-    ) -> Result<Sent, String> {
+    pub fn create(&self, auth: &Auth, root: Hash) -> Result<Sent, String> {
         let registry = self.registry_address(&auth.wallet);
         let rent = self
             .rpc
@@ -448,34 +501,87 @@ impl Client {
             &auth.wallet,
             rent.saturating_sub(held),
             root,
-            lock_nonce,
-            lock,
         );
-        self.send(&ixs, auth, false)
+        self.send(&ixs, auth, CREATE_COMPUTE_UNIT_LIMIT)
     }
 
     pub fn update(
         &self,
         auth: &Auth,
         new_root: Hash,
-        unlock: Hash,
-        next_lock_nonce: LockNonce,
-        next_lock: Hash,
+        authorized: Authorized,
     ) -> Result<Sent, String> {
         let ix = instruction::update(
             &self.program_id,
             &auth.wallet,
             new_root,
-            unlock,
-            next_lock_nonce,
-            next_lock,
+            authorized.authorization,
+            &authorized.key_set.encoded(),
+            &authorized.proof,
         );
-        self.send(&[ix], auth, true)
+        self.send_authorized(ix, auth)
     }
 
-    pub fn close(&self, auth: &Auth, destination: &Address, unlock: Hash) -> Result<Sent, String> {
-        let ix = instruction::close(&self.program_id, &auth.wallet, destination, unlock);
-        self.send(&[ix], auth, true)
+    pub fn close(
+        &self,
+        auth: &Auth,
+        destination: &Address,
+        authorized: Authorized,
+    ) -> Result<Sent, String> {
+        let ix = instruction::close(
+            &self.program_id,
+            &auth.wallet,
+            destination,
+            authorized.authorization,
+            &authorized.key_set.encoded(),
+            &authorized.proof,
+        );
+        self.send_authorized(ix, auth)
+    }
+
+    /// Fails if a root of `key_set` could not authorize an `Update` or a
+    /// `Close` of `wallet`'s registry, and so could never be replaced or
+    /// closed: if even the smallest transaction of the `Update`, which the
+    /// wallet alone signs and pays for, would not fit. A `Close` to the
+    /// wallet is smaller.
+    pub fn check_can_authorize(&self, wallet: &Address, key_set: &KeySet) -> Result<(), String> {
+        let authorization = Authorization {
+            public_key: [0; PUBLIC_KEY_LEN],
+            signature: [0; SIGNATURE_LEN],
+        };
+        let ix = instruction::update(
+            &self.program_id,
+            wallet,
+            Hash::default(),
+            authorization,
+            &key_set.encoded(),
+            &MerkleProof::default(),
+        );
+        transaction(
+            wallet,
+            &[ix],
+            Hash::default(),
+            AUTHORIZED_COMPUTE_UNIT_LIMIT,
+        )
+        .map(drop)
+        .map_err(|e| {
+            format!(
+                "a root of the keys {key_set} could never be replaced or closed: the \
+                     transaction that authorizes it would not fit, even signed and paid for by \
+                     the wallet alone ({e}). Use fewer schemes: up to 8 fit"
+            )
+        })
+    }
+
+    /// Sends `ix`, an `Update` or a `Close`, with the compute unit limit that
+    /// verifying its authorization needs.
+    fn send_authorized(&self, ix: Instruction, auth: &Auth) -> Result<Sent, String> {
+        self.send(&[ix], auth, AUTHORIZED_COMPUTE_UNIT_LIMIT)
+    }
+
+    /// The program ID, as the authorization messages name it.
+    pub fn program_id(&self) -> [u8; 32] {
+        self.program_id.to_bytes()
     }
 }
 
@@ -518,26 +624,90 @@ mod tests {
         assert!(parse_nonce_account(&address, &data[..79]).is_err());
     }
 
+    /// Transactions are v1, with their compute budget in the message: the
+    /// signatures cover the serialized message, version byte included, and
+    /// the size check counts every byte on the wire. One that would not fit is refused.
+    #[test]
+    fn transactions_are_v1() {
+        let payer = Keypair::new();
+        let ix = instruction::create(&Address::new_unique(), &payer.pubkey(), Hash::default());
+        let mut tx = transaction(&payer.pubkey(), &[ix], Hash::new_unique(), 7).unwrap();
+        let VersionedMessage::V1(message) = &tx.message else {
+            panic!("not a v1 message");
+        };
+        assert_eq!(message.config.compute_unit_limit, Some(7));
+        assert_eq!(
+            message.config.loaded_accounts_data_size_limit,
+            Some(LOADED_ACCOUNTS_DATA_SIZE_LIMIT)
+        );
+        let data = tx.message.serialize();
+        assert_eq!(data[0], v1::V1_PREFIX);
+        assert_eq!(tx.signatures, [Signature::default()]);
+        let signature = payer.sign_message(&data);
+        tx.signatures[0] = signature;
+        // On the wire, the signatures follow the message they sign.
+        let wire = wincode::serialize(&tx).unwrap();
+        assert_eq!(wire, [&data[..], signature.as_ref()].concat());
+        assert_eq!(wire.len(), message.size() + 1 + v1::SIGNATURE_SIZE);
+
+        let big = Instruction::new_with_bytes(
+            Address::new_unique(),
+            &[0; v1::MAX_TRANSACTION_SIZE],
+            vec![],
+        );
+        let err = transaction(&payer.pubkey(), &[big], Hash::new_unique(), 7).unwrap_err();
+        assert!(err.contains("over the 4096"), "{err}");
+    }
+
+    /// A key set is refused if the `Update` that its root authorizes would
+    /// not fit: each scheme adds 2 bytes and each doubling of the keys 32.
+    #[test]
+    fn key_sets_that_could_not_authorize_are_refused() {
+        use solana_pq_key_registry_interface::scheme::SchemeId;
+        let client = Client::new(&NetArgs {
+            url: "localhost".into(),
+            program_id: Some(Address::new_unique()),
+        })
+        .unwrap();
+        let fits = |schemes: usize| {
+            let key_set = KeySet::new(SchemeId::ALL[..schemes].iter().copied()).unwrap();
+            client
+                .check_can_authorize(&Address::new_unique(), &key_set)
+                .map_err(|e| assert!(e.contains("over the 4096"), "{e}"))
+                .is_ok()
+        };
+        assert!(client
+            .check_can_authorize(&Address::new_unique(), &KeySet::default())
+            .is_ok());
+        // 8 keys: three siblings of leaf 0.
+        assert!(fits(1));
+        assert!(fits(8));
+        // 9 keys: four siblings.
+        assert!(!fits(9));
+        assert!(!fits(SchemeId::ALL.len()));
+    }
+
     /// Registry error codes are named only for the registry's instructions.
     #[test]
     fn registry_errors_are_decoded_from_the_transaction() {
         let payer = Keypair::new();
         let program = Address::new_unique();
-        let unlock = Hash::new_from_array([1; 32]);
-        let registry_ix = instruction::close(&program, &payer.pubkey(), &payer.pubkey(), unlock);
-        let other_ix = instruction::close(
-            &Address::new_unique(),
+        let registry_ix = instruction::create(&program, &payer.pubkey(), Hash::default());
+        let other_ix =
+            instruction::create(&Address::new_unique(), &payer.pubkey(), Hash::default());
+        let tx = transaction(
             &payer.pubkey(),
-            &payer.pubkey(),
-            unlock,
-        );
-        let tx = Transaction::new_with_payer(&[other_ix, registry_ix], Some(&payer.pubkey()));
+            &[other_ix, registry_ix],
+            Hash::default(),
+            CREATE_COMPUTE_UNIT_LIMIT,
+        )
+        .unwrap();
         let fail = |index: u8| {
-            let e = TransactionError::InstructionError(index, InstructionError::Custom(6));
+            let e = TransactionError::InstructionError(index, InstructionError::Custom(8));
             describe_send(ClientError::from(e), &program, &tx)
         };
-        assert!(fail(1).contains("WrongUnlock"), "{}", fail(1));
-        assert!(!fail(0).contains("WrongUnlock"));
-        assert!(!fail(9).contains("WrongUnlock"));
+        assert!(fail(1).contains("InvalidSignature"), "{}", fail(1));
+        assert!(!fail(0).contains("InvalidSignature"));
+        assert!(!fail(9).contains("InvalidSignature"));
     }
 }
