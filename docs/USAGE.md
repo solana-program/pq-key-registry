@@ -240,6 +240,11 @@ and can forge the wallet's signature, finds the change already fixed (see
   The first transaction then fails with `CommitAlreadyExists`: run the
   command again. It warns that an account was taken and commits at the next
   one; a lock has 16.
+- They can do that only if they see the transaction before it lands, and
+  the RPC node you send through (`--url`) sees it first. The same node tells
+  the tool when the commitment is final, which is when the secret is
+  revealed. Use a node you trust, and another one after an account was
+  taken.
 - Known limitation: if they take all 16, the wallet can no longer `update`
   or `close` and keeps the root it has. The tool reports this and reveals
   nothing. See

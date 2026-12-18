@@ -166,26 +166,54 @@ fn rpc_url(moniker: &str) -> &str {
     }
 }
 
-/// A readable message for a failed transaction `tx`, naming registry errors.
-/// Custom error codes are decoded only when the failing instruction belongs
-/// to the registry program: other programs' codes overlap with it.
-fn describe_send(e: ClientError, program_id: &Address, tx: &Transaction) -> String {
+/// Why a registry transaction was not sent, or failed.
+#[derive(Debug)]
+pub struct SendError {
+    pub message: String,
+    /// The error of the registry program, if it refused the transaction.
+    pub refused: Option<RegistryError>,
+}
+
+impl From<String> for SendError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            refused: None,
+        }
+    }
+}
+
+impl From<SendError> for String {
+    fn from(e: SendError) -> Self {
+        e.message
+    }
+}
+
+/// The error of a failed transaction `tx`, with a readable message that
+/// names registry errors. Custom error codes are decoded only when the
+/// failing instruction belongs to the registry program: other programs'
+/// codes overlap with it.
+fn describe_send(e: ClientError, program_id: &Address, tx: &Transaction) -> SendError {
     let program_of = |index: u8| {
         let ix = tx.message.instructions.get(usize::from(index))?;
         tx.message
             .account_keys
             .get(usize::from(ix.program_id_index))
     };
-    match e.get_transaction_error() {
+    let refused = match e.get_transaction_error() {
         Some(TransactionError::InstructionError(index, InstructionError::Custom(code)))
             if program_of(index) == Some(program_id) =>
         {
-            match RegistryError::from_u32(code) {
-                Some(re) => format!("the registry program refused: {re:?} (code {code})"),
-                None => e.to_string(),
-            }
+            RegistryError::from_u32(code)
         }
-        _ => e.to_string(),
+        _ => None,
+    };
+    SendError {
+        message: match refused {
+            Some(re) => format!("the registry program refused: {re:?} (code {})", re as u32),
+            None => e.to_string(),
+        },
+        refused,
     }
 }
 
@@ -237,11 +265,20 @@ impl Client {
         Ok(Some(reg.clone()))
     }
 
+    /// Sends the transaction of `ixs`, or with `--sign-only` returns its
+    /// message and signatures instead.
+    fn send(&self, ixs: &[Instruction], auth: &Auth) -> Result<Sent, SendError> {
+        match self.sign(ixs, auth)? {
+            Ok(tx) => self.send_and_confirm_transaction(&tx),
+            Err(sign_only) => Ok(sign_only),
+        }
+    }
+
     /// Builds the transaction of `ixs` and signs it with the keypairs `auth`
     /// holds and the `--signer` signatures, which must be valid. With
-    /// `--sign-only` it returns the message and the signatures instead of
-    /// sending; otherwise every signature must be there.
-    fn send(&self, ixs: &[Instruction], auth: &Auth) -> Result<Sent, String> {
+    /// `--sign-only` it returns the message and the signatures as the inner
+    /// error; otherwise every signature must be there.
+    fn sign(&self, ixs: &[Instruction], auth: &Auth) -> Result<Result<Transaction, Sent>, String> {
         let payer = Self::payer(auth);
         let mut tx = Transaction::new_with_payer(ixs, Some(&payer));
         let blockhash = match auth.offline.blockhash {
@@ -271,12 +308,12 @@ impl Client {
         if auth.offline.sign_only {
             let (signed, missing): (Vec<_>, Vec<_>) =
                 signers.partition(|(_, sig)| **sig != Signature::default());
-            return Ok(Sent::SignOnly {
+            return Ok(Err(Sent::SignOnly {
                 blockhash,
                 message: BASE64.encode(&data),
                 signed: signed.into_iter().map(|(k, s)| (*k, *s)).collect(),
                 missing: missing.into_iter().map(|(k, _)| *k).collect(),
-            });
+            }));
         }
         for (key, sig) in signers {
             if !sig.verify(key.as_ref(), &data) {
@@ -295,10 +332,10 @@ impl Client {
                 });
             }
         }
-        self.send_and_confirm_transaction(&tx)
+        Ok(Ok(tx))
     }
 
-    fn send_and_confirm_transaction(&self, tx: &Transaction) -> Result<Sent, String> {
+    fn send_and_confirm_transaction(&self, tx: &Transaction) -> Result<Sent, SendError> {
         self.rpc
             .send_and_confirm_transaction(tx)
             .map(|sig| Sent::Confirmed(sig.to_string()))
@@ -333,7 +370,7 @@ impl Client {
         root: Hash,
         lock_nonce: LockNonce,
         lock: Hash,
-    ) -> Result<Sent, String> {
+    ) -> Result<Sent, SendError> {
         let registry = self.registry_address(&auth.wallet);
         let ixs = instruction::create_with_deposit(
             &self.program_id,
@@ -414,7 +451,7 @@ impl Client {
         unlock: &[u8; 32],
         index: u8,
         action: &Action,
-    ) -> Result<Sent, String> {
+    ) -> Result<Sent, SendError> {
         let address = self.commit_address(&auth.wallet, unlock, index);
         let ixs = instruction::commit_with_deposit(
             &self.program_id,
@@ -457,7 +494,7 @@ impl Client {
     }
 
     /// `Update`: opens the commitment made with `unlock` at `index`.
-    pub fn update(&self, auth: &Auth, unlock: Hash, index: u8) -> Result<Sent, String> {
+    pub fn update(&self, auth: &Auth, unlock: Hash, index: u8) -> Result<Sent, SendError> {
         let ix = instruction::update(&self.program_id, &auth.wallet, unlock, index);
         self.send(&[ix], auth)
     }
@@ -470,7 +507,7 @@ impl Client {
         destination: &Address,
         unlock: Hash,
         index: u8,
-    ) -> Result<Sent, String> {
+    ) -> Result<Sent, SendError> {
         let ix = instruction::close(&self.program_id, &auth.wallet, destination, unlock, index);
         self.send(&[ix], auth)
     }
@@ -497,7 +534,7 @@ mod tests {
         let tx = Transaction::new_with_payer(&[other_ix, registry_ix], Some(&payer.pubkey()));
         let fail = |index: u8| {
             let e = TransactionError::InstructionError(index, InstructionError::Custom(6));
-            describe_send(ClientError::from(e), &program, &tx)
+            describe_send(ClientError::from(e), &program, &tx).message
         };
         assert!(fail(1).contains("WrongUnlock"), "{}", fail(1));
         assert!(!fail(0).contains("WrongUnlock"));

@@ -2,7 +2,7 @@
 
 use {
     crate::{
-        chain::{Auth, Client, CommitSlot, NetArgs, OfflineArgs, Sent, SignerArgs},
+        chain::{Auth, Client, CommitSlot, NetArgs, OfflineArgs, SendError, Sent, SignerArgs},
         verbose::vprintln,
     },
     solana_address::Address,
@@ -10,6 +10,7 @@ use {
     solana_pq_key_registry_cli_common::{keys::KeyArgs, wallet::WalletArgs},
     solana_pq_key_registry_interface::{
         commit::{Action, MAX_COMMITS},
+        error::RegistryError,
         lock::LockNonce,
     },
     solana_pq_key_registry_keys::{derive::WalletSeed, keyfile::encode_base64, tree::Commitment},
@@ -107,8 +108,9 @@ pub(crate) fn find_commit(s: &Session, unlock: &[u8; 32]) -> Result<CommitSlot, 
     if found.index > 0 {
         eprintln!(
             "warning: {} of the {MAX_COMMITS} commitment accounts of the current lock were \
-             not made with its unlock: someone who can sign as this wallet took them. Using \
-             the next one.",
+             not made with its unlock: someone who can sign as this wallet saw your \
+             commitments before they landed and took them. Using the next one. Send through \
+             a node you trust (`--url`): the node sees the commitment first.",
             found.index
         );
     }
@@ -117,8 +119,8 @@ pub(crate) fn find_commit(s: &Session, unlock: &[u8; 32]) -> Result<CommitSlot, 
 
 /// What `update` and `close` do before they reveal the unlock: commit the
 /// lock that `unlock` opens to `action` at `index`, unless it is `committed`
-/// there already, and wait until the commitment is final. Tells whether the reveal can
-/// follow in this run. It cannot if the commitment was only signed, or was
+/// there already, and wait until the commitment is final. Tells whether the
+/// reveal can follow in this run. It cannot if the commitment was only signed, or was
 /// sent with a signature made elsewhere: the reveal is another transaction
 /// to sign, in another run.
 pub(crate) fn commit_and_wait(
@@ -162,19 +164,24 @@ pub(crate) fn commit_and_wait(
 
 /// What to do after a `Commit` found its account taken: someone who can
 /// sign as the wallet saw it and got there first.
-fn taken_hint(e: String) -> String {
-    if e.contains("CommitAlreadyExists") {
+fn taken_hint(e: SendError) -> String {
+    if e.refused == Some(RegistryError::CommitAlreadyExists) {
         format!(
-            "{e}\nNothing is committed: run the same command again to commit at the next index."
+            "{}\nThe account of this commitment was taken first. Run the same command \
+             again: it finds what is there and goes on from it.",
+            e.message
         )
     } else {
-        e
+        e.message
     }
 }
 
 /// What to do after the reveal of a committed change failed.
-pub(crate) fn committed_hint(e: String) -> String {
-    format!("{e}\nThe change is committed: run the same command again to make it.")
+pub(crate) fn committed_hint(e: SendError) -> String {
+    format!(
+        "{}\nThe change is committed: run the same command again to make it.",
+        e.message
+    )
 }
 
 /// Writes the key file and the secret files of `c` once `sent` is confirmed,

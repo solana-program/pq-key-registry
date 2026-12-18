@@ -540,7 +540,10 @@ otherwise, also for an account that is still empty).
   finality. A client must not put the unlock into a transaction, signed or
   not, before the commitment is finalized, together with every account
   below its index: one of those that is missing from the finalized chain is
-  an empty index, where whoever reads the unlock can commit.
+  an empty index, where whoever reads the unlock can commit. The client
+  learns what is finalized from the node it asks, so that node is trusted:
+  one that reports a commitment as final when it is not gets the unlock
+  revealed too early, which is the one way this design can lose a root.
 - **`Commit` is authorized by the wallet's ed25519 signature alone.** It
   cannot ask for the unlock, which must stay secret, and it cannot check
   that `commit_id` belongs to the registered lock. So whoever can sign as
@@ -559,7 +562,9 @@ otherwise, also for an account that is still empty).
   commitment that is opened is deleted. The accounts below it, and any
   above it, stay as they are with their deposits: a refund to the wallet
   would go to whoever took them, who can sign as the wallet, and make
-  taking an index free.
+  taking an index free. This includes a commitment of the wallet's own that
+  ends up above the lock's, for example one made on a fork that lost an
+  account below it.
 
 #### Known limitation: a lock can be blocked
 
@@ -575,7 +580,9 @@ of a lock, that lock is unusable.
   it lands in. The address of a commitment account follows from the unlock
   and the index, so nobody else knows it before that transaction is seen,
   and after it lands the address is taken. Seeing a transaction before it
-  lands takes the leader of its slot, or a node it passes on the way there.
+  lands takes the leader of its slot, or a node it passes on the way there,
+  first of all the RPC node the wallet sends it through. A `Commit` that is
+  seen and then dropped, not outrun, gives its address away just the same.
 - **How.** The attacker reads `commit_id` from the pending transaction and
   sends a `Commit` of their own for it, with any binding and action, that
   lands first. The owner's `Commit` then fails with `CommitAlreadyExists`.
@@ -605,10 +612,13 @@ alone, and `Update` and `Close` carry only the unlock. Then a single `Commit`
 that is outrun blocks the lock for good. The wallets that need `Update` the
 most are the ones whose registered keys are lost or exposed, and after the
 [restart](#lifecycle-and-q-day) such a wallet can be spent only with the keys
-of the root it is left with. One lost race should not decide that. With 16
-accounts the attacker has to win 16 races in a row, each against a
-transaction they cannot predict, and the owner can spread the attempts over
-time and over leaders. The price is one byte in the reveal, and one account
+of the root it is left with. One `Commit` that the attacker sees in time
+should not decide that. With 16 accounts they have to see 16 of them in a
+row before each lands, and get there first, and the owner can spread the
+attempts over time, over leaders and over the nodes it sends through. A
+node that the owner keeps sending through and that works with the attacker
+sees every one of them, so the owner changes it after the first account
+that is taken. The price is one byte in the reveal, and one account
 and about 950 compute units in it for every index that was taken.
 
 **Why not any number of them.** A reveal names every account below its own,
@@ -905,6 +915,7 @@ A wallet or SDK that registers roots must:
    transaction only once the [commitment](#commitments) it opens and every
    account below its index are finalized, its binding checks against that
    unlock and theirs do not, and send the same reveal again if it does not
-   land.
+   land. Read finality from a node it trusts, and after a commitment account
+   was taken, send the next `Commit` through another node.
 6. Keep the key file, or at least the key set if it is not the default. With
    imported keys, always keep the key file.
