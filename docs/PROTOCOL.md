@@ -447,39 +447,42 @@ signature alone cannot change or delete a registered root. Every key set has
 exactly one ML-DSA-44 key, at leaf 0, so every root a client registers can
 authorize, and the instruction need not say which key signs.
 
-The instruction carries the key and its signature, followed by what shows
-that the key is in the registered root: the root's encoded
+The instruction carries the key, its signature and when the authorization
+expires, followed by what shows that the key is in the registered root: the root's encoded
 [key set](#key-sets) and the compact [proof](#key-tree) of the
 key's leaf.
 
 ```text
-authorization = pk:[1312] ‖ signature:[2420]      (3732 bytes)
-proof         = k × sibling:[32]                  (0 ≤ k ≤ 5)
+authorization = pk:[1312] ‖ signature:[2420] ‖ expiry:u32      (3736 bytes)
+proof         = k × sibling:[32]                               (0 ≤ k ≤ 5)
 ```
 
 The program checks, in this order:
 
-1. `key_set` is a canonical key set (`InvalidKeySet`).
-2. The key is in the registered root (`KeyNotInRoot`): the leaf of `pk` as
+1. The authorization has not expired (`AuthorizationExpired`): the current
+   slot is at most `created_slot + expiry`.
+2. `key_set` is a canonical key set (`InvalidKeySet`).
+3. The key is in the registered root (`KeyNotInRoot`): the leaf of `pk` as
    the ML-DSA-44 key, at leaf 0, leads through `proof`, which must hold
    exactly the siblings of leaf 0 that a compact proof holds, to a
    `tree_root` for which
    `H(tag(root) ‖ wallet ‖ key_set ‖ tree_root)` is the registered root. This
    is the check the patched runtime makes for a spend.
-3. `signature` is the key's signature of the message `M` below
+4. `signature` is the key's signature of the message `M` below
    (`InvalidSignature`), as FIPS 204 `ML-DSA.Verify(pk, M, signature, ctx)`
    (Algorithm 3) with an empty `ctx`:
 
 ```text
 Update: M = tag("solana-pq-key-registry/v1/update") ‖ program_id:[32] ‖ wallet:[32]
-            ‖ created_slot:u64 ‖ sequence:u64 ‖ root:[32] ‖ new_root:[32]
+            ‖ created_slot:u64 ‖ sequence:u64 ‖ expiry:u32 ‖ root:[32] ‖ new_root:[32]
 Close:  M = tag("solana-pq-key-registry/v1/close")  ‖ program_id:[32] ‖ wallet:[32]
-            ‖ created_slot:u64 ‖ sequence:u64 ‖ root:[32] ‖ destination:[32]
+            ‖ created_slot:u64 ‖ sequence:u64 ‖ expiry:u32 ‖ root:[32] ‖ destination:[32]
 ```
 
 `created_slot`, `sequence` and `root` are those of the
-[registry](#registry-account) when the instruction runs, and `destination`
-is the address of the account that receives the lamports.
+[registry](#registry-account) when the instruction runs, `expiry` is that
+of the authorization, and `destination` is the address of the account that
+receives the lamports.
 
 - The message names everything the instruction does. Whoever reads a
   signature from a broadcast transaction, landed or not, and can sign as the
@@ -491,9 +494,18 @@ is the address of the account that receives the lamports.
   refuses a registry created in the current slot (`CreatedThisSlot`), so a
   registry created again after `Close` has a later `created_slot`, even with
   the same root.
-- A transaction that does not land (expired or dropped) is simply sent
-  again, with the same authorization and a new blockhash. Nothing needs to
-  be rotated, and there is no deadline.
+- A signature is good for a limited time: through the slot
+  `created_slot + expiry`, which the signer chooses. A transaction that does
+  not land (expired or dropped) has still published its authorization, which
+  fits the registry for as long as its state does not change. Until it
+  expires, the same transaction can be sent again with a new blockhash, by
+  the wallet or by whoever can forge the wallet's ed25519 signature. After,
+  nobody can, so an `Update` or `Close` that the wallet gave up on cannot be
+  carried out later. The command line tool sets the expiry 150 slots ahead
+  by default, as long as a recent blockhash lasts. `expiry` counts slots
+  from `created_slot` so that it takes 4 bytes, not the 8 of a slot: the
+  transaction has few to spare. An authorization can therefore expire at
+  most 2^32 − 1 slots after the registry was created.
 - Only the ML-DSA-44 key of the registered root authorizes. Keys of other
   schemes cannot, though they can spend. After an `Update`, only the
   ML-DSA-44 key of the new root authorizes.
@@ -509,7 +521,7 @@ is the address of the account that receives the lamports.
 - A wallet that loses the ML-DSA-44 key of its registered root loses
   `Update` and `Close`, and the root stays.
 - Cost: about 1,338,000 compute units, nearly all of them the signature
-  verification, and 3,732 bytes plus the key set and the proof in the
+  verification, and 3,736 bytes plus the key set and the proof in the
   transaction. The program verifies with the
   [`solana-ml-dsa`](https://github.com/blueshift-gg/solana-ml-dsa) crate,
   which computes Keccak in the program and so needs no syscall. A
@@ -521,12 +533,12 @@ is the address of the account that receives the lamports.
   transaction asks for its compute unit limit and its loaded accounts data
   size limit in its message, and each is 0 if it does not. With the default
   key set, an `Update` signed and paid for by the wallet is a transaction of
-  4,052 bytes, and a `Close` of 4,021, or 4,053 to an account other than the
+  4,056 bytes, and a `Close` of 4,025, or 4,057 to an account other than the
   wallet. That fits, but little else does: a separate fee payer adds 96
   bytes and a durable nonce 107, so either takes the transaction over the
   limit. Each scheme of the key set adds 2 bytes, and each doubling of its
-  schemes a sibling to the proof of leaf 0, 32 bytes: a root of up to 8
-  schemes can authorize. A root of 9 or more schemes cannot, except in a
+  schemes a sibling to the proof of leaf 0, 32 bytes: a root of up to 7
+  schemes can authorize. A root of 8 or more schemes cannot, except in a
   transaction format with a higher limit. The command line tool refuses to
   register such a root.
 
@@ -570,8 +582,8 @@ and `proof` are those of
 | # | Instruction | Data | Accounts |
 |---|---|---|---|
 | 0 | `Create` | `root:[32]` | `[s] wallet`, `[w] registry`, `system_program` |
-| 1 | `Update` | `new_root:[32]`, `authorization:[3734]`, `key_set`, `proof` | `[s] wallet`, `[w] registry` |
-| 2 | `Close` | `authorization:[3734]`, `key_set`, `proof` | `[s] wallet`, `[w] registry`, `[w] destination` |
+| 1 | `Update` | `new_root:[32]`, `authorization:[3736]`, `key_set`, `proof` | `[s] wallet`, `[w] registry` |
+| 2 | `Close` | `authorization:[3736]`, `key_set`, `proof` | `[s] wallet`, `[w] registry`, `[w] destination` |
 
 - **`Create`** stores a non-zero root in a new registry, with the current
   slot as `created_slot` and a `sequence` of 0.
@@ -640,6 +652,7 @@ The program's own errors are `ProgramError::Custom(code)`:
 | 8 | `InvalidSignature` | The ML-DSA-44 signature does not verify for the registry's state and this instruction. |
 | 9 | `NotTopLevel` | The instruction was invoked through CPI. |
 | 10 | `CreatedThisSlot` | `Close` in the slot the registry was created in. |
+| 11 | `AuthorizationExpired` | The authorization of `Update` or `Close` expired in an earlier slot. |
 
 Compute units, measured under Mollusk (`program/benches/compute_units.md`,
 regenerated by `make bench-program`): `Create` costs
@@ -680,8 +693,8 @@ can forge ed25519 signatures:
 - **Changes during the attack cannot be hijacked.** The authorization of an
   `Update` or `Close` names the new root or the destination, so an attacker
   who sees one before it lands (the leader, or any node it passes through)
-  can do no more than send the same instruction. This holds while ML-DSA-44
-  does.
+  can do no more than send the same instruction, and only until the
+  authorization expires. This holds while ML-DSA-44 does.
 - Legitimate `Create`, `Update` and `Close` after the snapshot slot are
   discarded too. A wallet keeps the root it had at the snapshot.
 - After the restart, the patched validators no longer accept ed25519, so

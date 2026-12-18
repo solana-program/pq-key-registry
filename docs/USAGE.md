@@ -198,13 +198,22 @@ key's holder signs it, and the same command with
 echo <MESSAGE> > auth.msg
 solana-pq-keys sign --scheme 0x0101 --secret-key mldsa44.sk --message auth.msg > auth.sig
 solana-pq-key-registry close "${WALLET_ARGS[@]}" "${NET[@]}" \
-    --registered-key-file keys.json --authorization-signature auth.sig
+    --registered-key-file keys.json --authorization-signature auth.sig \
+    --authorization-expiry <SLOT>
 ```
+
+The authorization is good for about a minute: it expires 150 slots after
+the current one. If signing takes longer, pass a later slot with
+`--authorization-expiry SLOT` (`solana slot` prints the current one). The
+authorization message names the slot, so every run of one command must be
+given the same one; the command prints it. Do not set it later than the
+signing needs: an authorization in a transaction that did not land can be
+used until then by whoever can sign as the wallet.
 
 `update` and `close` send v1 transactions, which hold 4,096 bytes, and with
 the default key set they take about 4,050. So the wallet pays their fees
 (no `--fee-payer`), they cannot use `--nonce`, and the registered root can
-authorize them only if it has at most 8 schemes. `register` and `update` refuse a larger key set, whose root
+authorize them only if it has at most 7 schemes. `register` and `update` refuse a larger key set, whose root
 could never be replaced or closed. The ML-DSA-44 verification
 also takes nearly all of the 1,400,000 compute units a transaction may use;
 see [Update authorization](PROTOCOL.md#update-authorization).
@@ -253,8 +262,9 @@ every address has its own tree.
 
 `update` and `close` also carry an ML-DSA-44 signature of exactly what they
 do, by a key of the registered root. A transaction that does not land can
-simply be sent again: its authorization fits nothing else, so there is
-nothing to rotate.
+simply be sent again by running the command again. Its authorization fits
+nothing else and expires (see [After registering](#after-registering)), so
+there is nothing to rotate.
 
 ## Wallets without a readable seed
 
@@ -336,9 +346,11 @@ solana-pq-key-registry register "${WALLET_ARGS[@]}" "${NET[@]}" --fee-payer paye
   account advances it, so use one account per pending transaction.
 - With the default key set, `update` and `close` cannot use a durable
   nonce: it takes their transaction over the size limit (see
-  [After registering](#after-registering)). Without one, pass the same
-  `--authorization-signature` file to both runs, so that both build the same
-  transaction.
+  [After registering](#after-registering)). With or without one, pass the
+  same `--authorization-expiry`, and the same `--authorization-signature`
+  file if there is one, to both runs, so that both build the same
+  transaction. With a durable nonce the transaction still has a deadline,
+  the expiry of its authorization: set it as late as the signing needs.
 
 ## Key sets and key files
 
