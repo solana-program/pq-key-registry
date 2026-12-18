@@ -82,7 +82,7 @@ fn update_and_close_print_the_message_for_the_key_holder() {
     );
     assert_eq!(
         authorization_message(&text(&out)),
-        update_message(&program_id, &reg, &f.new_root()).concat()
+        update_message(&program_id, &reg, &EXPIRY, &f.new_root()).concat()
     );
 
     let destination = Address::new_unique();
@@ -90,7 +90,7 @@ fn update_and_close_print_the_message_for_the_key_holder() {
     assert!(!out.status.success());
     assert_eq!(
         authorization_message(&text(&out)),
-        close_message(&program_id, &reg, &destination.to_bytes()).concat()
+        close_message(&program_id, &reg, &EXPIRY, &destination.to_bytes()).concat()
     );
     assert!(f.rpc.node.0.lock().unwrap().is_empty());
 }
@@ -155,9 +155,66 @@ fn update_and_close_with_the_holders_signature_then_signer() {
         } else {
             &CloseData::from_bytes(data).unwrap().authorization
         };
+        assert_eq!(authorization.expiry, EXPIRY);
         assert_authorizes(authorization, key_set, &reg, &authorization_message);
     }
     assert_eq!(f.rpc.node.0.lock().unwrap().len(), 2);
+}
+
+/// The authorization names the slot it expires after: 150 slots after the
+/// current one, or `--authorization-expiry`, which every run of the command
+/// must then be given.
+#[test]
+fn the_authorization_expires_after_the_given_slot() {
+    let f = Fixture::new("expiry");
+    f.holder_files();
+    let reg = registered(&f);
+    let program_id = f.program_id.to_bytes();
+    let wallet = f.wallet.pubkey().to_bytes();
+
+    let out = text(&close(&f, &[]));
+    assert_eq!(
+        authorization_message(&out),
+        close_message(&program_id, &reg, &EXPIRY, &wallet).concat()
+    );
+
+    let later = SLOT + 9_000;
+    let expiry = later.to_string();
+    let out = text(&close(&f, &["--authorization-expiry", &expiry]));
+    let message = authorization_message(&out);
+    assert_eq!(
+        message,
+        close_message(&program_id, &reg, &expiry_at(later), &wallet).concat()
+    );
+    assert!(
+        out.contains(&format!("--authorization-expiry {later}")),
+        "{out}"
+    );
+    let signature = f.holder_signs(&message, "auth.sig").display().to_string();
+    let with_signature = ["--authorization-signature", &signature];
+    let printed = text(&close(
+        &f,
+        &[
+            &with_signature[..],
+            &["--authorization-expiry", &expiry, "--sign-only"],
+        ]
+        .concat(),
+    ));
+    assert_eq!(field(&printed, "authorization expiry:"), expiry);
+
+    // Without the expiry slot of the signed message, another message is
+    // built.
+    let out = text(&close(&f, &with_signature));
+    assert!(out.contains("not the MlDsa44 key's signature"), "{out}");
+    assert!(out.contains("--authorization-expiry"), "{out}");
+
+    // A slot that has passed.
+    let out = text(&close(
+        &f,
+        &["--authorization-expiry", &(SLOT - 1).to_string()],
+    ));
+    assert!(out.contains("has passed"), "{out}");
+    assert!(f.rpc.node.0.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -233,7 +290,7 @@ fn a_seed_wallet_authorizes_with_a_derived_key() {
         // empty subtrees.
         assert_eq!(key_set[..7], [3, 1, 1, 1, 2, 1, 3]);
         assert_eq!(key_set.len(), 7 + 2 * 32);
-        let message = update_message(&program_id, &reg, &data.new_root).concat();
+        let message = update_message(&program_id, &reg, &EXPIRY, &data.new_root).concat();
         assert_authorizes(&data.authorization, key_set, &reg, &message);
     }
 
@@ -252,7 +309,7 @@ fn a_seed_wallet_authorizes_with_a_derived_key() {
     assert!(out.status.success(), "{}", text(&out));
     let sent = f.rpc.node.0.lock().unwrap();
     let (data, key_set) = instruction_data(&sent[1], 2).split_at(core::mem::size_of::<CloseData>());
-    let message = close_message(&program_id, &reg, &f.wallet.pubkey().to_bytes()).concat();
+    let message = close_message(&program_id, &reg, &EXPIRY, &f.wallet.pubkey().to_bytes()).concat();
     assert_authorizes(
         &CloseData::from_bytes(data).unwrap().authorization,
         key_set,

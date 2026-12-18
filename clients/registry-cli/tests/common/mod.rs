@@ -48,6 +48,18 @@ pub type Shared = (
     Mutex<bool>,
 );
 
+/// The slot the node is at.
+pub const SLOT: u64 = 100;
+/// The slot the registry of [`registered_with`] was created in.
+pub const CREATED_SLOT: u64 = 3;
+/// The expiry, as the authorization messages name it, of an authorization
+/// for that registry that expires after `slot`.
+pub const fn expiry_at(slot: u64) -> [u8; 4] {
+    (slot.saturating_sub(CREATED_SLOT) as u32).to_le_bytes()
+}
+/// The expiry of an authorization made at [`SLOT`] with the default validity.
+pub const EXPIRY: [u8; 4] = expiry_at(SLOT + 150);
+
 pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, String> {
     let (sent, registry, accounts, refuse_sends) = node;
     let ctx = |value: Value| json!({ "context": { "slot": 1 }, "value": value });
@@ -74,6 +86,7 @@ pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, Str
             "lastValidBlockHeight": 1000,
         })),
         "getBlockHeight" => json!(10),
+        "getSlot" => json!(SLOT),
         "isBlockhashValid" => ctx(json!(true)),
         "sendTransaction" if *refuse_sends.lock().unwrap() => {
             return Err("mock RPC: transaction refused".into())
@@ -331,7 +344,7 @@ pub fn registered_with(f: &Fixture, root: solana_hash::Hash) -> Registry {
         bump: 0,
         wallet: f.wallet.pubkey().to_bytes(),
         root,
-        created_slot: 3u64.to_le_bytes(),
+        created_slot: CREATED_SLOT.to_le_bytes(),
         sequence: 2u64.to_le_bytes(),
     };
     let mut data = Vec::with_capacity(ACCOUNT_LEN);

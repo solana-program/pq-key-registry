@@ -151,8 +151,9 @@ fn update(
         println!("root unchanged: nothing sent");
         return args.keys.write_outputs(&c, s.seed.as_ref());
     }
-    let message = update_message(&s.client.program_id(), &current, &root).concat();
-    let authorized = authorization.authorize(&s, &current, &message)?;
+    let expiry = authorization.expiry(&s, &current)?;
+    let message = update_message(&s.client.program_id(), &current, &expiry.encoded, &root).concat();
+    let authorized = authorization.authorize(&s, &current, &expiry, &message)?;
     let sent = s.client.update(&s.auth(), root, authorized)?;
     finish(&args.keys, sent, "updated", &c, s.seed.as_ref())
 }
@@ -171,9 +172,15 @@ fn run(cli: Cli) -> Result<(), String> {
             let s = Session::open(&net, &wallet, &signer)?;
             let current = s.client.fetch(&s.wallet)?.ok_or("not registered")?;
             let destination = destination.unwrap_or(s.wallet);
-            let message =
-                close_message(&s.client.program_id(), &current, &destination.to_bytes()).concat();
-            let authorized = authorization.authorize(&s, &current, &message)?;
+            let expiry = authorization.expiry(&s, &current)?;
+            let message = close_message(
+                &s.client.program_id(),
+                &current,
+                &expiry.encoded,
+                &destination.to_bytes(),
+            )
+            .concat();
+            let authorized = authorization.authorize(&s, &current, &expiry, &message)?;
             let sent = s.client.close(&s.auth(), &destination, authorized)?;
             report(sent, &format!("closed, deposit sent to {destination}"));
             Ok(())

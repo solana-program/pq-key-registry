@@ -220,6 +220,9 @@ pub enum Sent {
         blockhash: Hash,
         /// The durable nonce account, if the blockhash is its nonce.
         nonce: Option<Address>,
+        /// The slot the authorization of an `Update` or a `Close` expires
+        /// after.
+        authorization_expiry: Option<u64>,
         message: String,
         signed: Vec<(Address, Signature)>,
         missing: Vec<Address>,
@@ -348,7 +351,8 @@ impl Client {
     /// which must be valid. With `--sign-only` it returns the message and the
     /// signatures instead of sending; otherwise every signature must be
     /// there. With `--nonce` the transaction advances the nonce account first
-    /// and its blockhash is the durable nonce.
+    /// and its blockhash is the durable nonce. `authorization_expiry` is the
+    /// slot the authorization of an `Update` or a `Close` expires after.
     ///
     /// A v1 transaction (SIMD-0385) holds 4,096 bytes, which `Update` and
     /// `Close` need: a legacy one holds 1,232. It carries its compute budget
@@ -358,6 +362,7 @@ impl Client {
         ixs: &[Instruction],
         auth: &Auth,
         compute_unit_limit: u32,
+        authorization_expiry: Option<u64>,
     ) -> Result<Sent, String> {
         let payer = auth.payer.map_or(auth.wallet, |p| p.pubkey());
         let mut held: Vec<&Keypair> = auth.payer.into_iter().chain(auth.keypair).collect();
@@ -434,6 +439,7 @@ impl Client {
             return Ok(Sent::SignOnly {
                 blockhash,
                 nonce: auth.offline.nonce,
+                authorization_expiry,
                 message: BASE64.encode(&data),
                 signed: signed.into_iter().map(|(k, s)| (*k, *s)).collect(),
                 missing: missing.into_iter().map(|(k, _)| *k).collect(),
@@ -472,6 +478,15 @@ impl Client {
                 ),
                 None => e,
             })
+            // The transaction is public once sent, and so is its
+            // authorization, which outlives the blockhash.
+            .map_err(|e| match authorization_expiry {
+                Some(expiry) => format!(
+                    "{e}\nIf the transaction did not land, whoever can sign as the wallet can \
+                     send its authorization again until slot {expiry}, and no later"
+                ),
+                None => e,
+            })
     }
 
     fn send_and_confirm_transaction(&self, tx: &VersionedTransaction) -> Result<Sent, String> {
@@ -502,7 +517,7 @@ impl Client {
             rent.saturating_sub(held),
             root,
         );
-        self.send(&ixs, auth, CREATE_COMPUTE_UNIT_LIMIT)
+        self.send(&ixs, auth, CREATE_COMPUTE_UNIT_LIMIT, None)
     }
 
     pub fn update(
@@ -519,7 +534,7 @@ impl Client {
             &authorized.key_set.encoded(),
             &authorized.proof,
         );
-        self.send_authorized(ix, auth)
+        self.send_authorized(ix, auth, authorized.expiry_slot)
     }
 
     pub fn close(
@@ -536,7 +551,7 @@ impl Client {
             &authorized.key_set.encoded(),
             &authorized.proof,
         );
-        self.send_authorized(ix, auth)
+        self.send_authorized(ix, auth, authorized.expiry_slot)
     }
 
     /// Fails if a root of `key_set` could not authorize an `Update` or a
@@ -548,6 +563,7 @@ impl Client {
         let authorization = Authorization {
             public_key: [0; PUBLIC_KEY_LEN],
             signature: [0; SIGNATURE_LEN],
+            expiry: [0; 4],
         };
         let ix = instruction::update(
             &self.program_id,
@@ -568,15 +584,20 @@ impl Client {
             format!(
                 "a root of the keys {key_set} could never be replaced or closed: the \
                      transaction that authorizes it would not fit, even signed and paid for by \
-                     the wallet alone ({e}). Use fewer schemes: up to 8 fit"
+                     the wallet alone ({e}). Use fewer schemes: up to 7 fit"
             )
         })
     }
 
-    /// Sends `ix`, an `Update` or a `Close`, with the compute unit limit that
-    /// verifying its authorization needs.
-    fn send_authorized(&self, ix: Instruction, auth: &Auth) -> Result<Sent, String> {
-        self.send(&[ix], auth, AUTHORIZED_COMPUTE_UNIT_LIMIT)
+    /// Sends `ix`, an `Update` or a `Close` whose authorization expires after
+    /// the slot `expiry`, with the compute unit limit that verifying it needs.
+    fn send_authorized(&self, ix: Instruction, auth: &Auth, expiry: u64) -> Result<Sent, String> {
+        self.send(&[ix], auth, AUTHORIZED_COMPUTE_UNIT_LIMIT, Some(expiry))
+    }
+
+    /// The current slot.
+    pub fn slot(&self) -> Result<u64, String> {
+        self.rpc.get_slot().map_err(describe)
     }
 
     /// The program ID, as the authorization messages name it.
@@ -679,11 +700,10 @@ mod tests {
         assert!(client
             .check_can_authorize(&Address::new_unique(), &KeySet::default())
             .is_ok());
-        // 8 keys: three siblings of leaf 0.
+        // 7 keys: three siblings of leaf 0, and not a byte to spare.
         assert!(fits(1));
-        assert!(fits(8));
-        // 9 keys: four siblings.
-        assert!(!fits(9));
+        assert!(fits(7));
+        assert!(!fits(8));
         assert!(!fits(SchemeId::ALL.len()));
     }
 

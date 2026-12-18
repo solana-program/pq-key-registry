@@ -76,6 +76,7 @@ pub(crate) fn report(sent: Sent, done: &str) -> bool {
         Sent::SignOnly {
             blockhash,
             nonce: durable,
+            authorization_expiry,
             message,
             signed,
             missing,
@@ -84,6 +85,9 @@ pub(crate) fn report(sent: Sent, done: &str) -> bool {
             println!("blockhash: {blockhash}");
             if let Some(account) = durable {
                 println!("nonce account: {account}");
+            }
+            if let Some(expiry) = authorization_expiry {
+                println!("authorization expiry: {expiry}");
             }
             println!("message to sign (base64): {message}");
             for (key, sig) in &signed {
@@ -101,6 +105,12 @@ pub(crate) fn report(sent: Sent, done: &str) -> bool {
                  without --sign-only, with `--blockhash {blockhash}` and one \
                  `--signer ADDRESS=SIGNATURE` (base58) per missing signer."
             );
+            if let Some(expiry) = authorization_expiry {
+                println!(
+                    "Pass `--authorization-expiry {expiry}` too: the authorization is good \
+                     until that slot, so the transaction must land by then."
+                );
+            }
             if let Some(account) = durable {
                 println!(
                     "To cancel the signed transaction, advance the nonce account: \

@@ -28,10 +28,12 @@ pub enum RegistryError {
     NotTopLevel = 9,
     /// `Close` in the slot the registry was created in.
     CreatedThisSlot = 10,
+    /// The authorization's expiry slot has passed.
+    AuthorizationExpired = 11,
 }
 
 impl RegistryError {
-    pub const ALL: [RegistryError; 11] = [
+    pub const ALL: [RegistryError; 12] = [
         RegistryError::InvalidRegistryAddress,
         RegistryError::AlreadyInitialized,
         RegistryError::Uninitialized,
@@ -43,6 +45,7 @@ impl RegistryError {
         RegistryError::InvalidSignature,
         RegistryError::NotTopLevel,
         RegistryError::CreatedThisSlot,
+        RegistryError::AuthorizationExpired,
     ];
 
     /// The error for a `ProgramError::Custom` code, if it is one of ours.

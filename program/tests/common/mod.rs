@@ -37,6 +37,12 @@ pub const SOL: u64 = 1_000_000_000;
 /// The slot `setup` starts at.
 pub const FIRST_SLOT: u64 = 10;
 
+/// The slot that the authorizations of [`Owner::authorize`] expire after,
+/// for a registry created in [`FIRST_SLOT`], and their `expiry`: later for a
+/// registry created later.
+pub const EXPIRY_SLOT: u64 = 1_000;
+pub const EXPIRY: [u8; 4] = ((EXPIRY_SLOT - FIRST_SLOT) as u32).to_le_bytes();
+
 /// The default key set: one ML-DSA-44, one FN-DSA-R3-512 and one
 /// SLH-DSA-SHA2-128s key.
 pub const KEY_SET: [u8; 7] = [3, 1, 1, 1, 2, 1, 3];
@@ -85,7 +91,7 @@ impl Owner {
         registered_root(&wallet.to_bytes(), &key_set(), &tree_root)
     }
 
-    /// The owner's authorization of `message`.
+    /// The owner's authorization of `message`, which names [`EXPIRY`].
     pub fn authorize(&self, message: &Message) -> Authorization {
         let signature = self
             .signing_key
@@ -95,6 +101,7 @@ impl Owner {
         Authorization {
             public_key: self.public_key.clone().try_into().unwrap(),
             signature: signature.encode().into(),
+            expiry: EXPIRY,
         }
     }
 }
@@ -170,6 +177,7 @@ impl Env {
         self.owner.authorize(&update_message(
             &self.program_id.to_bytes(),
             &registry_of(registry),
+            &EXPIRY,
             &new_root,
         ))
     }
@@ -179,6 +187,7 @@ impl Env {
         self.owner.authorize(&close_message(
             &self.program_id.to_bytes(),
             &registry_of(registry),
+            &EXPIRY,
             &destination.to_bytes(),
         ))
     }

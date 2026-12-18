@@ -179,9 +179,17 @@ fn check_key(
 }
 
 /// The length of the longest authorization message: the tag's length byte,
-/// the tag, four 32-byte and two 8-byte fields.
-const MESSAGE_MAX_LEN: usize = 1 + UPDATE_TAG.len() + 4 * 32 + 2 * 8;
+/// the tag, four 32-byte, two 8-byte and one 4-byte fields.
+const MESSAGE_MAX_LEN: usize = 1 + UPDATE_TAG.len() + 4 * 32 + 2 * 8 + 4;
 const _: () = assert!(CLOSE_TAG.len() <= UPDATE_TAG.len());
+
+/// Checks that `authorization` has not expired for `reg` in the slot `slot`.
+fn check_expiry(reg: &Registry, authorization: &Authorization, slot: u64) -> ProgramResult {
+    if authorization.is_expired(reg, slot) {
+        return Err(err(RegistryError::AuthorizationExpired));
+    }
+    Ok(())
+}
 
 /// Checks the signature of `authorization` on `message`, as
 /// `ML-DSA.Verify(pk, M, sig, ctx = "")` with `M` the concatenation of the
@@ -296,10 +304,11 @@ fn process_update(
     if *new_root == ZERO_ROOT {
         return Err(err(RegistryError::ZeroRoot));
     }
+    check_expiry(reg, authorization, Clock::get()?.slot)?;
     check_key(reg, authorization, key_set_and_proof)?;
     check_signature(
         authorization,
-        &update_message(program_id.as_array(), reg, new_root),
+        &update_message(program_id.as_array(), reg, &authorization.expiry, new_root),
     )?;
     // The next state differs from every earlier one, so the signature is
     // good for this `Update` only.
@@ -328,13 +337,20 @@ fn process_close(
         let reg = load(&registry_address, &mut registry_data, program_id, wallet)?;
         // A registry created again is then created in a later slot, so no
         // signature for this one is good for it.
-        if Clock::get()?.slot <= u64::from_le_bytes(reg.created_slot) {
+        let slot = Clock::get()?.slot;
+        if slot <= u64::from_le_bytes(reg.created_slot) {
             return Err(err(RegistryError::CreatedThisSlot));
         }
+        check_expiry(reg, authorization, slot)?;
         check_key(reg, authorization, key_set_and_proof)?;
         check_signature(
             authorization,
-            &close_message(program_id.as_array(), reg, destination.address().as_array()),
+            &close_message(
+                program_id.as_array(),
+                reg,
+                &authorization.expiry,
+                destination.address().as_array(),
+            ),
         )?;
     }
     if !destination.is_writable() {

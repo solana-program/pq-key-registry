@@ -100,9 +100,14 @@ impl Commitment {
     }
 
     /// The authorization of `Update` or `Close` by the ML-DSA-44 key, whose
-    /// signature of the instruction's message is `signature`, and the proof
-    /// of the key's leaf. The signature is not checked here.
-    pub fn authorization(&self, signature: &[u8]) -> Result<(Authorization, MerkleProof), Error> {
+    /// signature of the instruction's message is `signature`, with the
+    /// [`Authorization::expiry`] `expiry` that the message names, and the
+    /// proof of the key's leaf. The signature is not checked here.
+    pub fn authorization(
+        &self,
+        signature: &[u8],
+        expiry: [u8; 4],
+    ) -> Result<(Authorization, MerkleProof), Error> {
         let bad = |what: &str| Error::Backend(format!("{} key: {what}", SCHEME.name()));
         let key = self.authorizing_key();
         let authorization = Authorization {
@@ -113,6 +118,7 @@ impl Commitment {
             signature: signature
                 .try_into()
                 .map_err(|_| bad("wrong signature length"))?,
+            expiry,
         };
         Ok((authorization, self.tree.proof(key.leaf_index)))
     }
@@ -258,7 +264,8 @@ mod tests {
         let c = checked_commitment(&MockBackend, &wallet, &set).unwrap();
         assert_eq!(c.authorizing_key().scheme, SCHEME);
         let signature = [7; SCHEME.max_signature_len()];
-        let (a, proof) = c.authorization(&signature).unwrap();
+        let (a, proof) = c.authorization(&signature, [9; 4]).unwrap();
+        assert_eq!(a.expiry, [9; 4]);
         assert_eq!(a.public_key[..], c.keys[0].public_key);
         assert_eq!(a.signature, signature);
         let registry = solana_pq_key_registry_interface::state::Registry {
@@ -276,7 +283,7 @@ mod tests {
         assert!(a.key_is_registered(&registry, &set.encoded(), &compact));
         assert!(!a.key_is_registered(&registry, &set.encoded(), &compact[..32]));
         // A signature of the wrong length.
-        assert!(c.authorization(&signature[1..]).is_err());
+        assert!(c.authorization(&signature[1..], [9; 4]).is_err());
     }
 
     #[test]

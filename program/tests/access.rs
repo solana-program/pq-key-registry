@@ -242,7 +242,7 @@ fn update_and_close_need_a_key_of_the_root() {
         &env.program_id,
         &env.wallet,
         h(8),
-        stranger.authorize(&update_message(&program_id, &reg, &h(8))),
+        stranger.authorize(&update_message(&program_id, &reg, &EXPIRY, &h(8))),
         &key_set(),
         &stranger.proof,
     );
@@ -254,7 +254,7 @@ fn update_and_close_need_a_key_of_the_root() {
         &env.program_id,
         &env.wallet,
         &dest,
-        stranger.authorize(&close_message(&program_id, &reg, &dest.to_bytes())),
+        stranger.authorize(&close_message(&program_id, &reg, &EXPIRY, &dest.to_bytes())),
         &key_set(),
         &stranger.proof,
     );
@@ -322,6 +322,15 @@ fn update_and_close_need_a_signature_of_what_they_do() {
         ]
     );
 
+    // A later expiry than the signed one.
+    assert_eq!(
+        update_and_close_with(&env, &acct, |a, _| a.expiry[1] ^= 1),
+        [
+            custom(RegistryError::InvalidSignature),
+            custom(RegistryError::InvalidSignature)
+        ]
+    );
+
     // An authorization of another root, of a `Close`, or of the same
     // `Update` by another program.
     let update_with = |authorization| {
@@ -345,7 +354,10 @@ fn update_and_close_need_a_signature_of_what_they_do() {
         custom(RegistryError::InvalidSignature)
     );
     assert_eq!(
-        update_with(env.owner.authorize(&update_message(&[9; 32], &reg, &h(8)))),
+        update_with(
+            env.owner
+                .authorize(&update_message(&[9; 32], &reg, &EXPIRY, &h(8)))
+        ),
         custom(RegistryError::InvalidSignature)
     );
     assert_eq!(
@@ -428,6 +440,25 @@ fn an_authorization_cannot_be_replayed() {
     assert_eq!(
         env.close(&close, &again, env.wallet),
         custom(RegistryError::InvalidSignature)
+    );
+}
+
+/// An authorization that did not land cannot be used long after, when the
+/// registry is still in the state it was signed for.
+#[test]
+fn an_authorization_expires_after_its_slot() {
+    let mut env = setup();
+    let acct = env.registered(env.root);
+    let ok = [ProgramResult::Success, ProgramResult::Success];
+    env.mollusk.warp_to_slot(EXPIRY_SLOT);
+    assert_eq!(update_and_close_with(&env, &acct, |_, _| ()), ok);
+    env.mollusk.warp_to_slot(EXPIRY_SLOT + 1);
+    assert_eq!(
+        update_and_close_with(&env, &acct, |_, _| ()),
+        [
+            custom(RegistryError::AuthorizationExpired),
+            custom(RegistryError::AuthorizationExpired)
+        ]
     );
 }
 

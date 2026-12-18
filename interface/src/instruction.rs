@@ -35,7 +35,7 @@ pub enum RegistryInstruction {
     /// Instruction data: [`CreateData`]
     Create,
 
-    /// `[1, new_root:[32], authorization:[3732], key_set, proof]`. Checks the
+    /// `[1, new_root:[32], authorization:[3736], key_set, proof]`. Checks the
     /// [authorization](crate::authorization) against the registered root,
     /// then replaces the root, which must be non-zero, immediately.
     ///
@@ -46,7 +46,7 @@ pub enum RegistryInstruction {
     /// of the authorizing key's leaf.
     Update,
 
-    /// `[2, authorization:[3732], key_set, proof]`. Checks the
+    /// `[2, authorization:[3736], key_set, proof]`. Checks the
     /// [authorization](crate::authorization) against the registered root,
     /// then deletes the registry and sends its lamports to `destination`.
     ///
@@ -230,6 +230,7 @@ mod tests {
         Authorization {
             public_key: [4; PUBLIC_KEY_LEN],
             signature: [6; SIGNATURE_LEN],
+            expiry: [5; 4],
         }
     }
 
@@ -263,16 +264,19 @@ mod tests {
             core::mem::size_of::<UpdateData>() as u64
         );
         let data = wincode::serialize(&update).unwrap();
-        // new_root, public_key, signature.
-        assert_eq!((data[0], data[32], data[1344]), (8, 4, 6));
-        assert_eq!(data.len(), 3764);
+        // new_root, public_key, signature, expiry.
+        assert_eq!((data[0], data[32], data[1344], data[3764]), (8, 4, 6, 5));
+        assert_eq!(data.len(), 3768);
         assert_eq!(&update, UpdateData::from_bytes(&data).unwrap());
 
         let close = CloseData {
             authorization: authorization(),
         };
         let data = wincode::serialize(&close).unwrap();
-        assert_eq!((data[0], data[1312], data.len()), (4, 6, 3732));
+        assert_eq!(
+            (data[0], data[1312], data[3732], data.len()),
+            (4, 6, 5, 3736)
+        );
         assert_eq!(&close, CloseData::from_bytes(&data).unwrap());
     }
 
@@ -294,7 +298,7 @@ mod tests {
             &proof,
         );
         assert_eq!((ix.data[0], ix.data[1]), (1, 8));
-        assert_eq!(ix.data[1 + 3764..], trailing);
+        assert_eq!(ix.data[1 + 3768..], trailing);
         let ix = close(
             &program_id,
             &wallet,
@@ -304,7 +308,7 @@ mod tests {
             &proof,
         );
         assert_eq!((ix.data[0], ix.data[1]), (2, 4));
-        assert_eq!(ix.data[1 + 3732..], trailing);
+        assert_eq!(ix.data[1 + 3736..], trailing);
     }
 
     #[test]
