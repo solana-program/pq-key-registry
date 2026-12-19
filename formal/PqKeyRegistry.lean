@@ -6,3 +6,4 @@ import PqKeyRegistry.Tree
 import PqKeyRegistry.Authorization
 import PqKeyRegistry.Program
 import PqKeyRegistry.Spec
+import PqKeyRegistry.Security
