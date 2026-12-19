@@ -39,3 +39,6 @@ test-ledger/
 
 # macOS
 .DS_Store
+
+# Lean build output of the proofs in formal/
+formal/.lake/
