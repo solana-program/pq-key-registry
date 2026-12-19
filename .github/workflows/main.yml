@@ -62,3 +62,19 @@ jobs:
 
       - name: Check docs/CLI.md
         run: make check-cli-docs
+
+  formal:
+    name: Lean proofs of formal/ check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Git Checkout
+        uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Check the proofs
+        run: make check-formal

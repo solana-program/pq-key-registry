@@ -78,6 +78,11 @@ example-%:
 
 examples: example-a-imported-keys example-b-new-keys example-c-keypair example-c-mnemonic
 
+# Checks the Lean proofs of formal/. Needs elan (https://lean-lang.org) on PATH;
+# it installs the Lean version that formal/lean-toolchain names.
+check-formal:
+	cd formal && lake build --wfail
+
 # Fails if docs/CLI.md is not what scripts/gen-cli-docs.sh generates.
 check-cli-docs:
 	scripts/gen-cli-docs.sh
