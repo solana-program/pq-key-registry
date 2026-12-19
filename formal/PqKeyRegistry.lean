@@ -7,3 +7,5 @@ import PqKeyRegistry.Authorization
 import PqKeyRegistry.Program
 import PqKeyRegistry.Spec
 import PqKeyRegistry.Security
+import PqKeyRegistry.Sha256
+import PqKeyRegistry.Vectors
