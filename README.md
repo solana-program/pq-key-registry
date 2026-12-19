@@ -165,6 +165,11 @@ and [key sets and key files](docs/USAGE.md#key-sets-and-key-files).
 | `solana-pq-keys` | [`clients/keys-cli/`](clients/keys-cli) | The offline binary: derive, check and store keys, make new keys (`new-key`) and sign with them (`sign`). |
 | `solana-pq-key-registry` | [`clients/registry-cli/`](clients/registry-cli) | The on-chain binary: `register`, `update`, `close`, `status`. |
 
+[`formal/`](formal) holds machine-checked Lean proofs about the protocol and
+the program: a registered root changes only with a signature by its ML-DSA-44
+key, and a signature is good once. `make check-formal` checks them. A change
+to `interface/` or `program/` needs the same change to its Lean model.
+
 ```sh
 cargo build-sbf --manifest-path program/Cargo.toml   # the program tests load this .so
 cargo build-sbf --manifest-path program/tests/fixtures/cpi-caller/Cargo.toml
