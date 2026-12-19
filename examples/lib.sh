@@ -7,7 +7,6 @@
 #   step, run       print a heading, print and run a command
 #   new_keypair F   make the keypair file F, readable by you only
 #   fund F          airdrop 2 SOL to the address of keypair file F
-#   demo_passphrase F   write a demo passphrase to F, readable by you only
 #
 # Needs the Solana CLI 4.4 or later (`solana`, `solana-keygen`,
 # `solana-test-validator`, `cargo build-sbf`) on PATH. Env:
@@ -61,12 +60,6 @@ fund() {
     done
     echo "error: airdrop failed, see $WORK/validator.log" >&2
     return 1
-}
-
-demo_passphrase() {
-    printf '$ echo "demo only passphrase, use seven random words instead" > %s\n' "$1"
-    echo "demo only passphrase, use seven random words instead" > "$1"
-    chmod 600 "$1"
 }
 
 cleanup() {

@@ -1,0 +1,5 @@
+name = "PqKeyRegistry"
+defaultTargets = ["PqKeyRegistry"]
+
+[[lean_lib]]
+name = "PqKeyRegistry"
