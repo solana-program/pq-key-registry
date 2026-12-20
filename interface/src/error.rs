@@ -24,10 +24,20 @@ pub enum RegistryError {
     /// The instruction was invoked through CPI, not as an instruction of the
     /// transaction itself.
     NotTopLevel = 9,
+    /// v2: Reveal attempted with no pending commit on the registry account.
+    NoPendingCommit = 10,
+    /// v2: Reveal payload does not match the committed bound hash (blocks front-running).
+    CommitMismatch = 11,
+    /// v2: Configured slot timelock has not elapsed since CommitAction.
+    TimelockNotElapsed = 12,
+    /// v2: CommitAction attempted with an all-zero commit hash.
+    ZeroCommit = 13,
+    /// v2: PDA or authority delegation proof is invalid or mismatched.
+    InvalidAuthorityDelegation = 14,
 }
 
 impl RegistryError {
-    pub const ALL: [RegistryError; 10] = [
+    pub const ALL: [RegistryError; 15] = [
         RegistryError::InvalidRegistryAddress,
         RegistryError::AlreadyInitialized,
         RegistryError::Uninitialized,
@@ -38,6 +48,11 @@ impl RegistryError {
         RegistryError::ZeroLock,
         RegistryError::LockReused,
         RegistryError::NotTopLevel,
+        RegistryError::NoPendingCommit,
+        RegistryError::CommitMismatch,
+        RegistryError::TimelockNotElapsed,
+        RegistryError::ZeroCommit,
+        RegistryError::InvalidAuthorityDelegation,
     ];
 
     /// The error for a `ProgramError::Custom` code, if it is one of ours.

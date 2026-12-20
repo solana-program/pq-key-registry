@@ -159,6 +159,68 @@ impl core::str::FromStr for SchemeId {
     }
 }
 
+
+/// Solana transaction wire-size limits relevant to post-Q-Day recovery spends.
+pub const TX_V1_MAX_SIZE: usize = 4_096;
+pub const TX_V2_SIMD0742_MAX_SIZE: usize = 8_192;
+pub const TX_V2_SOLANA30_MAX_SIZE: usize = 12_288;
+
+/// Default `EncodedKeySet` byte length (1x ML-DSA-44, 1x FN-DSA-R3-512, 1x SLH-DSA-SHA2-128s).
+pub const DEFAULT_KEY_SET_LEN: usize = 10;
+
+/// Fixed non-key/non-sig recovery witness overhead for the default 10-byte key set:
+/// key_set (10 B) + scheme_id (2 B) + key_index (2 B) + 5 * 32 B Merkle siblings = 174 B.
+pub const DEFAULT_RECOVERY_OVERHEAD_BYTES: usize = DEFAULT_KEY_SET_LEN + 2 + 2 + TREE_HEIGHT * 32;
+
+/// Minimum TxV2 envelope bytes for a 1-instruction SOL recovery sweep
+/// (version + header + blockhash + 3 account keys + System transfer instruction).
+pub const MIN_RECOVERY_TX_ENVELOPE_BYTES: usize = 160;
+
+/// Wire-budget compatibility tier for a post-Q-Day recovery spend witness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WireBudgetTier {
+    /// Fits inside 8,192 B (SIMD-0742) with room for a recovery transaction envelope.
+    Fits8Kb,
+    /// Overflows 8,192 B (SIMD-0742) but fits inside 12,288 B (Solana 3.0).
+    Requires12Kb,
+    /// Exceeds even Solana 3.0's 12,288 B cap; requires staged-buffer or witness-plane recovery.
+    Exceeds12Kb,
+}
+
+impl SchemeId {
+    /// Exact serialized recovery witness size in bytes for a given `key_set_len`:
+    /// `key_set_len + 2 (scheme) + 2 (key_index) + TREE_HEIGHT * 32 (proof) + pk + sig`.
+    pub const fn recovery_witness_len(self, key_set_len: usize) -> usize {
+        key_set_len + 4 + TREE_HEIGHT * 32 + self.public_key_len() + self.max_signature_len()
+    }
+
+    /// Exact recovery witness size in bytes for the default 10-byte key set.
+    pub const fn default_recovery_witness_len(self) -> usize {
+        self.recovery_witness_len(DEFAULT_KEY_SET_LEN)
+    }
+
+    /// Remaining bytes inside `tx_cap` after subtracting the recovery witness.
+    pub const fn remaining_tx_bytes(self, tx_cap: usize, key_set_len: usize) -> isize {
+        tx_cap as isize - self.recovery_witness_len(key_set_len) as isize
+    }
+
+    /// Returns true if the recovery witness plus `min_envelope` fits inside `tx_cap`.
+    pub const fn fits_tx_cap(self, tx_cap: usize, key_set_len: usize, min_envelope: usize) -> bool {
+        self.recovery_witness_len(key_set_len) + min_envelope <= tx_cap
+    }
+
+    /// Wire-budget tier under the default 10-byte key set and minimum 160-byte sweep envelope.
+    pub const fn wire_budget_tier(self) -> WireBudgetTier {
+        if self.fits_tx_cap(TX_V2_SIMD0742_MAX_SIZE, DEFAULT_KEY_SET_LEN, MIN_RECOVERY_TX_ENVELOPE_BYTES) {
+            WireBudgetTier::Fits8Kb
+        } else if self.fits_tx_cap(TX_V2_SOLANA30_MAX_SIZE, DEFAULT_KEY_SET_LEN, MIN_RECOVERY_TX_ENVELOPE_BYTES) {
+            WireBudgetTier::Requires12Kb
+        } else {
+            WireBudgetTier::Exceeds12Kb
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use {
@@ -185,5 +247,39 @@ mod tests {
         assert_eq!("0201".parse(), Ok(SchemeId::FnDsaR3_512));
         assert_eq!("0x0000".parse::<SchemeId>(), Err(UnknownScheme));
         assert_eq!("0xzz".parse::<SchemeId>(), Err(UnknownScheme));
+    }
+
+    #[test]
+    fn wire_budget_sizing_detects_slh_dsa_overflows() {
+        assert_eq!(DEFAULT_RECOVERY_OVERHEAD_BYTES, 174);
+        assert_eq!(SchemeId::FnDsaR3_512.default_recovery_witness_len(), 1_823);
+        assert_eq!(SchemeId::MlDsa44.default_recovery_witness_len(), 3_906);
+        assert_eq!(SchemeId::MlDsa65.default_recovery_witness_len(), 5_435);
+        assert_eq!(SchemeId::MlDsa87.default_recovery_witness_len(), 7_393);
+        assert_eq!(SchemeId::SlhDsaSha2_128s.default_recovery_witness_len(), 8_062);
+        assert_eq!(SchemeId::SlhDsaSha2_192s.default_recovery_witness_len(), 16_446);
+        assert_eq!(SchemeId::SlhDsaSha2_256s.default_recovery_witness_len(), 30_030);
+
+        // SLH-DSA-128s leaves only 130 B under SIMD-0742 (8,192 B), below 160 B min sweep envelope.
+        assert_eq!(
+            SchemeId::SlhDsaSha2_128s.remaining_tx_bytes(TX_V2_SIMD0742_MAX_SIZE, DEFAULT_KEY_SET_LEN),
+            130
+        );
+        assert!(!SchemeId::SlhDsaSha2_128s.fits_tx_cap(
+            TX_V2_SIMD0742_MAX_SIZE,
+            DEFAULT_KEY_SET_LEN,
+            MIN_RECOVERY_TX_ENVELOPE_BYTES
+        ));
+        assert!(SchemeId::SlhDsaSha2_128s.fits_tx_cap(
+            TX_V2_SOLANA30_MAX_SIZE,
+            DEFAULT_KEY_SET_LEN,
+            MIN_RECOVERY_TX_ENVELOPE_BYTES
+        ));
+
+        assert_eq!(SchemeId::FnDsaR3_512.wire_budget_tier(), WireBudgetTier::Fits8Kb);
+        assert_eq!(SchemeId::MlDsa44.wire_budget_tier(), WireBudgetTier::Fits8Kb);
+        assert_eq!(SchemeId::SlhDsaSha2_128s.wire_budget_tier(), WireBudgetTier::Requires12Kb);
+        assert_eq!(SchemeId::SlhDsaSha2_192s.wire_budget_tier(), WireBudgetTier::Exceeds12Kb);
+        assert_eq!(SchemeId::SlhDsaSha2_256s.wire_budget_tier(), WireBudgetTier::Exceeds12Kb);
     }
 }

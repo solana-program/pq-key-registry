@@ -1,31 +1,29 @@
 #![cfg_attr(any(target_os = "solana", target_arch = "bpf"), no_std)]
 
-//! PQ key registry program.
-//!
-//! Binds a wallet address to a Merkle root committing to post-quantum public
-//! keys. See [`docs/PROTOCOL.md`](https://github.com/solana-program/pq-key-registry/blob/main/docs/PROTOCOL.md) for the protocol.
-//!
-//! The program never sees public keys or Merkle proofs: it only stores the
-//! root. Proofs are checked by the patched runtime after Q-day. `Update` and
-//! `Close` also need the unlock of the stored update lock, so a forged
-//! ed25519 signature alone cannot change or delete a registered root.
+//! PQ key registry program (v1 + v2 commit-reveal and timelock).
 
 use {
     pinocchio::{
         cpi::{Seed, Signer},
         error::ProgramError,
         program_entrypoint,
-        sysvars::{rent::Rent, Sysvar},
+        sysvars::{clock::Clock, rent::Rent, Sysvar},
         AccountView, Address, ProgramResult,
     },
     pinocchio_system::instructions::CreateAccountAllowPrefund,
     solana_hash::Hash,
     solana_pq_key_registry_interface::{
         error::RegistryError,
-        instruction::{CloseData, CreateData, RegistryInstruction, UpdateData},
-        lock::{lock_of, LockNonce, ZERO_LOCK},
+        instruction::{
+            CloseData, CommitActionData, CreateData, CreateV2Data, RegistryInstruction, UpdateData,
+        },
+        lock::{
+            close_binding, commit_hash, lock_of, update_binding, LockNonce, ZERO_COMMIT, ZERO_LOCK,
+        },
         merkle::ZERO_ROOT,
-        state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
+        state::{
+            Registry, RegistryV2, ACCOUNT_LEN, ACCOUNT_LEN_V2, ACCOUNT_VERSION, ACCOUNT_VERSION_V2,
+        },
         REGISTRY_SEED,
     },
     wincode::ZeroCopy,
@@ -42,11 +40,6 @@ pub fn process_instruction(
     accounts: &mut [AccountView],
     instruction_data: &[u8],
 ) -> ProgramResult {
-    // The wallet's signature carries into CPI, so without this any program
-    // the wallet signs a transaction for could register its own root and
-    // lock for the wallet, in an inner instruction that wallet previews may
-    // not show, or use an unlock leaked by an expired or dropped transaction
-    // to replace the root or close the registry.
     if stack_height() != TRANSACTION_LEVEL_STACK_HEIGHT {
         return Err(err(RegistryError::NotTopLevel));
     }
@@ -85,6 +78,42 @@ pub fn process_instruction(
                 CloseData::from_bytes(rest).map_err(|_| ProgramError::InvalidInstructionData)?;
             process_close(program_id, accounts, unlock)
         }
+        RegistryInstruction::CreateV2 => {
+            let CreateV2Data {
+                root,
+                lock_nonce,
+                lock,
+                timelock_slots,
+            } = CreateV2Data::from_bytes(rest).map_err(|_| ProgramError::InvalidInstructionData)?;
+            process_create_v2(program_id, accounts, root, lock_nonce, lock, timelock_slots)
+        }
+        RegistryInstruction::CommitAction => {
+            let CommitActionData { commit } = CommitActionData::from_bytes(rest)
+                .map_err(|_| ProgramError::InvalidInstructionData)?;
+            process_commit_action(program_id, accounts, commit)
+        }
+        RegistryInstruction::RevealUpdate => {
+            let UpdateData {
+                new_root,
+                unlock,
+                next_lock_nonce,
+                next_lock,
+            } = UpdateData::from_bytes(rest).map_err(|_| ProgramError::InvalidInstructionData)?;
+            process_reveal_update(
+                program_id,
+                accounts,
+                new_root,
+                unlock,
+                next_lock_nonce,
+                next_lock,
+            )
+        }
+        RegistryInstruction::RevealClose => {
+            let CloseData { unlock } =
+                CloseData::from_bytes(rest).map_err(|_| ProgramError::InvalidInstructionData)?;
+            process_reveal_close(program_id, accounts, unlock)
+        }
+        RegistryInstruction::CancelCommit => process_cancel_commit(program_id, accounts),
     }
 }
 
@@ -92,17 +121,13 @@ fn err(e: RegistryError) -> ProgramError {
     ProgramError::Custom(e.into())
 }
 
-/// The stack height of an instruction of the transaction itself; each CPI
-/// adds one.
 const TRANSACTION_LEVEL_STACK_HEIGHT: u64 = 1;
 
 #[cfg(any(target_os = "solana", target_arch = "bpf"))]
 fn stack_height() -> u64 {
-    // SAFETY: The syscall takes no arguments and only returns a value.
     unsafe { pinocchio::syscalls::sol_get_stack_height() }
 }
 
-/// Off-chain builds never run an instruction.
 #[cfg(not(any(target_os = "solana", target_arch = "bpf")))]
 fn stack_height() -> u64 {
     0
@@ -129,9 +154,6 @@ fn check_registry_account(
     Ok(())
 }
 
-/// Checks that `registry` is `wallet`'s initialized registry, that `wallet`
-/// signed and that `unlock` opens the registry's lock, and returns its
-/// contents.
 fn load<'r>(
     registry_address: &Address,
     registry_data: &'r mut [u8],
@@ -147,8 +169,6 @@ fn load<'r>(
     if reg.wallet != wallet.address().to_bytes() {
         return Err(err(RegistryError::WalletMismatch));
     }
-    // The program only ever writes accounts at their PDA, so this cannot fail
-    // for an account it owns. Checked anyway: it is cheap (one SHA-256).
     let expected = Address::derive_address(
         &[REGISTRY_SEED, wallet.address().as_ref()],
         Some(reg.bump),
@@ -163,15 +183,31 @@ fn load<'r>(
     Ok(reg)
 }
 
-/// Accounts: `[s] wallet`, `[w] registry`, `[] system_program`.
-///
-/// Moves no lamports: the client funds the registry with a System Program
-/// transfer earlier in the transaction (any account can pay). Lamports
-/// already at the PDA count, so pre-funding cannot block registration.
-///
-/// Allocates and assigns the PDA with one System Program
-/// `CreateAccountAllowPrefund` CPI, which needs the runtime feature
-/// `create_account_allow_prefund`.
+fn load_v2<'r>(
+    registry_address: &Address,
+    registry_data: &'r mut [u8],
+    program_id: &Address,
+    wallet: &AccountView,
+) -> Result<&'r mut RegistryV2, ProgramError> {
+    let reg =
+        RegistryV2::from_bytes_mut(registry_data).map_err(|_| ProgramError::InvalidAccountData)?;
+    if reg.account_version != ACCOUNT_VERSION_V2 {
+        return Err(ProgramError::InvalidAccountData);
+    }
+    if reg.wallet != wallet.address().to_bytes() {
+        return Err(err(RegistryError::WalletMismatch));
+    }
+    let expected = Address::derive_address(
+        &[REGISTRY_SEED, wallet.address().as_ref()],
+        Some(reg.bump),
+        program_id,
+    );
+    if *registry_address != expected {
+        return Err(err(RegistryError::InvalidRegistryAddress));
+    }
+    Ok(reg)
+}
+
 fn process_create(
     program_id: &Address,
     accounts: &mut [AccountView],
@@ -194,8 +230,6 @@ fn process_create(
     if *lock == ZERO_LOCK {
         return Err(err(RegistryError::ZeroLock));
     }
-    // The runtime lets a program invoke only programs passed to it, and the
-    // allocation below is a System Program CPI.
     if system_program.address() != &pinocchio_system::ID {
         return Err(ProgramError::IncorrectProgramId);
     }
@@ -205,8 +239,6 @@ fn process_create(
     if *registry.address() != expected {
         return Err(err(RegistryError::InvalidRegistryAddress));
     }
-    // Only an empty, system-owned account can be created. Anything else at
-    // the PDA (in practice, an existing registration) is refused.
     if !registry.owned_by(&pinocchio_system::ID) || !registry.is_data_empty() {
         return Err(err(RegistryError::AlreadyInitialized));
     }
@@ -241,7 +273,198 @@ fn process_create(
     Ok(())
 }
 
-/// Accounts: `[s] wallet`, `[w] registry`.
+fn process_create_v2(
+    program_id: &Address,
+    accounts: &mut [AccountView],
+    root: &Hash,
+    lock_nonce: &LockNonce,
+    lock: &Hash,
+    timelock_slots: &[u8; 8],
+) -> ProgramResult {
+    let [wallet, registry, system_program, ..] = accounts else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    if !wallet.is_signer() {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    if !registry.is_writable() {
+        return Err(ProgramError::InvalidArgument);
+    }
+    if *root == ZERO_ROOT {
+        return Err(err(RegistryError::ZeroRoot));
+    }
+    if *lock == ZERO_LOCK {
+        return Err(err(RegistryError::ZeroLock));
+    }
+    if system_program.address() != &pinocchio_system::ID {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    let (expected, bump) =
+        Address::derive_program_address(&[REGISTRY_SEED, wallet.address().as_ref()], program_id)
+            .ok_or(ProgramError::InvalidSeeds)?;
+    if *registry.address() != expected {
+        return Err(err(RegistryError::InvalidRegistryAddress));
+    }
+    if !registry.owned_by(&pinocchio_system::ID) || !registry.is_data_empty() {
+        return Err(err(RegistryError::AlreadyInitialized));
+    }
+
+    let bump_seed = [bump];
+    let seeds = [
+        Seed::from(REGISTRY_SEED),
+        Seed::from(wallet.address().as_ref()),
+        Seed::from(&bump_seed),
+    ];
+    let signer = Signer::from(&seeds);
+    if registry.lamports() < Rent::get()?.try_minimum_balance(ACCOUNT_LEN_V2)? {
+        return Err(ProgramError::AccountNotRentExempt);
+    }
+    CreateAccountAllowPrefund {
+        to: registry,
+        space: ACCOUNT_LEN_V2 as u64,
+        owner: program_id,
+        funding: None,
+    }
+    .invoke_signed(&[signer])?;
+
+    let mut registry_data = registry.try_borrow_mut()?;
+    let reg = RegistryV2::from_bytes_mut(&mut registry_data)
+        .map_err(|_| ProgramError::InvalidAccountData)?;
+    reg.account_version = ACCOUNT_VERSION_V2;
+    reg.bump = bump;
+    reg.wallet = wallet.address().to_bytes();
+    reg.root = *root;
+    reg.lock_nonce = *lock_nonce;
+    reg.lock = *lock;
+    reg.timelock_slots = *timelock_slots;
+    reg.pending_commit = ZERO_COMMIT;
+    reg.pending_commit_slot = 0u64.to_le_bytes();
+    Ok(())
+}
+
+fn process_commit_action(
+    program_id: &Address,
+    accounts: &mut [AccountView],
+    commit: &Hash,
+) -> ProgramResult {
+    let [wallet, registry, ..] = accounts else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    check_registry_account(program_id, wallet, registry)?;
+    if *commit == ZERO_COMMIT {
+        return Err(err(RegistryError::ZeroCommit));
+    }
+    let current_slot = Clock::get()?.slot;
+    let registry_address = *registry.address();
+    let mut registry_data = registry.try_borrow_mut()?;
+    let reg = load_v2(&registry_address, &mut registry_data, program_id, wallet)?;
+    reg.pending_commit = *commit;
+    reg.pending_commit_slot = current_slot.to_le_bytes();
+    Ok(())
+}
+
+fn process_reveal_update(
+    program_id: &Address,
+    accounts: &mut [AccountView],
+    new_root: &Hash,
+    unlock: &Hash,
+    next_lock_nonce: &LockNonce,
+    next_lock: &Hash,
+) -> ProgramResult {
+    let [wallet, registry, ..] = accounts else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    check_registry_account(program_id, wallet, registry)?;
+    let current_slot = Clock::get()?.slot;
+    let registry_address = *registry.address();
+    let mut registry_data = registry.try_borrow_mut()?;
+    let reg = load_v2(&registry_address, &mut registry_data, program_id, wallet)?;
+    if !reg.has_pending_commit() {
+        return Err(err(RegistryError::NoPendingCommit));
+    }
+    if !reg.is_timelock_elapsed(current_slot) {
+        return Err(err(RegistryError::TimelockNotElapsed));
+    }
+    if lock_of(unlock.as_bytes()) != reg.lock {
+        return Err(err(RegistryError::WrongUnlock));
+    }
+    let binding = update_binding(&reg.wallet, new_root, next_lock_nonce, next_lock);
+    if commit_hash(unlock.as_bytes(), &binding) != reg.pending_commit {
+        return Err(err(RegistryError::CommitMismatch));
+    }
+    if *new_root == ZERO_ROOT {
+        return Err(err(RegistryError::ZeroRoot));
+    }
+    if *next_lock == ZERO_LOCK {
+        return Err(err(RegistryError::ZeroLock));
+    }
+    if *next_lock == reg.lock {
+        return Err(err(RegistryError::LockReused));
+    }
+    reg.root = *new_root;
+    reg.lock_nonce = *next_lock_nonce;
+    reg.lock = *next_lock;
+    reg.pending_commit = ZERO_COMMIT;
+    reg.pending_commit_slot = 0u64.to_le_bytes();
+    Ok(())
+}
+
+fn process_reveal_close(
+    program_id: &Address,
+    accounts: &mut [AccountView],
+    unlock: &Hash,
+) -> ProgramResult {
+    let [wallet, registry, destination, ..] = accounts else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    check_registry_account(program_id, wallet, registry)?;
+    if !destination.is_writable() {
+        return Err(ProgramError::InvalidArgument);
+    }
+    if destination.address() == registry.address() {
+        return Err(err(RegistryError::InvalidDestination));
+    }
+    let current_slot = Clock::get()?.slot;
+    {
+        let registry_address = *registry.address();
+        let mut registry_data = registry.try_borrow_mut()?;
+        let reg = load_v2(&registry_address, &mut registry_data, program_id, wallet)?;
+        if !reg.has_pending_commit() {
+            return Err(err(RegistryError::NoPendingCommit));
+        }
+        if !reg.is_timelock_elapsed(current_slot) {
+            return Err(err(RegistryError::TimelockNotElapsed));
+        }
+        if lock_of(unlock.as_bytes()) != reg.lock {
+            return Err(err(RegistryError::WrongUnlock));
+        }
+        let binding = close_binding(&reg.wallet, &destination.address().to_bytes());
+        if commit_hash(unlock.as_bytes(), &binding) != reg.pending_commit {
+            return Err(err(RegistryError::CommitMismatch));
+        }
+    }
+    let lamports = registry.lamports();
+    let total = destination
+        .lamports()
+        .checked_add(lamports)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+    destination.set_lamports(total);
+    registry.close()
+}
+
+fn process_cancel_commit(program_id: &Address, accounts: &mut [AccountView]) -> ProgramResult {
+    let [wallet, registry, ..] = accounts else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    check_registry_account(program_id, wallet, registry)?;
+    let registry_address = *registry.address();
+    let mut registry_data = registry.try_borrow_mut()?;
+    let reg = load_v2(&registry_address, &mut registry_data, program_id, wallet)?;
+    reg.pending_commit = ZERO_COMMIT;
+    reg.pending_commit_slot = 0u64.to_le_bytes();
+    Ok(())
+}
+
 fn process_update(
     program_id: &Address,
     accounts: &mut [AccountView],
@@ -269,8 +492,6 @@ fn process_update(
     if *next_lock == ZERO_LOCK {
         return Err(err(RegistryError::ZeroLock));
     }
-    // This transaction makes `unlock` public, so its lock no longer protects
-    // anything.
     if *next_lock == reg.lock {
         return Err(err(RegistryError::LockReused));
     }
@@ -280,7 +501,6 @@ fn process_update(
     Ok(())
 }
 
-/// Accounts: `[s] wallet`, `[w] registry`, `[w] destination`.
 fn process_close(
     program_id: &Address,
     accounts: &mut [AccountView],
@@ -313,7 +533,5 @@ fn process_close(
         .checked_add(lamports)
         .ok_or(ProgramError::ArithmeticOverflow)?;
     destination.set_lamports(total);
-    // Zeroes the registry's lamports, owner (back to the system program) and
-    // data length; the runtime zeroes the data.
     registry.close()
 }

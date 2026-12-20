@@ -21,6 +21,7 @@ pub mod instruction;
 pub mod key_set;
 pub mod lock;
 pub mod merkle;
+pub mod pda_authority;
 pub mod scheme;
 pub mod state;
 

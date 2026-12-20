@@ -142,6 +142,53 @@ impl<'a> EncodedKeySet<'a> {
     }
 }
 
+
+/// Summary of whether every scheme in an `EncodedKeySet` fits inside a target
+/// transaction wire cap (e.g. 8,192 B SIMD-0742 or 12,288 B Solana 3.0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WireBudgetSummary {
+    pub total_schemes: usize,
+    pub fitting_schemes: usize,
+    pub overflowing_schemes: usize,
+    pub max_witness_bytes: usize,
+    pub min_remaining_bytes: isize,
+}
+
+impl EncodedKeySet<'_> {
+    /// Checks all schemes in this key set against `tx_cap` and `min_envelope`.
+    pub fn check_wire_budget(&self, tx_cap: usize, min_envelope: usize) -> WireBudgetSummary {
+        let key_set_len = self.as_bytes().len();
+        let mut total_schemes = 0usize;
+        let mut fitting_schemes = 0usize;
+        let mut overflowing_schemes = 0usize;
+        let mut max_witness_bytes = 0usize;
+        let mut min_remaining_bytes = isize::MAX;
+        for (scheme, _count) in self.entries() {
+            total_schemes += 1;
+            let witness = scheme.recovery_witness_len(key_set_len);
+            if witness > max_witness_bytes {
+                max_witness_bytes = witness;
+            }
+            let remaining = scheme.remaining_tx_bytes(tx_cap, key_set_len);
+            if remaining < min_remaining_bytes {
+                min_remaining_bytes = remaining;
+            }
+            if scheme.fits_tx_cap(tx_cap, key_set_len, min_envelope) {
+                fitting_schemes += 1;
+            } else {
+                overflowing_schemes += 1;
+            }
+        }
+        WireBudgetSummary {
+            total_schemes,
+            fitting_schemes,
+            overflowing_schemes,
+            max_witness_bytes,
+            min_remaining_bytes,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,5 +225,24 @@ mod tests {
             assert_eq!(EncodedKeySet::parse(bad), Err(why), "{bad:?}");
         }
         assert!(EncodedKeySet::parse(&[2, 1, 1, 30, 1, 2, 2]).is_ok());
+    }
+
+    #[test]
+    fn default_key_set_wire_budget_flags_slh_dsa_128s_under_8kb() {
+        use crate::scheme::{
+            MIN_RECOVERY_TX_ENVELOPE_BYTES, TX_V2_SIMD0742_MAX_SIZE, TX_V2_SOLANA30_MAX_SIZE,
+        };
+        let k = EncodedKeySet::parse(&DEFAULT).unwrap();
+        let r8 = k.check_wire_budget(TX_V2_SIMD0742_MAX_SIZE, MIN_RECOVERY_TX_ENVELOPE_BYTES);
+        assert_eq!(r8.total_schemes, 3);
+        assert_eq!(r8.fitting_schemes, 2); // ML-DSA-44 and FN-DSA-R3-512 fit
+        assert_eq!(r8.overflowing_schemes, 1); // SLH-DSA-128s overflows 8 KB
+        assert_eq!(r8.max_witness_bytes, 8_062);
+        assert_eq!(r8.min_remaining_bytes, 130);
+
+        let r12 = k.check_wire_budget(TX_V2_SOLANA30_MAX_SIZE, MIN_RECOVERY_TX_ENVELOPE_BYTES);
+        assert_eq!(r12.fitting_schemes, 3);
+        assert_eq!(r12.overflowing_schemes, 0);
+        assert_eq!(r12.min_remaining_bytes, 4_226);
     }
 }
