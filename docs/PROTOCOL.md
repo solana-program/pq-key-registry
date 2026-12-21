@@ -259,7 +259,8 @@ listed twice.
 `Create` and `Update` see only the new root, not its key set, so the program
 cannot enforce this when a root is stored: a root committing to a key set
 without ML-DSA-44 can be registered, but no key can spend with it, and it
-can be neither updated nor closed.
+can be neither updated nor closed. Clients must check the key set of every
+root they register: the program cannot undo such a mistake.
 Leaves are packed from index 0 in canonical order (by `scheme_id`); the
 remaining leaves are empty. The text form is `0x0101,0x0201,...`.
 
