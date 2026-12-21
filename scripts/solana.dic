@@ -1,6 +1,5 @@
-57
+56
 ACVP
-Argon2id
 argv
 backend
 backends
@@ -19,14 +18,14 @@ HSM
 JSON
 KAT
 Keccak
+keygen
 keyGen
 Keygen
-keygen
 Keypair
 keypair
 keypairs
-Lamports
 lamports
+Lamports
 localhost
 lookups
 md

@@ -55,6 +55,7 @@ solana-derivation-path = "3"
 solana-instruction = "4"
 solana-instruction-error = "3"
 solana-keypair = "4"
+solana-message = { version = "5.1", features = ["wincode"] }
 solana-program-error = "3"
 solana-rpc-client = "4"
 solana-rpc-client-api = "4"
