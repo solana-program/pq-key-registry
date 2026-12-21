@@ -334,6 +334,14 @@ fn process_close(
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     check_registry_account(program_id, wallet, registry)?;
+    // Before the signature, whose verification takes nearly all the compute
+    // units, so that a wrong destination fails cheaply.
+    if !destination.is_writable() {
+        return Err(ProgramError::InvalidArgument);
+    }
+    if destination.address() == registry.address() {
+        return Err(err(RegistryError::InvalidDestination));
+    }
     {
         let registry_address = *registry.address();
         let mut registry_data = registry.try_borrow_mut()?;
@@ -355,12 +363,6 @@ fn process_close(
                 destination.address().as_array(),
             ),
         )?;
-    }
-    if !destination.is_writable() {
-        return Err(ProgramError::InvalidArgument);
-    }
-    if destination.address() == registry.address() {
-        return Err(err(RegistryError::InvalidDestination));
     }
     let lamports = registry.lamports();
     let total = destination
