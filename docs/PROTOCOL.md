@@ -495,6 +495,11 @@ receives the lamports.
   created or updated in the current slot (`UpdatedThisSlot`), so a registry
   created again after `Close` has a later `updated_slot` than any state of
   the closed one, even with the same root.
+- The message names no cluster: a program cannot read the genesis hash.
+  A signature is good on every cluster where the program ID, the wallet and
+  the registry state match, which in practice means the two sides of a hard
+  fork, or a cluster that cloned the registry account. There, as on its own
+  cluster, only whoever can sign as the wallet can send it.
 - A signature is good for a limited time: through the slot
   `updated_slot + expiry`, which the signer chooses. A transaction that does
   not land (expired or dropped) has still published its authorization, which
