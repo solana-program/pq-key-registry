@@ -624,7 +624,7 @@ Failures that are not specific to the registry return built-in
 
 | Error | Meaning |
 |---|---|
-| `InvalidInstructionData` | No or an unknown discriminator, or data shorter than the fixed-length fields. |
+| `InvalidInstructionData` | No or an unknown discriminator, data shorter than the fixed-length fields, or `Create` data longer than them. |
 | `NotEnoughAccountKeys` | Fewer accounts than the instruction takes. |
 | `MissingRequiredSignature` | The wallet did not sign. |
 | `InvalidArgument` | The registry, or the `Close` destination, is not writable. |
