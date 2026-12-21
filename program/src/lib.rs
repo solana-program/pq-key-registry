@@ -180,9 +180,21 @@ fn check_key(
 }
 
 /// The length of the longest authorization message: the tag's length byte,
-/// the tag, four 32-byte, two 8-byte and one 4-byte fields.
-const MESSAGE_MAX_LEN: usize = 1 + UPDATE_TAG.len() + 4 * 32 + 2 * 8 + 4;
+/// the tag, four 32-byte, one 8-byte and one 4-byte fields.
+const MESSAGE_MAX_LEN: usize = 1 + UPDATE_TAG.len() + 4 * 32 + 8 + 4;
 const _: () = assert!(CLOSE_TAG.len() <= UPDATE_TAG.len());
+
+/// Checks that `reg` was not created or last updated in the slot `slot`. So
+/// `Update` moves `updated_slot` forward and the registry never returns to a
+/// state it has been in, and a registry created again after `Close` has a
+/// later `updated_slot` than any state of the closed one: no signature for
+/// one state is good for another.
+fn check_not_updated_this_slot(reg: &Registry, slot: u64) -> ProgramResult {
+    if slot <= u64::from_le_bytes(reg.updated_slot) {
+        return Err(err(RegistryError::UpdatedThisSlot));
+    }
+    Ok(())
+}
 
 /// Checks that `authorization` has not expired for `reg` in the slot `slot`.
 fn check_expiry(reg: &Registry, authorization: &Authorization, slot: u64) -> ProgramResult {
@@ -287,7 +299,6 @@ fn process_create(
     reg.wallet = wallet.address().to_bytes();
     reg.root = *root;
     reg.updated_slot = Clock::get()?.slot.to_le_bytes();
-    reg.sequence = [0; 8];
     Ok(())
 }
 
@@ -310,6 +321,7 @@ fn process_update(
         return Err(err(RegistryError::ZeroRoot));
     }
     let slot = Clock::get()?.slot;
+    check_not_updated_this_slot(reg, slot)?;
     check_expiry(reg, authorization, slot)?;
     check_key(reg, authorization, key_set_and_proof)?;
     check_signature(
@@ -321,13 +333,9 @@ fn process_update(
             new_root,
         ),
     )?;
-    // The next state differs from every earlier one, so the signature is
-    // good for this `Update` only. The expiry of the next authorization
-    // counts from this slot.
-    reg.sequence = u64::from_le_bytes(reg.sequence)
-        .checked_add(1)
-        .ok_or(ProgramError::ArithmeticOverflow)?
-        .to_le_bytes();
+    // A later slot than any earlier state's, so the signature is good for
+    // this `Update` only. The expiry of the next authorization counts from
+    // this slot.
     reg.updated_slot = slot.to_le_bytes();
     reg.root = *new_root;
     Ok(())
@@ -356,12 +364,8 @@ fn process_close(
         let registry_address = *registry.address();
         let mut registry_data = registry.try_borrow_mut()?;
         let reg = load(&registry_address, &mut registry_data, program_id, wallet)?;
-        // A registry created again is then created in a later slot than any
-        // state of this one, so no signature for this one is good for it.
         let slot = Clock::get()?.slot;
-        if slot <= u64::from_le_bytes(reg.updated_slot) {
-            return Err(err(RegistryError::UpdatedThisSlot));
-        }
+        check_not_updated_this_slot(reg, slot)?;
         check_expiry(reg, authorization, slot)?;
         check_key(reg, authorization, key_set_and_proof)?;
         check_signature(

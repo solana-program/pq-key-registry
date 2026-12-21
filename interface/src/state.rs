@@ -11,11 +11,11 @@
 //!   2    32  wallet
 //!  34    32  root
 //!  66     8  updated_slot     (u64le)
-//!  74     8  sequence         (u64le)
 //! ```
 //!
-//! `updated_slot` and `sequence` make every state of a registry distinct, so
-//! an [authorization](crate::authorization) is good for one state only.
+//! `Update` and `Close` refuse to run in `updated_slot`, so `updated_slot`
+//! only grows and makes every state of a registry distinct: an
+//! [authorization](crate::authorization) is good for one state only.
 //!
 //! Every field is a byte or byte array, so there is no alignment padding.
 
@@ -24,7 +24,7 @@ use solana_hash::Hash;
 use wincode::{SchemaRead, SchemaWrite};
 
 pub const ACCOUNT_VERSION: u8 = 1;
-pub const ACCOUNT_LEN: usize = 82;
+pub const ACCOUNT_LEN: usize = 74;
 
 #[repr(C)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,8 +37,6 @@ pub struct Registry {
     pub root: Hash,
     /// The slot the last `Create` or `Update` ran in, little-endian.
     pub updated_slot: [u8; 8],
-    /// The number of `Update`s since `Create`, little-endian.
-    pub sequence: [u8; 8],
 }
 
 // Every field is a byte or byte array (`Hash` is a transparent `[u8; 32]`),

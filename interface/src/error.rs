@@ -26,7 +26,8 @@ pub enum RegistryError {
     /// The instruction was invoked through CPI, not as an instruction of the
     /// transaction itself.
     NotTopLevel = 9,
-    /// `Close` in the slot the registry was created or last updated in.
+    /// `Update` or `Close` in the slot the registry was created or last
+    /// updated in.
     UpdatedThisSlot = 10,
     /// The authorization's expiry slot has passed.
     AuthorizationExpired = 11,

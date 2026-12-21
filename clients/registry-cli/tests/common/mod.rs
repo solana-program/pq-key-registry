@@ -345,7 +345,6 @@ pub fn registered_with(f: &Fixture, root: solana_hash::Hash) -> Registry {
         wallet: f.wallet.pubkey().to_bytes(),
         root,
         updated_slot: UPDATED_SLOT.to_le_bytes(),
-        sequence: 2u64.to_le_bytes(),
     };
     let mut data = Vec::with_capacity(ACCOUNT_LEN);
     wincode::serialize_into(&mut data, &reg).unwrap();

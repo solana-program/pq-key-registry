@@ -155,7 +155,6 @@ pub fn registry_of(account: &Account) -> Registry {
             wallet: [0; 32],
             root: h(0),
             updated_slot: [0; 8],
-            sequence: [0; 8],
         })
 }
 
@@ -242,8 +241,8 @@ impl Env {
         system_account(self.rent())
     }
 
-    /// A registry account as `Create` leaves it, one slot later: `Close`
-    /// refuses a registry created in the current slot.
+    /// A registry account as `Create` leaves it, one slot later: `Update` and
+    /// `Close` refuse a registry created in the current slot.
     pub fn registered(&mut self, root: Hash) -> Account {
         let (r, acct) = self.create(self.funded(), root);
         assert_eq!(r, ProgramResult::Success);

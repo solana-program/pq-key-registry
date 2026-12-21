@@ -249,8 +249,9 @@ const AUTHORIZED_COMPUTE_UNIT_LIMIT: u32 = 1_400_000;
 /// A v1 transaction that names no limit may load nothing.
 const LOADED_ACCOUNTS_DATA_SIZE_LIMIT: u32 = 64 * 1024 * 1024;
 
-/// How long `close` waits for the cluster to leave the slot the registry was
-/// created or last updated in, and how often it asks for the slot meanwhile.
+/// How long `update` and `close` wait for the cluster to leave the slot the
+/// registry was created or last updated in, and how often they ask for the
+/// slot meanwhile.
 const SLOT_WAIT: Duration = Duration::from_secs(30);
 const SLOT_POLL: Duration = Duration::from_millis(200);
 
@@ -610,7 +611,8 @@ impl Client {
     }
 
     /// Waits until the cluster is past `slot`, the slot the registry was
-    /// created or last updated in: `Close` refuses a registry in that slot.
+    /// created or last updated in: `Update` and `Close` refuse a registry in
+    /// that slot.
     /// The slot is the confirmed one, so a transaction sent after lands in a
     /// later slot.
     pub fn wait_past_slot(&self, slot: u64) -> Result<(), String> {
@@ -640,7 +642,7 @@ fn wait_past_slot(
         if start.elapsed() >= timeout {
             return Err(format!(
                 "the registry was created or updated in slot {slot}, and the cluster is still \
-                 at slot {now}: `Close` must run in a later slot, so try again"
+                 at slot {now}: `Update` and `Close` must run in a later slot, so try again"
             ));
         }
         veprintln!("waiting for the slot after {slot} (current slot {now})");
@@ -653,7 +655,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn close_waits_for_a_later_slot() {
+    fn update_and_close_wait_for_a_later_slot() {
         let mut slots = [5, 5, 6].into_iter();
         let mut asked = 0;
         let current = || {

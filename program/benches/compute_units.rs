@@ -63,7 +63,7 @@ fn main() {
     });
 
     // `Update` and `Close` start from the registry `Create` leaves, a slot
-    // later: `Close` refuses a registry created in the current slot.
+    // later: they refuse a registry created in the current slot.
     let (wallet, registry) = wallet_with_bump(255);
     let (_, create_ix, create_accounts) = &creates[0];
     let registered = mollusk

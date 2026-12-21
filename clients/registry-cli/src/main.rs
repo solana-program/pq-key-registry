@@ -153,6 +153,8 @@ fn update(
         println!("root unchanged: nothing sent");
         return args.keys.write_outputs(&c, s.seed.as_ref());
     }
+    s.client
+        .wait_past_slot(u64::from_le_bytes(current.updated_slot))?;
     let expiry = authorization.expiry(&s, &current)?;
     let message =
         update_message(&s.client.program_id(), &current, &expiry.lifetime, &root).concat();

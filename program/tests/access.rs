@@ -95,7 +95,7 @@ fn instructions_must_be_top_level() {
         &registered,
     );
     assert_eq!(r, ProgramResult::Success);
-    // `Close` refuses a registry updated in the current slot.
+    // `Update` and `Close` refuse a registry updated in the current slot.
     env.mollusk.warp_to_slot(env.slot().saturating_add(1));
     let r = env.close(&env.close_ix(env.wallet, dest, &updated), &updated, dest);
     assert_eq!(r, ProgramResult::Success);
@@ -407,22 +407,20 @@ fn an_authorization_cannot_be_replayed() {
     let update = env.update_ix(env.wallet, env.root, &first);
     let close = env.close_ix(env.wallet, env.wallet, &first);
 
-    // The root is unchanged, so only the sequence number and the slot tell
-    // the states apart.
+    // The root is unchanged, so only the slot tells the states apart.
     let (r, second) = env.update(&update, &first);
     assert_eq!(r, ProgramResult::Success);
     let (before, after) = (registry_of(&first), registry_of(&second));
-    assert_eq!(after.sequence, 1u64.to_le_bytes());
     assert_eq!(after.updated_slot, env.slot().to_le_bytes());
+    assert_ne!(after.updated_slot, before.updated_slot);
     assert_eq!(
         Registry {
-            sequence: before.sequence,
             updated_slot: before.updated_slot,
             ..after.clone()
         },
         before
     );
-    // `Close` refuses a registry updated in the current slot.
+    // `Update` and `Close` refuse a registry updated in the current slot.
     env.mollusk.warp_to_slot(env.slot().saturating_add(1));
     assert_eq!(
         env.update(&update, &second).0,
@@ -501,41 +499,47 @@ fn an_expiry_counts_from_the_last_update() {
     );
 }
 
-/// Otherwise a registry could be closed and created again in the slot it was
-/// created or last updated in, back in a state it has been in.
+/// Otherwise a registry could be updated back to a root it had in the slot,
+/// or closed and created again in it, back in a state it has been in.
 #[test]
-fn close_refuses_a_registry_created_in_this_slot() {
-    let env = setup();
+fn update_and_close_refuse_a_registry_created_in_this_slot() {
+    let mut env = setup();
     let (r, acct) = env.create(env.funded(), env.root);
     assert_eq!(r, ProgramResult::Success);
     assert_eq!(registry_of(&acct).updated_slot, FIRST_SLOT.to_le_bytes());
-    let close = env.close_ix(env.wallet, env.wallet, &acct);
     assert_eq!(
-        env.close(&close, &acct, env.wallet),
-        custom(RegistryError::UpdatedThisSlot)
+        update_and_close_with(&env, &acct, |_, _| ()),
+        [
+            custom(RegistryError::UpdatedThisSlot),
+            custom(RegistryError::UpdatedThisSlot)
+        ]
     );
-    // `Update` has no such limit.
-    let update = env.update_ix(env.wallet, h(8), &acct);
-    assert_eq!(env.update(&update, &acct).0, ProgramResult::Success);
+    env.mollusk.warp_to_slot(env.slot() + 1);
+    assert_eq!(
+        update_and_close_with(&env, &acct, |_, _| ()),
+        [ProgramResult::Success, ProgramResult::Success]
+    );
 }
 
-/// Nor can it be closed in the slot it was updated in.
+/// Nor in the slot it was updated in.
 #[test]
-fn close_refuses_a_registry_updated_in_this_slot() {
+fn update_and_close_refuse_a_registry_updated_in_this_slot() {
     let mut env = setup();
     let acct = env.registered(env.root);
     let update = env.update_ix(env.wallet, env.root, &acct);
     let (r, updated) = env.update(&update, &acct);
     assert_eq!(r, ProgramResult::Success);
-    let close = env.close_ix(env.wallet, env.wallet, &updated);
     assert_eq!(
-        env.close(&close, &updated, env.wallet),
-        custom(RegistryError::UpdatedThisSlot)
+        update_and_close_with(&env, &updated, |_, _| ()),
+        [
+            custom(RegistryError::UpdatedThisSlot),
+            custom(RegistryError::UpdatedThisSlot)
+        ]
     );
     env.mollusk.warp_to_slot(env.slot() + 1);
     assert_eq!(
-        env.close(&close, &updated, env.wallet),
-        ProgramResult::Success
+        update_and_close_with(&env, &updated, |_, _| ()),
+        [ProgramResult::Success, ProgramResult::Success]
     );
 }
 

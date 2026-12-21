@@ -459,27 +459,29 @@ proof         = k × sibling:[32]                               (0 ≤ k ≤ 5)
 
 The program checks, in this order:
 
-1. The authorization has not expired (`AuthorizationExpired`): the current
+1. The registry was not created or last updated in the current slot
+   (`UpdatedThisSlot`).
+2. The authorization has not expired (`AuthorizationExpired`): the current
    slot is at most `updated_slot + lifetime`.
-2. `key_set` is a canonical key set (`InvalidKeySet`).
-3. The key is in the registered root (`KeyNotInRoot`): the leaf of `pk` as
+3. `key_set` is a canonical key set (`InvalidKeySet`).
+4. The key is in the registered root (`KeyNotInRoot`): the leaf of `pk` as
    the ML-DSA-44 key, at leaf 0, leads through `proof`, which must hold
    exactly the siblings of leaf 0 that a compact proof holds, to a
    `tree_root` for which
    `H(tag(root) ‖ wallet ‖ key_set ‖ tree_root)` is the registered root. This
    is the check the patched runtime makes for a spend.
-4. `signature` is the key's signature of the message `M` below
+5. `signature` is the key's signature of the message `M` below
    (`InvalidSignature`), as FIPS 204 `ML-DSA.Verify(pk, M, signature, ctx)`
    (Algorithm 3) with an empty `ctx`:
 
 ```text
 Update: M = tag("solana-pq-key-registry/v1/update") ‖ program_id:[32] ‖ wallet:[32]
-            ‖ updated_slot:u64 ‖ sequence:u64 ‖ lifetime:u32 ‖ root:[32] ‖ new_root:[32]
+            ‖ updated_slot:u64 ‖ lifetime:u32 ‖ root:[32] ‖ new_root:[32]
 Close:  M = tag("solana-pq-key-registry/v1/close")  ‖ program_id:[32] ‖ wallet:[32]
-            ‖ updated_slot:u64 ‖ sequence:u64 ‖ lifetime:u32 ‖ root:[32] ‖ destination:[32]
+            ‖ updated_slot:u64 ‖ lifetime:u32 ‖ root:[32] ‖ destination:[32]
 ```
 
-`updated_slot`, `sequence` and `root` are those of the
+`updated_slot` and `root` are those of the
 [registry](#registry-account) when the instruction runs, `lifetime` is that
 of the authorization, and `destination` is the address of the account that
 receives the lamports.
@@ -488,13 +490,12 @@ receives the lamports.
   signature from a broadcast transaction, landed or not, and can sign as the
   wallet can only send that same `Update` or `Close` again: the signature
   fits no other root, destination, wallet or program.
-- A signature is good once. `Create` stores the current slot as
-  `updated_slot` and sets `sequence` to 0, and `Update` increments
-  `sequence` and stores the current slot as `updated_slot`, so a registry
-  never returns to a state it has been in. `Close` refuses a registry
-  created or updated in the current slot (`UpdatedThisSlot`), so a registry
-  created again after `Close` has a later `updated_slot` than any state of
-  the closed one, even with the same root.
+- A signature is good once. `Create` and `Update` store the current slot as
+  `updated_slot`, and `Update` and `Close` refuse a registry created or
+  updated in the current slot (`UpdatedThisSlot`). So `Update` moves
+  `updated_slot` forward and a registry never returns to a state it has
+  been in, even with the same root, and a registry created again after
+  `Close` has a later `updated_slot` than any state of the closed one.
 - The message names no cluster: a program cannot read the genesis hash.
   A signature is good on every cluster where the program ID, the wallet and
   the registry state match, which in practice means the two sides of a hard
@@ -557,7 +558,7 @@ program. It exists only while the wallet has a registered root. Because the
 address is derived from the wallet, the runtime finds a wallet's registry
 without an index.
 
-82 bytes:
+74 bytes:
 
 | Offset | Size | Field |
 |---|---|---|
@@ -566,16 +567,15 @@ without an index.
 | 2 | 32 | `wallet` |
 | 34 | 32 | `root` |
 | 66 | 8 | `updated_slot:u64`, the slot the last `Create` or `Update` ran in |
-| 74 | 8 | `sequence:u64`, the number of `Update`s since `Create` |
 
-`updated_slot` and `sequence` make every state of a registry distinct, so
-an [authorization](#update-authorization) is good for one state only.
+`updated_slot` only grows, so it makes every state of a registry distinct
+and an [authorization](#update-authorization) is good for one state only.
 
 Fields are bytes and byte arrays, so there is no alignment padding. The
-account holds the rent-exempt minimum for 82 bytes,
-`(128 + 82) × lamports_per_byte` with the rate from the Rent sysvar. On
+account holds the rent-exempt minimum for 74 bytes,
+`(128 + 74) × lamports_per_byte` with the rate from the Rent sysvar. On
 2026-12-11 the rate was 2,575 on mainnet and devnet, so the deposit was
-540,750 lamports (about 0.00054 SOL); clients should read it from the Rent
+520,150 lamports (about 0.00052 SOL); clients should read it from the Rent
 sysvar or `getMinimumBalanceForRentExemption` rather than hard-code it. This
 is a one-time deposit, not a recurring fee, and `Close` refunds all of it.
 
@@ -594,7 +594,7 @@ and `proof` are those of
 | 2 | `Close` | `authorization:[3736]`, `key_set`, `proof` | `[s] wallet`, `[w] registry`, `[w] destination` |
 
 - **`Create`** stores a non-zero root in a new registry, with the current
-  slot as `updated_slot` and a `sequence` of 0.
+  slot as `updated_slot`.
   It moves no lamports: the PDA must already hold at least the rent-exempt
   minimum, which the client funds with a System Program `Transfer` earlier in
   the same transaction (any account can pay). `Create` then allocates the PDA
@@ -611,9 +611,10 @@ and `proof` are those of
   1. System Program Transfer   payer → registry PDA, the rent-exempt minimum minus what it holds
   2. Registry Create           [s] wallet, [w] registry, system_program; root
   ```
-- **`Update`** checks the authorization, then replaces the root immediately,
-  increments `sequence` and stores the current slot as `updated_slot`. The
-  new root must be non-zero. It may equal the registered one.
+- **`Update`** checks the authorization, then replaces the root immediately
+  and stores the current slot as `updated_slot`. The new root must be
+  non-zero. It may equal the registered one. It fails with `UpdatedThisSlot`
+  in the slot the registry was created or last updated in.
 - **`Close`** checks the authorization, then deletes the registry and sends
   its lamports to `destination`, which must not be the registry itself. It
   fails with `UpdatedThisSlot` in the slot the registry was created or last
@@ -642,7 +643,7 @@ Failures that are not specific to the registry return built-in
 | `AccountNotRentExempt` | `Create` with less than the deposit at the PDA. |
 | `IllegalOwner` | `Update` or `Close` on an account owned by neither this program nor the System Program. |
 | `InvalidAccountData` | `Update` or `Close` on a program account that is not an initialized registry (wrong length, or `account_version` other than 1). |
-| `ArithmeticOverflow` | `Close` would overflow the destination's lamports, or `Update` the sequence number; unreachable in practice. |
+| `ArithmeticOverflow` | `Close` would overflow the destination's lamports; unreachable in practice. |
 
 Errors from the System Program CPI in `Create` pass through unchanged.
 
@@ -660,7 +661,7 @@ The program's own errors are `ProgramError::Custom(code)`:
 | 7 | `KeyNotInRoot` | The authorizing key is not the ML-DSA-44 key of the registered root. |
 | 8 | `InvalidSignature` | The ML-DSA-44 signature does not verify for the registry's state and this instruction. |
 | 9 | `NotTopLevel` | The instruction was invoked through CPI. |
-| 10 | `UpdatedThisSlot` | `Close` in the slot the registry was created or last updated in. |
+| 10 | `UpdatedThisSlot` | `Update` or `Close` in the slot the registry was created or last updated in. |
 | 11 | `AuthorizationExpired` | The authorization of `Update` or `Close` expired in an earlier slot. |
 
 Compute units, measured under Mollusk (`program/benches/compute_units.md`,

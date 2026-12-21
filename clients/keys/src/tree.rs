@@ -274,7 +274,6 @@ mod tests {
             wallet: wallet.address(),
             root: c.root(),
             updated_slot: [0; 8],
-            sequence: [0; 8],
         };
         assert_eq!(proof, c.tree.proof(0));
         // Three keys: the siblings of leaf 0 are leaf 1 and the node above

@@ -9,18 +9,18 @@
 //! signature of:
 //!
 //! ```text
-//! update  = tag(UPDATE_TAG) || program_id || wallet || updated_slot:u64le || sequence:u64le || lifetime:u32le || root || new_root
-//! close   = tag(CLOSE_TAG)  || program_id || wallet || updated_slot:u64le || sequence:u64le || lifetime:u32le || root || destination
+//! update  = tag(UPDATE_TAG) || program_id || wallet || updated_slot:u64le || lifetime:u32le || root || new_root
+//! close   = tag(CLOSE_TAG)  || program_id || wallet || updated_slot:u64le || lifetime:u32le || root || destination
 //! ```
 //!
 //! signed as in FIPS 204 `ML-DSA.Sign` with an empty context. `tag(t)` is
-//! `len(t):u8 || t` ([`crate::tag_len`]). `updated_slot`, `sequence` and
-//! `root` are the registry's when the instruction runs. The message names
-//! everything the instruction does, so a signature cannot be used for another
-//! root, destination, wallet or program. `Update` increments `sequence`, and
-//! `Close` refuses a registry created or updated in the current slot, so a
-//! registry created again has a later `updated_slot` than any state of the
-//! closed one: a signature is good once. It is good through the slot
+//! `len(t):u8 || t` ([`crate::tag_len`]). `updated_slot` and `root` are the
+//! registry's when the instruction runs. The message names everything the
+//! instruction does, so a signature cannot be used for another root,
+//! destination, wallet or program. `Update` and `Close` refuse a registry
+//! created or updated in the current slot, so `Update` moves `updated_slot`
+//! forward, and a registry created again has a later `updated_slot` than any
+//! state of the closed one: a signature is good once. It is good through the slot
 //! `updated_slot + lifetime` only, so one that was published in a transaction
 //! that did not land cannot be used long after, when the registry is still in
 //! the same state. `lifetime` counts from `updated_slot` to take four bytes, not
@@ -116,7 +116,7 @@ pub fn lifetime(registry: &Registry, expiry_slot: u64) -> Option<[u8; 4]> {
 }
 
 /// The parts of a message, to be concatenated.
-pub type Message<'a> = [&'a [u8]; 9];
+pub type Message<'a> = [&'a [u8]; 8];
 
 fn message<'a>(
     tag: &'static [u8],
@@ -132,7 +132,6 @@ fn message<'a>(
         program_id,
         &registry.wallet,
         &registry.updated_slot,
-        &registry.sequence,
         lifetime,
         registry.root.as_ref(),
         argument,
@@ -188,7 +187,6 @@ mod tests {
             wallet: [2; 32],
             root: Hash::new_from_array([3; 32]),
             updated_slot: 4u64.to_le_bytes(),
-            sequence: 5u64.to_le_bytes(),
         }
     }
 
@@ -202,7 +200,7 @@ mod tests {
         expected.extend_from_slice(b"solana-pq-key-registry/v1/update");
         expected.extend_from_slice(&[1; 32]);
         expected.extend_from_slice(&[2; 32]);
-        expected.extend_from_slice(&[4, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0]);
+        expected.extend_from_slice(&[4, 0, 0, 0, 0, 0, 0, 0]);
         expected.extend_from_slice(&[7, 0, 0, 0]);
         expected.extend_from_slice(&[3; 32]);
         expected.extend_from_slice(&[6; 32]);
