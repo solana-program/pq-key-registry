@@ -115,7 +115,8 @@ fn register(args: SendArgs) -> Result<(), String> {
             encode_base64(reg.root.as_ref())
         ));
     }
-    s.client.check_can_authorize(&s.wallet, &args.keys.keys)?;
+    s.client
+        .check_authorization_fits(&s.wallet, &args.keys.keys)?;
     let c = args
         .keys
         .checked_commitment(&s.wallet, s.seed.as_ref(), verbose::is_verbose())?;
@@ -137,7 +138,8 @@ fn update(
         .client
         .fetch(&s.wallet)?
         .ok_or("not registered; use `register`")?;
-    s.client.check_can_authorize(&s.wallet, &args.keys.keys)?;
+    s.client
+        .check_authorization_fits(&s.wallet, &args.keys.keys)?;
     let c = args
         .keys
         .checked_commitment(&s.wallet, s.seed.as_ref(), verbose::is_verbose())?;

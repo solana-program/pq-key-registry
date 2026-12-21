@@ -561,12 +561,14 @@ impl Client {
         self.send_authorized(ix, auth, authorized.expiry_slot)
     }
 
-    /// Fails if a root of `key_set` could not authorize an `Update` or a
-    /// `Close` of `wallet`'s registry, and so could never be replaced or
-    /// closed: if even the smallest transaction of the `Update`, which the
-    /// wallet alone signs and pays for, would not fit. A `Close` to the
-    /// wallet is smaller.
-    pub fn check_can_authorize(&self, wallet: &Address, key_set: &KeySet) -> Result<(), String> {
+    /// Fails if the smallest `Update` authorized by a root of `key_set` would
+    /// not fit in a transaction: such a root could never be replaced or
+    /// closed.
+    pub fn check_authorization_fits(
+        &self,
+        wallet: &Address,
+        key_set: &KeySet,
+    ) -> Result<(), String> {
         let authorization = Authorization {
             public_key: [0; PUBLIC_KEY_LEN],
             signature: [0; SIGNATURE_LEN],
@@ -755,12 +757,12 @@ mod tests {
         let fits = |schemes: usize| {
             let key_set = KeySet::new(SchemeId::ALL[..schemes].iter().copied()).unwrap();
             client
-                .check_can_authorize(&Address::new_unique(), &key_set)
+                .check_authorization_fits(&Address::new_unique(), &key_set)
                 .map_err(|e| assert!(e.contains("over the 4096"), "{e}"))
                 .is_ok()
         };
         assert!(client
-            .check_can_authorize(&Address::new_unique(), &KeySet::default())
+            .check_authorization_fits(&Address::new_unique(), &KeySet::default())
             .is_ok());
         // 7 keys: three siblings of leaf 0, and not a byte to spare.
         assert!(fits(1));
