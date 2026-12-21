@@ -202,7 +202,7 @@ solana-pq-key-registry close "${WALLET_ARGS[@]}" "${NET[@]}" \
     --authorization-expiry <SLOT>
 ```
 
-The authorization is good for about a minute: it expires 150 slots after
+The authorization is good for about 30 seconds: it expires 150 slots after
 the current one. If signing takes longer, pass a later slot with
 `--authorization-expiry SLOT` (`solana slot` prints the current one). The
 authorization message names the slot, so every run of one command must be

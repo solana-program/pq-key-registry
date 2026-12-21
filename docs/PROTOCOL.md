@@ -506,7 +506,7 @@ receives the lamports.
   by default, as long as a recent blockhash lasts. `expiry` counts slots
   from `updated_slot` so that it takes 4 bytes, not the 8 of a slot: the
   transaction has few to spare. An authorization can therefore expire at
-  most 2^32 − 1 slots (about 54 years) after the registry was created or
+  most 2^32 − 1 slots (about 27 years) after the registry was created or
   last updated. Each `Update` moves that horizon forward; a registry left
   without an `Update` for longer can no longer be updated or closed.
 - Only the ML-DSA-44 key of the registered root authorizes. Keys of other

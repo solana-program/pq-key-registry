@@ -61,7 +61,7 @@ pub(crate) struct AuthorizationArgs {
     authorization_signature: Option<PathBuf>,
     /// Last slot the authorization is good in: a transaction that did not
     /// land cannot be sent by someone else after it. Default: 150 slots after
-    /// the current one, about a minute. Pass a later slot if signing takes
+    /// the current one, about 30 seconds. Pass a later slot if signing takes
     /// longer, and the same slot in every run of one command (with
     /// `--authorization-signature` or `--signer`), so that each run builds
     /// the same authorization.
