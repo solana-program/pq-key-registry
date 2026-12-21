@@ -244,7 +244,7 @@ fn update_and_close_need_a_key_of_the_root() {
         &env.program_id,
         &env.wallet,
         h(8),
-        stranger.authorize(&update_message(&program_id, &reg, &EXPIRY, &h(8))),
+        stranger.authorize(&update_message(&program_id, &reg, &LIFETIME, &h(8))),
         &key_set(),
         &stranger.proof,
     );
@@ -256,7 +256,12 @@ fn update_and_close_need_a_key_of_the_root() {
         &env.program_id,
         &env.wallet,
         &dest,
-        stranger.authorize(&close_message(&program_id, &reg, &EXPIRY, &dest.to_bytes())),
+        stranger.authorize(&close_message(
+            &program_id,
+            &reg,
+            &LIFETIME,
+            &dest.to_bytes(),
+        )),
         &key_set(),
         &stranger.proof,
     );
@@ -326,7 +331,7 @@ fn update_and_close_need_a_signature_of_what_they_do() {
 
     // A later expiry than the signed one.
     assert_eq!(
-        update_and_close_with(&env, &acct, |a, _| a.expiry[1] ^= 1),
+        update_and_close_with(&env, &acct, |a, _| a.lifetime[1] ^= 1),
         [
             custom(RegistryError::InvalidSignature),
             custom(RegistryError::InvalidSignature)
@@ -358,7 +363,7 @@ fn update_and_close_need_a_signature_of_what_they_do() {
     assert_eq!(
         update_with(
             env.owner
-                .authorize(&update_message(&[9; 32], &reg, &EXPIRY, &h(8)))
+                .authorize(&update_message(&[9; 32], &reg, &LIFETIME, &h(8)))
         ),
         custom(RegistryError::InvalidSignature)
     );

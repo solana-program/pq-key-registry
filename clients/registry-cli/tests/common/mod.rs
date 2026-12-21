@@ -52,13 +52,13 @@ pub type Shared = (
 pub const SLOT: u64 = 100;
 /// The slot the registry of [`registered_with`] was created or last updated in.
 pub const UPDATED_SLOT: u64 = 3;
-/// The expiry, as the authorization messages name it, of an authorization
-/// for that registry that expires after `slot`.
-pub const fn expiry_at(slot: u64) -> [u8; 4] {
+/// The lifetime of an authorization for that registry that expires after
+/// `slot`.
+pub const fn lifetime_at(slot: u64) -> [u8; 4] {
     (slot.saturating_sub(UPDATED_SLOT) as u32).to_le_bytes()
 }
-/// The expiry of an authorization made at [`SLOT`] with the default validity.
-pub const EXPIRY: [u8; 4] = expiry_at(SLOT + 150);
+/// The lifetime of an authorization made at [`SLOT`] with the default validity.
+pub const LIFETIME: [u8; 4] = lifetime_at(SLOT + 150);
 
 pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, String> {
     let (sent, registry, accounts, refuse_sends) = node;

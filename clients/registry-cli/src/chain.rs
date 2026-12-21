@@ -572,7 +572,7 @@ impl Client {
         let authorization = Authorization {
             public_key: [0; PUBLIC_KEY_LEN],
             signature: [0; SIGNATURE_LEN],
-            expiry: [0; 4],
+            lifetime: [0; 4],
         };
         let ix = instruction::update(
             &self.program_id,

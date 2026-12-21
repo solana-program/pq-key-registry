@@ -453,14 +453,14 @@ expires, followed by what shows that the key is in the registered root: the root
 key's leaf.
 
 ```text
-authorization = pk:[1312] ‖ signature:[2420] ‖ expiry:u32      (3736 bytes)
+authorization = pk:[1312] ‖ signature:[2420] ‖ lifetime:u32    (3736 bytes)
 proof         = k × sibling:[32]                               (0 ≤ k ≤ 5)
 ```
 
 The program checks, in this order:
 
 1. The authorization has not expired (`AuthorizationExpired`): the current
-   slot is at most `updated_slot + expiry`.
+   slot is at most `updated_slot + lifetime`.
 2. `key_set` is a canonical key set (`InvalidKeySet`).
 3. The key is in the registered root (`KeyNotInRoot`): the leaf of `pk` as
    the ML-DSA-44 key, at leaf 0, leads through `proof`, which must hold
@@ -474,13 +474,13 @@ The program checks, in this order:
 
 ```text
 Update: M = tag("solana-pq-key-registry/v1/update") ‖ program_id:[32] ‖ wallet:[32]
-            ‖ updated_slot:u64 ‖ sequence:u64 ‖ expiry:u32 ‖ root:[32] ‖ new_root:[32]
+            ‖ updated_slot:u64 ‖ sequence:u64 ‖ lifetime:u32 ‖ root:[32] ‖ new_root:[32]
 Close:  M = tag("solana-pq-key-registry/v1/close")  ‖ program_id:[32] ‖ wallet:[32]
-            ‖ updated_slot:u64 ‖ sequence:u64 ‖ expiry:u32 ‖ root:[32] ‖ destination:[32]
+            ‖ updated_slot:u64 ‖ sequence:u64 ‖ lifetime:u32 ‖ root:[32] ‖ destination:[32]
 ```
 
 `updated_slot`, `sequence` and `root` are those of the
-[registry](#registry-account) when the instruction runs, `expiry` is that
+[registry](#registry-account) when the instruction runs, `lifetime` is that
 of the authorization, and `destination` is the address of the account that
 receives the lamports.
 
@@ -501,14 +501,14 @@ receives the lamports.
   fork, or a cluster that cloned the registry account. There, as on its own
   cluster, only whoever can sign as the wallet can send it.
 - A signature is good for a limited time: through the slot
-  `updated_slot + expiry`, which the signer chooses. A transaction that does
+  `updated_slot + lifetime`, which the signer chooses. A transaction that does
   not land (expired or dropped) has still published its authorization, which
   fits the registry for as long as its state does not change. Until it
   expires, the same transaction can be sent again with a new blockhash, by
   the wallet or by whoever can forge the wallet's ed25519 signature. After,
   nobody can, so an `Update` or `Close` that the wallet gave up on cannot be
   carried out later. The command line tool sets the expiry 150 slots ahead
-  by default, as long as a recent blockhash lasts. `expiry` counts slots
+  by default, as long as a recent blockhash lasts. `lifetime` counts slots
   from `updated_slot` so that it takes 4 bytes, not the 8 of a slot: the
   transaction has few to spare. An authorization can therefore expire at
   most 2^32 − 1 slots (about 27 years) after the registry was created or

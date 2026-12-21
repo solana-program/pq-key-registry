@@ -314,7 +314,12 @@ fn process_update(
     check_key(reg, authorization, key_set_and_proof)?;
     check_signature(
         authorization,
-        &update_message(program_id.as_array(), reg, &authorization.expiry, new_root),
+        &update_message(
+            program_id.as_array(),
+            reg,
+            &authorization.lifetime,
+            new_root,
+        ),
     )?;
     // The next state differs from every earlier one, so the signature is
     // good for this `Update` only. The expiry of the next authorization
@@ -364,7 +369,7 @@ fn process_close(
             &close_message(
                 program_id.as_array(),
                 reg,
-                &authorization.expiry,
+                &authorization.lifetime,
                 destination.address().as_array(),
             ),
         )?;

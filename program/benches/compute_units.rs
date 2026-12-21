@@ -17,7 +17,7 @@
 mod common;
 
 use {
-    common::{h, key_set, registry_of, system_account, Owner, EXPIRY, SOL},
+    common::{h, key_set, registry_of, system_account, Owner, LIFETIME, SOL},
     mollusk_svm::{program::keyed_account_for_system_program, Mollusk},
     mollusk_svm_bencher::MolluskComputeUnitBencher,
     solana_address::Address,
@@ -78,7 +78,7 @@ fn main() {
         &PROGRAM_ID,
         &wallet,
         h(2),
-        owner.authorize(&update_message(&program_id, &reg, &EXPIRY, &h(2))),
+        owner.authorize(&update_message(&program_id, &reg, &LIFETIME, &h(2))),
         &key_set(),
         &owner.proof,
     );
@@ -91,7 +91,7 @@ fn main() {
             owner.authorize(&close_message(
                 &program_id,
                 &reg,
-                &EXPIRY,
+                &LIFETIME,
                 &destination.to_bytes(),
             )),
             &key_set(),

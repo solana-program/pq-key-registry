@@ -34,8 +34,8 @@ pub(crate) struct Authorized {
 pub(crate) struct Expiry {
     /// The last slot the authorization is good in.
     pub slot: u64,
-    /// As the authorization and its message name it.
-    pub encoded: [u8; 4],
+    /// The authorization's lifetime, as it and its message name it.
+    pub lifetime: [u8; 4],
 }
 
 /// The keys of the registered root, whose ML-DSA-44 key authorizes the
@@ -121,7 +121,7 @@ impl AuthorizationArgs {
             Some(slot) => slot,
             None => now.saturating_add(DEFAULT_VALIDITY_SLOTS),
         };
-        let encoded = authorization::expiry(reg, slot).ok_or_else(|| {
+        let lifetime = authorization::lifetime(reg, slot).ok_or_else(|| {
             format!(
                 "an authorization cannot expire at slot {slot}: at most {} slots after slot {}, \
                  which the registry was created or last updated in",
@@ -130,7 +130,7 @@ impl AuthorizationArgs {
             )
         })?;
         veprintln!("authorization expires after slot {slot} (current slot {now})");
-        Ok(Expiry { slot, encoded })
+        Ok(Expiry { slot, lifetime })
     }
 
     /// The authorization, good until `expiry`, of the instruction whose
@@ -164,7 +164,7 @@ impl AuthorizationArgs {
             None => self.sign(s, &c, expiry.slot, message)?,
         };
         let (authorization, proof) = c
-            .authorization(&signature, expiry.encoded)
+            .authorization(&signature, expiry.lifetime)
             .map_err(|e| e.to_string())?;
         Ok(Authorized {
             authorization,

@@ -154,7 +154,8 @@ fn update(
         return args.keys.write_outputs(&c, s.seed.as_ref());
     }
     let expiry = authorization.expiry(&s, &current)?;
-    let message = update_message(&s.client.program_id(), &current, &expiry.encoded, &root).concat();
+    let message =
+        update_message(&s.client.program_id(), &current, &expiry.lifetime, &root).concat();
     let authorized = authorization.authorize(&s, &current, &expiry, &message)?;
     let sent = s.client.update(&s.auth(), root, authorized)?;
     finish(&args.keys, sent, "updated", &c, s.seed.as_ref())
@@ -180,7 +181,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let message = close_message(
                 &s.client.program_id(),
                 &current,
-                &expiry.encoded,
+                &expiry.lifetime,
                 &destination.to_bytes(),
             )
             .concat();
