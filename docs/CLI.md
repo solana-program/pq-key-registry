@@ -438,8 +438,11 @@ Authorization:
       --authorization-signature <FILE>
           The authorization signature, made elsewhere: a file holding the base64 signature of the authorization message by the ML-DSA-44 key of the registered root. For a root whose ML-DSA-44 key does not derive from the wallet seed. Without it, the command prints the message to sign
 
+      --authorization-lifetime <SLOTS>
+          How many slots after the current one the authorization is good for: a transaction that did not land cannot be sent by someone else after. Default: 150, about 30 seconds. Pass more if signing takes longer. The command prints the slot the authorization expires after, for `--authorization-expiry`
+
       --authorization-expiry <SLOT>
-          Last slot the authorization is good in: a transaction that did not land cannot be sent by someone else after it. Default: 150 slots after the current one, about 30 seconds. Pass a later slot if signing takes longer, and the same slot in every run of one command (with `--authorization-signature` or `--signer`), so that each run builds the same authorization
+          Last slot the authorization is good in, in place of `--authorization-lifetime`. Pass the same slot in every run of one command (with `--authorization-signature` or `--signer`), so that each run builds the same authorization
 ```
 
 ### close
@@ -489,7 +492,8 @@ Authorization:
       --registered-key-file <FILE>      Key file of the registered root, as `register` or `update` wrote it. Default: the registered root is rebuilt from the wallet seed and `--registered-keys`
       --registered-keys <KEYS>          Key set of the registered root, all of it derived from the wallet seed. Default: one ML-DSA-44, one FN-DSA-R3-512 and one SLH-DSA-SHA2-128s key
       --authorization-signature <FILE>  The authorization signature, made elsewhere: a file holding the base64 signature of the authorization message by the ML-DSA-44 key of the registered root. For a root whose ML-DSA-44 key does not derive from the wallet seed. Without it, the command prints the message to sign
-      --authorization-expiry <SLOT>     Last slot the authorization is good in: a transaction that did not land cannot be sent by someone else after it. Default: 150 slots after the current one, about 30 seconds. Pass a later slot if signing takes longer, and the same slot in every run of one command (with `--authorization-signature` or `--signer`), so that each run builds the same authorization
+      --authorization-lifetime <SLOTS>  How many slots after the current one the authorization is good for: a transaction that did not land cannot be sent by someone else after. Default: 150, about 30 seconds. Pass more if signing takes longer. The command prints the slot the authorization expires after, for `--authorization-expiry`
+      --authorization-expiry <SLOT>     Last slot the authorization is good in, in place of `--authorization-lifetime`. Pass the same slot in every run of one command (with `--authorization-signature` or `--signer`), so that each run builds the same authorization
 ```
 
 ### status

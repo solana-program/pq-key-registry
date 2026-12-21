@@ -162,8 +162,9 @@ fn update_and_close_with_the_holders_signature_then_signer() {
 }
 
 /// The authorization names the slot it expires after: 150 slots after the
-/// current one, or `--authorization-expiry`, which every run of the command
-/// must then be given.
+/// current one, `--authorization-lifetime` slots after it, or
+/// `--authorization-expiry`, which every later run of the command must then
+/// be given.
 #[test]
 fn the_authorization_expires_after_the_given_slot() {
     let f = Fixture::new("expiry");
@@ -180,16 +181,18 @@ fn the_authorization_expires_after_the_given_slot() {
 
     let later = SLOT + 9_000;
     let expiry = later.to_string();
-    let out = text(&close(&f, &["--authorization-expiry", &expiry]));
-    let message = authorization_message(&out);
-    assert_eq!(
-        message,
-        close_message(&program_id, &reg, &lifetime_at(later), &wallet).concat()
-    );
-    assert!(
-        out.contains(&format!("--authorization-expiry {later}")),
-        "{out}"
-    );
+    let message = close_message(&program_id, &reg, &lifetime_at(later), &wallet).concat();
+    for flags in [
+        ["--authorization-expiry", &expiry],
+        ["--authorization-lifetime", "9000"],
+    ] {
+        let out = text(&close(&f, &flags));
+        assert_eq!(authorization_message(&out), message, "{flags:?}");
+        assert!(
+            out.contains(&format!("--authorization-expiry {later}")),
+            "{out}"
+        );
+    }
     let signature = f.holder_signs(&message, "auth.sig").display().to_string();
     let with_signature = ["--authorization-signature", &signature];
     let printed = text(&close(
