@@ -11,6 +11,7 @@
 //! registered root.
 
 use {
+    core::mem::MaybeUninit,
     pinocchio::{
         cpi::{Seed, Signer},
         error::ProgramError,
@@ -195,21 +196,25 @@ fn check_expiry(reg: &Registry, authorization: &Authorization, slot: u64) -> Pro
 /// `ML-DSA.Verify(pk, M, sig, ctx = "")` with `M` the concatenation of the
 /// parts of `message`.
 fn check_signature(authorization: &Authorization, message: &Message) -> Result<(), ProgramError> {
-    let mut buffer = [0u8; MESSAGE_MAX_LEN];
+    // Uninitialized: zeroing it would cost compute units, and only the bytes
+    // written below are read.
+    let mut buffer = [MaybeUninit::<u8>::uninit(); MESSAGE_MAX_LEN];
     let mut rest = &mut buffer[..];
     for part in message {
         let (to, after) = rest
             .split_at_mut_checked(part.len())
             .ok_or(err(RegistryError::InvalidSignature))?;
-        to.copy_from_slice(part);
+        to.write_copy_of_slice(part);
         rest = after;
     }
     let len = MESSAGE_MAX_LEN.saturating_sub(rest.len());
+    // SAFETY: the loop wrote `buffer[..len]`.
+    let message = unsafe { core::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), len) };
     let key = VerifyingKey::<false>::ref_from_bytes(&authorization.public_key)
         .map_err(|_| err(RegistryError::InvalidSignature))?;
     let signature = Signature::ref_from_bytes(&authorization.signature)
         .map_err(|_| err(RegistryError::InvalidSignature))?;
-    key.verify(&buffer[..len], signature)
+    key.verify(message, signature)
         .map_err(|_| err(RegistryError::InvalidSignature))
 }
 
