@@ -402,26 +402,12 @@ impl Client {
                 )
             }
         };
-        let mut seen = Vec::new();
-        held.retain(|k| {
-            let key = k.pubkey();
-            let new = !seen.contains(&key);
-            seen.push(key);
-            new
-        });
         let mut tx = transaction(&payer, &ixs, blockhash, compute_unit_limit)?;
+        tx.try_partial_sign(&held, blockhash)
+            .map_err(|e| format!("signing: {e}"))?;
         let data = tx.message.serialize();
         let required = tx.signatures.len();
         let signer_keys = &tx.message.static_account_keys()[..required];
-        for keypair in held {
-            let at = signer_keys
-                .iter()
-                .position(|k| *k == keypair.pubkey())
-                .ok_or_else(|| {
-                    format!("{} is not a signer of this transaction", keypair.pubkey())
-                })?;
-            tx.signatures[at] = keypair.sign_message(&data);
-        }
         for (key, sig) in &auth.offline.signers {
             let at = signer_keys
                 .iter()
