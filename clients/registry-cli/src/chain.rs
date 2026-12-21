@@ -355,17 +355,9 @@ impl Client {
         parse_nonce_account(address, &account.data)
     }
 
-    /// Builds the v1 transaction of `ixs`, with `compute_unit_limit`, and
-    /// signs it with the keypairs `auth` holds and the `--signer` signatures,
-    /// which must be valid. With `--sign-only` it returns the message and the
-    /// signatures instead of sending; otherwise every signature must be
-    /// there. With `--nonce` the transaction advances the nonce account first
-    /// and its blockhash is the durable nonce. `authorization_expiry` is the
-    /// slot the authorization of an `Update` or a `Close` expires after.
-    ///
-    /// A v1 transaction (SIMD-0385) holds 4,096 bytes, which `Update` and
-    /// `Close` need: a legacy one holds 1,232. It carries its compute budget
-    /// in the message, not in Compute Budget instructions.
+    /// Builds, signs and sends the v1 transaction of `ixs`, or with
+    /// `--sign-only` returns its message and signatures. `Update` and `Close`
+    /// need v1 (SIMD-0385): they do not fit a legacy transaction.
     fn send(
         &self,
         ixs: &[Instruction],
