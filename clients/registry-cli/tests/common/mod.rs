@@ -34,17 +34,20 @@ pub struct MockRpc {
 }
 
 /// The sent transactions; the registry's owner and data, served for any
-/// other address; other accounts by address, with their owner and data; and
-/// whether `sendTransaction` fails, as when the node rejects a transaction.
+/// other address; other accounts by address, with their owner and data; whether
+/// sends fail, whether recent blockhashes are invalid, and the retry cap
+/// received on the last send.
 pub type Shared = (
     Mutex<Vec<Transaction>>,
     Mutex<Option<(Address, Vec<u8>)>>,
     Mutex<Vec<(Address, Address, Vec<u8>)>>,
     Mutex<bool>,
+    Mutex<bool>,
+    Mutex<Option<u64>>,
 );
 
 pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, String> {
-    let (sent, registry, accounts, refuse_sends) = node;
+    let (sent, registry, accounts, refuse_sends, invalid_blockhash, retry_cap) = node;
     let ctx = |value: Value| json!({ "context": { "slot": 1 }, "value": value });
     let asked = params[0].as_str().unwrap_or("");
     let other = accounts
@@ -69,11 +72,12 @@ pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, Str
             "lastValidBlockHeight": 1000,
         })),
         "getBlockHeight" => json!(10),
-        "isBlockhashValid" => ctx(json!(true)),
+        "isBlockhashValid" => ctx(json!(!*invalid_blockhash.lock().unwrap())),
         "sendTransaction" if *refuse_sends.lock().unwrap() => {
             return Err("mock RPC: transaction refused".into())
         }
         "sendTransaction" => {
+            *retry_cap.lock().unwrap() = params[1]["maxRetries"].as_u64();
             let b64 = params[0].as_str().ok_or("no transaction")?;
             let bytes = BASE64.decode(b64).map_err(|e| e.to_string())?;
             let tx: Transaction = wincode::deserialize(&bytes).map_err(|e| e.to_string())?;

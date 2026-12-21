@@ -19,7 +19,7 @@ use {
         PROGRAM_ID,
     },
     solana_rpc_client::rpc_client::RpcClient,
-    solana_rpc_client_api::client_error::Error as ClientError,
+    solana_rpc_client_api::{client_error::Error as ClientError, config::RpcSendTransactionConfig},
     solana_signature::Signature,
     solana_signer::Signer,
     solana_system_interface::{instruction::advance_nonce_account, program as system_program},
@@ -73,6 +73,10 @@ pub struct OfflineArgs {
     /// `--sign-only` printed, so that the same transaction is rebuilt.
     #[arg(long)]
     blockhash: Option<Hash>,
+    /// Maximum RPC rebroadcasts of a transaction signed with a recent
+    /// `--blockhash`. Omit for the node default or pass 0 to disable rebroadcasts.
+    #[arg(long, requires = "blockhash", conflicts_with_all = ["nonce", "sign_only"])]
+    max_retries: Option<usize>,
     /// Durable nonce account to use instead of a recent blockhash, as with
     /// the Solana CLI: the transaction advances it in its first instruction
     /// and stays valid until the account is advanced, not for about 150
@@ -399,27 +403,60 @@ impl Client {
                 });
             }
         }
-        self.send_and_confirm_transaction(&tx).map_err(|e| {
-            let e = match auth.offline.nonce {
-                Some(nonce) => format!(
-                    "{e}\nIf the transaction did not land, it still can for as long as nonce \
-                     account {nonce} is not advanced. To cancel it: `solana new-nonce {nonce}`"
-                ),
-                None => e,
-            };
-            if reveals_unlock {
-                format!("{e}\n{UNLOCK_REVEALED}")
-            } else {
-                e
+        let offline_recent = auth.offline.blockhash.is_some() && auth.offline.nonce.is_none();
+        let result = if offline_recent {
+            let commitment = self.rpc.commitment();
+            // The offline round trip can outlast the blockhash. Check before
+            // handing the signed message to the node, without replacing it.
+            if !self
+                .rpc
+                .is_blockhash_valid(&blockhash, commitment)
+                .map_err(describe)?
+            {
+                return Err(format!(
+                    "the RPC does not recognize blockhash {blockhash}. Nothing was sent. \
+                     Check signature {} before signing again with a fresh blockhash",
+                    tx.signatures[0]
+                ));
             }
-        })
-    }
-
-    fn send_and_confirm_transaction(&self, tx: &Transaction) -> Result<Sent, String> {
-        self.rpc
-            .send_and_confirm_transaction(tx)
+            self.rpc
+                .send_transaction_with_config(
+                    &tx,
+                    RpcSendTransactionConfig {
+                        preflight_commitment: Some(commitment.commitment),
+                        max_retries: auth.offline.max_retries,
+                        ..RpcSendTransactionConfig::default()
+                    },
+                )
+                .and_then(|signature| {
+                    self.rpc
+                        .confirm_transaction_with_spinner(&signature, &blockhash, commitment)?;
+                    Ok(signature)
+                })
+        } else {
+            self.rpc.send_and_confirm_transaction(&tx)
+        };
+        result
             .map(|sig| Sent::Confirmed(sig.to_string()))
-            .map_err(|e| describe_send(e, &self.program_id, tx))
+            .map_err(|error| {
+                let e = describe_send(error, &self.program_id, &tx);
+                let e = match auth.offline.nonce {
+                    Some(nonce) => format!(
+                        "{e}\nIf the transaction did not land, it still can for as long as nonce \
+                     account {nonce} is not advanced. To cancel it: `solana new-nonce {nonce}`"
+                    ),
+                    None if offline_recent => format!(
+                        "{e}\nCheck signature {} before signing again",
+                        tx.signatures[0]
+                    ),
+                    None => e,
+                };
+                if reveals_unlock {
+                    format!("{e}\n{UNLOCK_REVEALED}")
+                } else {
+                    e
+                }
+            })
     }
 
     /// Funds the registry up to the rent-exempt minimum (lamports already at

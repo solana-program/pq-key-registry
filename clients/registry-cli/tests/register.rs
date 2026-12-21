@@ -47,18 +47,32 @@ fn register_without_the_seed_then_sign_only_and_signer() {
         "{printed}"
     );
     let signature = f.wallet.sign_message(&message).to_string();
-    let out = register(
-        &f,
-        &key_file,
-        &[
-            "--blockhash",
-            &blockhash,
-            "--lock-nonce",
-            &nonce,
-            "--signer",
-            &format!("{address}={signature}"),
-        ],
+    let signer = format!("{address}={signature}");
+    let mut args: Vec<&str> = vec![
+        "--blockhash",
+        &blockhash,
+        "--lock-nonce",
+        &nonce,
+        "--signer",
+        &signer,
+    ];
+    // The blockhash may have expired while the wallet was signing.
+    *f.rpc.node.4.lock().unwrap() = true;
+    let stale = register(&f, &key_file, &args);
+    assert!(!stale.status.success());
+    assert!(
+        text(&stale).contains("does not recognize blockhash"),
+        "{}",
+        text(&stale)
     );
+    assert!(text(&stale).contains(&signature));
+    assert!(f.rpc.node.0.lock().unwrap().is_empty());
+    assert!(!key_file.exists());
+
+    *f.rpc.node.4.lock().unwrap() = false;
+    args.extend(["--max-retries", "0"]);
+    let out = register(&f, &key_file, &args);
+    assert_eq!(*f.rpc.node.5.lock().unwrap(), Some(0));
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("registered:"), "{}", text(&out));
     assert!(key_file.exists());

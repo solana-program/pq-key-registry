@@ -334,6 +334,9 @@ Signing:
       --blockhash <BLOCKHASH>
           Blockhash of the transaction. Default: the latest one, or with `--nonce` the nonce account's durable nonce. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
 
+      --max-retries <MAX_RETRIES>
+          Maximum RPC rebroadcasts of a transaction signed with a recent `--blockhash`. Omit for the node default or pass 0 to disable rebroadcasts
+
       --nonce <ADDRESS>
           Durable nonce account to use instead of a recent blockhash, as with the Solana CLI: the transaction advances it in its first instruction and stays valid until the account is advanced, not for about 150 slots. Create one with `solana create-nonce-account`
 
@@ -426,6 +429,9 @@ Signing:
       --blockhash <BLOCKHASH>
           Blockhash of the transaction. Default: the latest one, or with `--nonce` the nonce account's durable nonce. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
 
+      --max-retries <MAX_RETRIES>
+          Maximum RPC rebroadcasts of a transaction signed with a recent `--blockhash`. Omit for the node default or pass 0 to disable rebroadcasts
+
       --nonce <ADDRESS>
           Durable nonce account to use instead of a recent blockhash, as with the Solana CLI: the transaction advances it in its first instruction and stays valid until the account is advanced, not for about 150 slots. Create one with `solana create-nonce-account`
 
@@ -480,6 +486,8 @@ Signing:
           Build and sign the transaction with the keypairs held here, print the blockhash, the message and the signatures, and do not send it. Nothing else is written
       --blockhash <BLOCKHASH>
           Blockhash of the transaction. Default: the latest one, or with `--nonce` the nonce account's durable nonce. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
+      --max-retries <MAX_RETRIES>
+          Maximum RPC rebroadcasts of a transaction signed with a recent `--blockhash`. Omit for the node default or pass 0 to disable rebroadcasts
       --nonce <ADDRESS>
           Durable nonce account to use instead of a recent blockhash, as with the Solana CLI: the transaction advances it in its first instruction and stays valid until the account is advanced, not for about 150 slots. Create one with `solana create-nonce-account`
       --nonce-authority <KEYPAIR|ADDRESS>
