@@ -75,6 +75,10 @@ tide-fn-dsa = "=0.5.0"
 ml-dsa = "=0.1.2"
 slh-dsa = "=0.2.0-rc.5"
 
+# On-chain ML-DSA-44 verification. Pinned exactly, like the backends above.
+# EXPERIMENTAL: pre-1.0 and unaudited.
+solana-ml-dsa = "=0.1.0"
+
 # Other cryptography
 aes = "0.8"
 argon2 = "0.5"

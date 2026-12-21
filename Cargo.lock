@@ -85,7 +85,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -3994,6 +3993,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-ml-dsa"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3b2840a15081fc4be37b89d0bb5f38e37816db317eda08a9304ecc6143d736f"
+dependencies = [
+ "solana-shake",
+]
+
+[[package]]
 name = "solana-msg"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4156,6 +4164,7 @@ dependencies = [
 name = "solana-pq-key-registry-program"
 version = "0.1.0"
 dependencies = [
+ "ml-dsa",
  "mollusk-svm",
  "mollusk-svm-bencher",
  "pinocchio",
@@ -4164,6 +4173,7 @@ dependencies = [
  "solana-address 2.9.1",
  "solana-hash",
  "solana-instruction 4.0.0",
+ "solana-ml-dsa",
  "solana-pq-key-registry-interface",
  "solana-program-error",
  "solana-system-interface",
@@ -4547,6 +4557,12 @@ dependencies = [
  "solana-define-syscall 5.4.0",
  "solana-hash-512",
 ]
+
+[[package]]
+name = "solana-shake"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01afca2d63fff9bb19b61ee09ecc0a7a570b949aee24544d4dc4301a78887d06"
 
 [[package]]
 name = "solana-short-vec"

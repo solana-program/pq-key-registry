@@ -10,20 +10,21 @@
 //!   1     1  bump
 //!   2    32  wallet
 //!  34    32  root
-//!  66    16  lock_nonce
-//!  82    32  lock
+//!  66     8  updated_slot     (u64le)
+//!  74     8  sequence         (u64le)
 //! ```
 //!
-//! `lock_nonce` and `lock` are the [update lock](crate::lock).
+//! `updated_slot` and `sequence` make every state of a registry distinct, so
+//! an [authorization](crate::authorization) is good for one state only.
 //!
 //! Every field is a byte or byte array, so there is no alignment padding.
 
+use solana_hash::Hash;
 #[cfg(feature = "wincode")]
 use wincode::{SchemaRead, SchemaWrite};
-use {crate::lock::LockNonce, solana_hash::Hash};
 
 pub const ACCOUNT_VERSION: u8 = 1;
-pub const ACCOUNT_LEN: usize = 114;
+pub const ACCOUNT_LEN: usize = 82;
 
 #[repr(C)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,8 +35,10 @@ pub struct Registry {
     pub bump: u8,
     pub wallet: [u8; 32],
     pub root: Hash,
-    pub lock_nonce: LockNonce,
-    pub lock: Hash,
+    /// The slot the last `Create` or `Update` ran in, little-endian.
+    pub updated_slot: [u8; 8],
+    /// The number of `Update`s since `Create`, little-endian.
+    pub sequence: [u8; 8],
 }
 
 // Every field is a byte or byte array (`Hash` is a transparent `[u8; 32]`),
