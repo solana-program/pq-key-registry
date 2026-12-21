@@ -81,13 +81,11 @@ solana-ml-dsa = "=0.1.0"
 
 # Other cryptography
 aes = "0.8"
-argon2 = "0.5"
 bip39 = "2.2"
 hkdf = "0.13.0"
 hmac = "0.13"
 rand_core = "0.6"
 sha2 = "0.11"
-unicode-normalization = "0.1"
 zeroize = { version = "1.8", features = ["derive"] }
 
 # Utilities
