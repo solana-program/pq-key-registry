@@ -1,4 +1,4 @@
-52
+57
 ACVP
 Argon2id
 argv
@@ -18,6 +18,7 @@ HKDF
 HSM
 JSON
 KAT
+Keccak
 keyGen
 Keygen
 keygen
@@ -30,6 +31,7 @@ localhost
 lookups
 md
 Merkle
+MiB
 NIST
 passphrase
 PDA
@@ -45,8 +47,12 @@ SBF
 SHAKE256
 Solana
 stdin
+subtree
+subtrees
+syscall
 testnet
 TODO
 unaudited
+v1
 validator
 zeroize/DIGN
