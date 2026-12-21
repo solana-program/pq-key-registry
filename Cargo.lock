@@ -85,7 +85,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -202,18 +201,6 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "subtle",
-]
-
-[[package]]
-name = "argon2"
-version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c3610892ee6e0cbce8ae2700349fcf8f98adb0dbfbee85aec3c9179d29cc072"
-dependencies = [
- "base64ct",
- "blake2",
- "cpufeatures 0.2.17",
- "password-hash",
 ]
 
 [[package]]
@@ -466,15 +453,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "blake2"
-version = "0.10.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46502ad458c9a52b69d4d4d32775c788b7a1b85e8bc9d482d92250fc0e3f8efe"
-dependencies = [
- "digest 0.10.7",
-]
-
-[[package]]
 name = "blake3"
 version = "1.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -512,6 +490,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
+ "zeroize",
 ]
 
 [[package]]
@@ -1079,6 +1058,7 @@ dependencies = [
  "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
+ "zeroize",
 ]
 
 [[package]]
@@ -2154,6 +2134,7 @@ dependencies = [
  "pkcs8",
  "shake",
  "signature 3.0.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -2165,6 +2146,7 @@ dependencies = [
  "ctutils",
  "hybrid-array",
  "num-traits",
+ "zeroize",
 ]
 
 [[package]]
@@ -2392,17 +2374,6 @@ dependencies = [
  "redox_syscall",
  "smallvec",
  "windows-link",
-]
-
-[[package]]
-name = "password-hash"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "346f04948ba92c43e8469c1ee6736c7563d71012b17d40745260fe106aac2166"
-dependencies = [
- "base64ct",
- "rand_core 0.6.4",
- "subtle",
 ]
 
 [[package]]
@@ -3233,6 +3204,7 @@ dependencies = [
  "signature 3.0.0",
  "typenum",
  "zerocopy",
+ "zeroize",
 ]
 
 [[package]]
@@ -3877,12 +3849,13 @@ dependencies = [
 
 [[package]]
 name = "solana-keccak-hasher"
-version = "3.1.0"
+version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed1c0d16d6fdeba12291a1f068cdf0d479d9bff1141bf44afd7aa9d485f65ef8"
+checksum = "e01733466a7650ec6fa531cddbcce8bbdc25b34bc6797ebd283407fcd593ba4c"
 dependencies = [
+ "keccak 0.1.6",
  "sha3 0.10.9",
- "solana-define-syscall 4.0.1",
+ "solana-define-syscall 5.4.0",
  "solana-hash",
 ]
 
@@ -3994,6 +3967,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-ml-dsa"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3b2840a15081fc4be37b89d0bb5f38e37816db317eda08a9304ecc6143d736f"
+dependencies = [
+ "solana-shake",
+]
+
+[[package]]
 name = "solana-msg"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4074,6 +4056,7 @@ dependencies = [
  "solana-instruction 4.0.0",
  "solana-instruction-error 3.1.0",
  "solana-keypair",
+ "solana-message",
  "solana-pq-key-registry-cli-common",
  "solana-pq-key-registry-interface",
  "solana-pq-key-registry-keys",
@@ -4131,7 +4114,6 @@ name = "solana-pq-key-registry-keys"
 version = "0.1.0"
 dependencies = [
  "aes",
- "argon2",
  "base64 0.22.1",
  "hex",
  "hkdf",
@@ -4148,7 +4130,6 @@ dependencies = [
  "solana-pq-key-registry-interface",
  "solana-signer",
  "tide-fn-dsa",
- "unicode-normalization",
  "zeroize",
 ]
 
@@ -4156,6 +4137,7 @@ dependencies = [
 name = "solana-pq-key-registry-program"
 version = "0.1.0"
 dependencies = [
+ "ml-dsa",
  "mollusk-svm",
  "mollusk-svm-bencher",
  "pinocchio",
@@ -4164,6 +4146,7 @@ dependencies = [
  "solana-address 2.9.1",
  "solana-hash",
  "solana-instruction 4.0.0",
+ "solana-ml-dsa",
  "solana-pq-key-registry-interface",
  "solana-program-error",
  "solana-system-interface",
@@ -4547,6 +4530,12 @@ dependencies = [
  "solana-define-syscall 5.4.0",
  "solana-hash-512",
 ]
+
+[[package]]
+name = "solana-shake"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01afca2d63fff9bb19b61ee09ecc0a7a570b949aee24544d4dc4301a78887d06"
 
 [[package]]
 name = "solana-short-vec"
@@ -5306,6 +5295,9 @@ name = "sponge-cursor"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
+dependencies = [
+ "zeroize",
+]
 
 [[package]]
 name = "stable_deref_trait"

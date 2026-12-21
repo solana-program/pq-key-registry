@@ -91,9 +91,16 @@ mod mldsa {
 
     pub struct MlDsa<P>(pub PhantomData<P>);
 
+    /// A copy of the seed that is wiped when dropped. The signing keys built
+    /// from it wipe themselves: the `zeroize` feature of `ml-dsa` and of
+    /// `slh-dsa` is on.
+    fn seed_copy(seed: &[u8]) -> Option<Zeroizing<Seed>> {
+        Seed::try_from(seed).ok().map(Zeroizing::new)
+    }
+
     impl<P: MlDsaParams> SchemeOps for MlDsa<P> {
         fn keypair(&self, seed: &[u8]) -> Result<KeyPair, Error> {
-            let xi = Seed::try_from(seed).map_err(|_| bad("ML-DSA seed length"))?;
+            let xi = seed_copy(seed).ok_or_else(|| bad("ML-DSA seed length"))?;
             let sk = SigningKey::<P>::from_seed(&xi);
             Ok(KeyPair {
                 public_key: sk.verifying_key().encode().to_vec(),
@@ -102,7 +109,7 @@ mod mldsa {
         }
 
         fn sign(&self, secret_key: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error> {
-            let xi = Seed::try_from(secret_key).map_err(|_| bad("ML-DSA secret key length"))?;
+            let xi = seed_copy(secret_key).ok_or_else(|| bad("ML-DSA secret key length"))?;
             let sig = SigningKey::<P>::from_seed(&xi)
                 .expanded_key()
                 .sign_deterministic(msg, b"")
@@ -144,7 +151,7 @@ mod slhdsa {
             let sk = SigningKey::<P>::slh_keygen_internal(sk_seed, sk_prf, pk_seed);
             Ok(KeyPair {
                 public_key: sk.verifying_key().to_bytes().to_vec(),
-                secret_key: Zeroizing::new(sk.to_bytes().to_vec()),
+                secret_key: Zeroizing::new(Zeroizing::new(sk.to_bytes()).to_vec()),
             })
         }
 

@@ -35,15 +35,15 @@ root, and the on-chain registry.
    self-checks that every key works, and commits to their public keys in a
    Merkle root that also binds the wallet address and the key set.
 2. **Before Q-day.** The wallet registers the root in its registry account,
-   authorized by its ed25519 signature, together with an update lock. It can
-   replace the root or close the account at any time, by revealing the
-   lock's secret, which only the wallet seed (or the lock passphrase) can
-   derive. The account costs a refundable deposit, the rent-exempt minimum
-   for 114 bytes (623,150 lamports, about 0.00062 SOL, on 2026-12-11).
+   authorized by its ed25519 signature. It can replace the root or close
+   the account at any time, with a signature by the ML-DSA-44 key of the
+   registered root on top, which the program verifies. The account costs a
+   refundable deposit, the rent-exempt minimum for 82 bytes (540,750
+   lamports, about 0.00054 SOL, on 2026-12-11).
 3. **Q-day (not this repository).** The cluster halts and restores registry
-   state from a snapshot. A forged ed25519 signature cannot open the update
-   lock, so a wallet that registered before the attack keeps its root in
-   every later snapshot. Patched validators then stop trusting ed25519 and
+   state from a snapshot. A forged ed25519 signature alone cannot replace or
+   delete a root, so a wallet that registered before the attack keeps its
+   root in every later snapshot. Patched validators then stop trusting ed25519 and
    instead accept a PQ signature from any key in the wallet's registered
    root, with its Merkle proof.
 
@@ -87,13 +87,18 @@ commands of [docs/USAGE.md](docs/USAGE.md) by hand.
 Two binaries, like `solana-keygen` and `solana`:
 
 ```sh
-cargo install --path clients/keys-cli   # `solana-pq-keys`: offline, no network code
-cargo install --path clients/registry-cli          # `solana-pq-key-registry`: talks to the cluster
+cargo install --locked --path clients/keys-cli       # `solana-pq-keys`: offline, no network code
+cargo install --locked --path clients/registry-cli   # `solana-pq-key-registry`: talks to the cluster
 ```
 
+Keep `--locked`: it builds the dependency versions of `Cargo.lock`, the ones
+that were reviewed and tested. Without it, cargo picks the newest compatible
+release of every dependency.
+
 `solana-pq-keys` derives, checks and stores keys. It is a small binary whose
-dependency tree has no RPC or network crate, so it can run next to secrets and
-never reach the internet. `solana-pq-key-registry` registers and looks up roots
+dependency tree has no RPC or network crate (CI checks this with
+`scripts/check-offline-deps.sh`), so it can run next to secrets and never reach
+the internet. `solana-pq-key-registry` registers and looks up roots
 on chain; it derives and self-checks the keys itself, so it takes the same
 wallet and key options.
 
@@ -104,9 +109,9 @@ wallet and key options.
 | | `check-key-file <PATH>` | no | Rebuilds the root from the keys in a key file, offline. |
 | | `kat` | no | Checks the signature backend against every known-answer vector. |
 | | `schemes` | no | Lists scheme IDs and key and signature sizes. |
-| `solana-pq-key-registry` | `register` | yes | Self-checks every key, then registers the resulting root with a fresh update lock. |
-| | `update` | yes | Self-checks every key, then replaces the registered root and the update lock. With the same keys, it only rotates the lock. |
-| | `close` | yes | Deletes the registry and refunds the deposit (`--destination`, default the wallet). |
+| `solana-pq-key-registry` | `register` | yes | Self-checks every key, then registers the resulting root. |
+| | `update` | yes | Self-checks every key, then replaces the registered root, authorized by its ML-DSA-44 key. |
+| | `close` | yes | Deletes the registry and refunds the deposit (`--destination`, default the wallet), authorized like `update`. |
 | | `status` | no | Shows a wallet's registered root (`--wallet`, or the wallet named in `--key-file`). With `--key-file` or `--root`, fails unless it matches. |
 
 Roots are printed and read as base64, as in key files.
@@ -142,8 +147,7 @@ and do you want that to be the only backup?
 ```
 
 - **A.** You already have PQ keys: import them. With a wallet the tool cannot
-  read (hardware wallet, remote signer, MPC), lock with a passphrase and sign
-  elsewhere.
+  read (hardware wallet, remote signer, MPC), sign elsewhere.
 - **B.** You have no PQ keys: `solana-pq-keys new-key` makes them now,
   outside the wallet, and you import them. Back up their `.sk` files
   separately: the wallet's backup does not cover them. Works with any wallet.
@@ -159,9 +163,9 @@ and [key sets and key files](docs/USAGE.md#key-sets-and-key-files).
 
 | Crate | Path | Purpose |
 |---|---|---|
-| `solana-pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, key set encoding, Merkle and root hashing, the update lock, account layout, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
+| `solana-pq-key-registry-interface` | [`interface/`](interface) | `no_std`, SBF-safe: scheme IDs, key set encoding, Merkle and root hashing, the authorization of `Update` and `Close`, account layout, instruction encoding. With `std`: instruction builders and the registry PDA. Shared by the program and clients, and later the runtime. |
 | `solana-pq-key-registry-program` | [`program/`](program) | On-chain program (pinocchio): `Create`, `Update`, `Close`. |
-| `solana-pq-key-registry-keys` | [`clients/keys/`](clients/keys) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; update lock secrets; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
+| `solana-pq-key-registry-keys` | [`clients/keys/`](clients/keys) | Off-chain: wallet seed → keys → self-checked Merkle tree and root; authorizations; key files; known-answer tests. Schemes sit behind a `SignatureBackend` trait. |
 | `solana-pq-key-registry-cli-common` | [`clients/cli-common/`](clients/cli-common) | Wallet, key set, key file and secret handling shared by both binaries. No network code. |
 | `solana-pq-keys` | [`clients/keys-cli/`](clients/keys-cli) | The offline binary: derive, check and store keys, make new keys (`new-key`) and sign with them (`sign`). |
 | `solana-pq-key-registry` | [`clients/registry-cli/`](clients/registry-cli) | The on-chain binary: `register`, `update`, `close`, `status`. |

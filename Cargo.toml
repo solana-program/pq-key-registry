@@ -55,6 +55,7 @@ solana-derivation-path = "3"
 solana-instruction = "4"
 solana-instruction-error = "3"
 solana-keypair = "4"
+solana-message = { version = "5.1", features = ["wincode"] }
 solana-program-error = "3"
 solana-rpc-client = "4"
 solana-rpc-client-api = "4"
@@ -72,18 +73,21 @@ solana-transaction-error = "4"
 # starting with our own Falcon wrapper in place of `tide-fn-dsa`; a
 # replacement must pass `kat::check_all` unchanged.
 tide-fn-dsa = "=0.5.0"
-ml-dsa = "=0.1.2"
-slh-dsa = "=0.2.0-rc.5"
+# `zeroize`: their signing keys wipe themselves when dropped.
+ml-dsa = { version = "=0.1.2", features = ["zeroize"] }
+slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"] }
+
+# On-chain ML-DSA-44 verification. Pinned exactly, like the backends above.
+# EXPERIMENTAL: pre-1.0 and unaudited.
+solana-ml-dsa = "=0.1.0"
 
 # Other cryptography
 aes = "0.8"
-argon2 = "0.5"
 bip39 = "2.2"
 hkdf = "0.13.0"
 hmac = "0.13"
 rand_core = "0.6"
 sha2 = "0.11"
-unicode-normalization = "0.1"
 zeroize = { version = "1.8", features = ["derive"] }
 
 # Utilities
