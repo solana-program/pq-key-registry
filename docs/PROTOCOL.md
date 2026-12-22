@@ -242,8 +242,8 @@ it is registered for, and `key_set` is the encoded [key set](#key-sets).
   at or after leaf `n`, the number of keys, is the root of a subtree of empty
   leaves: `e₀ = [0; 32]` at the leaves and `eᵢ₊₁ = H(tag(node) ‖ eᵢ ‖ eᵢ)`
   above. The compact proof holds the other siblings, from the leaf up: two
-  of them for leaf 0 of the default key set. `Update` and `Close` carry
-  compact proofs.
+  of them for leaf 0 of the default key set. `Update`, `Close` and spends
+  carry compact proofs.
 - `Create` and `Update` reject an all-zero root. It means nothing to the
   runtime: a real root is a hash output, so the check only catches a client
   that sends an unset buffer.
@@ -718,24 +718,29 @@ is expected to work as follows:
 
 - **Spend.** A transaction carries
   `(wallet, key_set, scheme, pk, proof, pq_signature)` for any
-  committed key. The runtime loads `registry(wallet)`, checks that it still
+  committed key, where `proof` is the compact proof of the key's leaf. Its
+  length `32·k` follows from `key_set` and `scheme`, so it needs no length
+  prefix. The runtime loads `registry(wallet)`, checks that it still
   accepts `scheme`, finds the key's leaf index from `key_set` (rejecting a
-  key the key set does not list), rebuilds `tree_root` from the leaf and the
-  proof, checks `H(tag(root) ‖ wallet ‖ key_set ‖ tree_root)` against the
+  key the key set does not list), expands `proof` by filling empty-subtree
+  siblings, rebuilds `tree_root` from the leaf and the expanded proof,
+  checks `H(tag(root) ‖ wallet ‖ key_set ‖ tree_root)` against the
   registered root, verifies the signature with `pk`, and treats `wallet` as
   a signer.
   That covers SOL, token accounts, stake and every other authority at once.
   No proof of possession is needed beforehand: inclusion in the root the
   owner committed already shows the key is theirs.
-- **Spend size.** The PQ part alone is `key_set + 2 + 160 + pk + sig` bytes.
-  With the default key set (7 bytes) that is at most 1,818 bytes for
-  FN-DSA-R3-512, 3,901 for ML-DSA-44 and 8,057 for SLH-DSA-SHA2-128s. A
-  legacy or v0 transaction holds 1,232 bytes, so none of them fits there. A
-  v1 transaction, active on mainnet since epoch 1035, holds 4,096:
-  FN-DSA-R3-512 fits with room to spare, ML-DSA-44 leaves 195 bytes for the
-  rest of the transaction (its signatures, account keys and instructions),
-  and SLH-DSA-SHA2-128s does not fit. Raising the limit further is a separate
-  effort.
+- **Spend size.** The PQ part alone is `key_set + 2 + 32·k + pk + sig` bytes.
+  With the default key set (7 bytes), `k` is 2 for ML-DSA-44 (leaf 0) and
+  FN-DSA-R3-512 (leaf 1), and 1 for SLH-DSA-SHA2-128s (leaf 2). That gives at
+  most 1,722 bytes for FN-DSA-R3-512, 3,805 for ML-DSA-44 and 7,929 for
+  SLH-DSA-SHA2-128s (saving 96, 96 and 128 bytes compared with a 5-sibling
+  full proof). A legacy or v0 transaction holds 1,232 bytes, so none of them
+  fits there. A v1 transaction, active on mainnet since epoch 1035, holds
+  4,096: FN-DSA-R3-512 fits with room to spare, ML-DSA-44 leaves 291 bytes
+  for the rest of the transaction (its signatures, account keys and
+  instructions), and SLH-DSA-SHA2-128s still does not fit. Raising the limit
+  further is a separate effort.
 - **Wallets.** Only ed25519 wallets have registries: PDAs may not register,
   so a PDA stays under the program that derives it.
 - **Root rotation** authorized by a PQ signature.

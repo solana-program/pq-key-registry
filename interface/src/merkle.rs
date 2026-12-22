@@ -19,7 +19,7 @@
 //! Keys take the first leaves, so a sibling whose subtree starts at or after
 //! leaf `key_set.len()` is the root of a subtree of empty leaves, a constant.
 //! A compact proof leaves those siblings out ([`compact_proof`],
-//! [`expand_proof`]): it is what `Update` and `Close` carry.
+//! [`expand_proof`]): it is what `Update`, `Close` and spends carry.
 
 use {
     crate::{
@@ -142,10 +142,25 @@ pub fn expand_proof(leaf_index: usize, num_keys: usize, compact: &[u8]) -> Optio
     siblings.next().is_none().then_some(proof)
 }
 
-/// The check the patched runtime makes before accepting a key for `wallet`:
-/// the key set commits to a key of `scheme`, and the key's leaf, at the
-/// index the key set assigns it, leads through `proof` to a tree whose
-/// registered root is `root`.
+fn verify_leaf(
+    root: &Hash,
+    wallet: &[u8; 32],
+    key_set: &EncodedKeySet,
+    scheme: SchemeId,
+    leaf_index: usize,
+    public_key_hash: &Hash,
+    proof: &MerkleProof,
+) -> bool {
+    let leaf = leaf_hash(scheme, public_key_hash);
+    let Some(tree_root) = tree_root_from_proof(&leaf, leaf_index, proof) else {
+        return false;
+    };
+    registered_root(wallet, key_set, &tree_root) == *root
+}
+
+/// Checks that `key_set` commits to a key of `scheme`, and that the key's
+/// leaf, at the index `key_set` assigns it, leads through `proof` to a tree
+/// whose registered root is `root`.
 pub fn verify_key(
     root: &Hash,
     wallet: &[u8; 32],
@@ -157,11 +172,44 @@ pub fn verify_key(
     let Some(leaf_index) = key_set.leaf_index(scheme) else {
         return false;
     };
-    let leaf = leaf_hash(scheme, public_key_hash);
-    let Some(tree_root) = tree_root_from_proof(&leaf, leaf_index, proof) else {
+    verify_leaf(
+        root,
+        wallet,
+        key_set,
+        scheme,
+        leaf_index,
+        public_key_hash,
+        proof,
+    )
+}
+
+/// The check the program (`Update` and `Close`) and the patched runtime
+/// (spends) make before accepting a key for `wallet`: expands the
+/// [compact proof](compact_proof) of `scheme`'s leaf in `key_set` and checks
+/// it as in [`verify_key`].
+pub fn verify_key_compact(
+    root: &Hash,
+    wallet: &[u8; 32],
+    key_set: &EncodedKeySet,
+    scheme: SchemeId,
+    public_key_hash: &Hash,
+    compact_proof: &[u8],
+) -> bool {
+    let Some(leaf_index) = key_set.leaf_index(scheme) else {
         return false;
     };
-    registered_root(wallet, key_set, &tree_root) == *root
+    let Some(proof) = expand_proof(leaf_index, key_set.len(), compact_proof) else {
+        return false;
+    };
+    verify_leaf(
+        root,
+        wallet,
+        key_set,
+        scheme,
+        leaf_index,
+        public_key_hash,
+        &proof,
+    )
 }
 
 #[cfg(test)]
@@ -309,5 +357,136 @@ mod tests {
             leaf_hash(SchemeId::MlDsa44, &pk),
             leaf_hash(SchemeId::MlDsa65, &pk)
         );
+    }
+
+    #[test]
+    fn compact_key_verification() {
+        // Default key set: ML-DSA-44 (leaf 0, 2 siblings), FN-DSA-R3-512
+        // (leaf 1, 2 siblings), SLH-DSA-SHA2-128s (leaf 2, 1 sibling).
+        let set_bytes = [3, 1, 1, 1, 2, 1, 3];
+        let set = EncodedKeySet::parse(&set_bytes).unwrap();
+        let wallet = [9; 32];
+        let schemes = [
+            (SchemeId::MlDsa44, 2usize),
+            (SchemeId::FnDsaR3_512, 2usize),
+            (SchemeId::SlhDsaSha2_128s, 1usize),
+        ];
+        let pks: [Hash; 3] = [
+            public_key_hash(b"ml-dsa-44"),
+            public_key_hash(b"fn-dsa-r3-512"),
+            public_key_hash(b"slh-dsa-sha2-128s"),
+        ];
+        let leaves: [Hash; 3] = [
+            leaf_hash(schemes[0].0, &pks[0]),
+            leaf_hash(schemes[1].0, &pks[1]),
+            leaf_hash(schemes[2].0, &pks[2]),
+        ];
+        let (tree_root, _) = tree(&leaves, 0);
+        let root = registered_root(&wallet, &set, &tree_root);
+
+        for (i, (scheme, expected_siblings)) in schemes.into_iter().enumerate() {
+            let (_, proof) = tree(&leaves, i);
+            let mut compact = [0u8; 32 * (TREE_HEIGHT + 1)];
+            let mut len = 0;
+            for sibling in compact_proof(i, set.len(), &proof) {
+                compact[len..len + 32].copy_from_slice(sibling.as_bytes());
+                len += 32;
+            }
+            assert_eq!(len, 32 * expected_siblings);
+
+            // Valid compact proof verifies.
+            assert!(verify_key_compact(
+                &root,
+                &wallet,
+                &set,
+                scheme,
+                &pks[i],
+                &compact[..len]
+            ));
+
+            // Wrong wallet, key, scheme or key set fails.
+            assert!(!verify_key_compact(
+                &root,
+                &[8; 32],
+                &set,
+                scheme,
+                &pks[i],
+                &compact[..len]
+            ));
+            assert!(!verify_key_compact(
+                &root,
+                &wallet,
+                &set,
+                scheme,
+                &public_key_hash(b"other"),
+                &compact[..len]
+            ));
+            assert!(!verify_key_compact(
+                &root,
+                &wallet,
+                &set,
+                SchemeId::FnDsaR3_1024,
+                &pks[i],
+                &compact[..len]
+            ));
+
+            // Truncated, padded, or tampered compact proof fails.
+            assert!(!verify_key_compact(
+                &root,
+                &wallet,
+                &set,
+                scheme,
+                &pks[i],
+                &compact[..len - 32]
+            ));
+            assert!(!verify_key_compact(
+                &root,
+                &wallet,
+                &set,
+                scheme,
+                &pks[i],
+                &compact[..len + 1]
+            ));
+            assert!(!verify_key_compact(
+                &root,
+                &wallet,
+                &set,
+                scheme,
+                &pks[i],
+                &compact[..len + 32]
+            ));
+            let mut tampered = compact;
+            tampered[0] ^= 1;
+            assert!(!verify_key_compact(
+                &root,
+                &wallet,
+                &set,
+                scheme,
+                &pks[i],
+                &tampered[..len]
+            ));
+        }
+
+        // Single-key set: ML-DSA-44 alone at leaf 0 needs 0 siblings.
+        let single_bytes = [1, 1, 1];
+        let single = EncodedKeySet::parse(&single_bytes).unwrap();
+        let (single_tree_root, _) = tree(&leaves[..1], 0);
+        let single_root = registered_root(&wallet, &single, &single_tree_root);
+        assert!(verify_key_compact(
+            &single_root,
+            &wallet,
+            &single,
+            SchemeId::MlDsa44,
+            &pks[0],
+            &[]
+        ));
+        assert!(!verify_key_compact(
+            &single_root,
+            &wallet,
+            &single,
+            SchemeId::MlDsa44,
+            &pks[0],
+            &[0u8; 32]
+        ));
     }
 }

@@ -33,7 +33,7 @@ use wincode::{SchemaRead, SchemaWrite};
 use {
     crate::{
         key_set::EncodedKeySet,
-        merkle::{expand_proof, public_key_hash, verify_key},
+        merkle::{public_key_hash, verify_key_compact},
         scheme::SchemeId,
         state::Registry,
         tag_len,
@@ -93,16 +93,13 @@ impl Authorization {
         key_set: &EncodedKeySet,
         proof: &[u8],
     ) -> bool {
-        let Some(proof) = expand_proof(LEAF_INDEX, key_set.len(), proof) else {
-            return false;
-        };
-        verify_key(
+        verify_key_compact(
             &registry.root,
             &registry.wallet,
             key_set,
             SCHEME,
             &public_key_hash(&self.public_key),
-            &proof,
+            proof,
         )
     }
 }
