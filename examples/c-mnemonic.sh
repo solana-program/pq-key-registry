@@ -11,8 +11,9 @@
 # `status` reads the PDA, so anyone can check it with the key file, which
 # holds public keys only.
 #
-# `update` and `close` are shown in c-keypair.sh. See docs/USAGE.md, "After
-# registering".
+# Then it closes the registry, authorized by the ML-DSA-44 key that the
+# wallet derives. The wallet pays: a separate fee payer would not fit.
+# `update` is shown in c-keypair.sh; see docs/USAGE.md, "After registering".
 #
 # DEMO ONLY: the mnemonic below is a public BIP39 test vector: never use it
 # for a real wallet. The CLI reads it from a file that only you can read (or
@@ -37,3 +38,12 @@ run "$CLI" status "${NET[@]}" --key-file keys-v1.json
 step "Store the seeds of the derived keys (add --secret-format secret-key for secret keys)"
 run "$KEYGEN" root --mnemonic wallet.mnemonic --secret-dir pq-secrets --secret-format seed
 run ls pq-secrets
+
+step "Close: the wallet pays, so it needs some SOL"
+run "$KEYGEN" check-key-file keys-v1.json | tee key-file.out
+WALLET="$(field wallet: key-file.out)"
+fund "$WALLET"
+
+step "Close the registry: the deposit goes back to the wallet"
+run "$CLI" close --mnemonic wallet.mnemonic "${NET[@]}" --registered-key-file keys-v1.json
+run "$CLI" status "${NET[@]}" --wallet "$WALLET"

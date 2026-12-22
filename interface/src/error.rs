@@ -26,8 +26,9 @@ pub enum RegistryError {
     /// The instruction was invoked through CPI, not as an instruction of the
     /// transaction itself.
     NotTopLevel = 9,
-    /// `Close` in the slot the registry was created in.
-    CreatedThisSlot = 10,
+    /// `Update` or `Close` in the slot the registry was created or last
+    /// updated in.
+    UpdatedThisSlot = 10,
     /// The authorization's expiry slot has passed.
     AuthorizationExpired = 11,
 }
@@ -44,7 +45,7 @@ impl RegistryError {
         RegistryError::KeyNotInRoot,
         RegistryError::InvalidSignature,
         RegistryError::NotTopLevel,
-        RegistryError::CreatedThisSlot,
+        RegistryError::UpdatedThisSlot,
         RegistryError::AuthorizationExpired,
     ];
 

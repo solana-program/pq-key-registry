@@ -34,8 +34,8 @@ pub(crate) struct Authorized {
 pub(crate) struct Expiry {
     /// The last slot the authorization is good in.
     pub slot: u64,
-    /// As the authorization and its message name it.
-    pub encoded: [u8; 4],
+    /// The authorization's lifetime, as it and its message name it.
+    pub lifetime: [u8; 4],
 }
 
 /// The keys of the registered root, whose ML-DSA-44 key authorizes the
@@ -59,19 +59,29 @@ pub(crate) struct AuthorizationArgs {
     /// the wallet seed. Without it, the command prints the message to sign.
     #[arg(long, value_name = "FILE")]
     authorization_signature: Option<PathBuf>,
-    /// Last slot the authorization is good in: a transaction that did not
-    /// land cannot be sent by someone else after it. Default: 150 slots after
-    /// the current one, about a minute. Pass a later slot if signing takes
-    /// longer, and the same slot in every run of one command (with
-    /// `--authorization-signature` or `--signer`), so that each run builds
-    /// the same authorization.
+    /// How many slots after the current one the authorization is good for: a
+    /// transaction that did not land cannot be sent by someone else after.
+    /// Default: 150, about 30 seconds. Pass more if signing takes longer. The
+    /// command prints the slot the authorization expires after, for
+    /// `--authorization-expiry`.
+    #[arg(
+        long,
+        value_name = "SLOTS",
+        value_parser = clap::value_parser!(u64).range(1..),
+        conflicts_with = "authorization_expiry"
+    )]
+    authorization_lifetime: Option<u64>,
+    /// Last slot the authorization is good in, in place of
+    /// `--authorization-lifetime`. Pass the same slot in every run of one
+    /// command (with `--authorization-signature` or `--signer`), so that each
+    /// run builds the same authorization.
     #[arg(long, value_name = "SLOT")]
     authorization_expiry: Option<u64>,
 }
 
-/// How many slots after the current one an authorization expires by default:
-/// as long as a recent blockhash lasts.
-const DEFAULT_VALIDITY_SLOTS: u64 = 150;
+/// How many slots after the current one an authorization is good for by
+/// default: as long as a recent blockhash lasts.
+const DEFAULT_LIFETIME_SLOTS: u64 = 150;
 
 impl AuthorizationArgs {
     /// The keys of the root registered in `reg`.
@@ -109,7 +119,8 @@ impl AuthorizationArgs {
 
     /// When an authorization for `reg` expires: after the slot
     /// `--authorization-expiry`, which must not have passed, else
-    /// [`DEFAULT_VALIDITY_SLOTS`] after the current slot.
+    /// `--authorization-lifetime` or [`DEFAULT_LIFETIME_SLOTS`] slots after
+    /// the current one.
     pub(crate) fn expiry(&self, s: &Session, reg: &Registry) -> Result<Expiry, String> {
         let now = s.client.slot()?;
         let slot = match self.authorization_expiry {
@@ -119,18 +130,21 @@ impl AuthorizationArgs {
                 ))
             }
             Some(slot) => slot,
-            None => now.saturating_add(DEFAULT_VALIDITY_SLOTS),
+            None => now.saturating_add(
+                self.authorization_lifetime
+                    .unwrap_or(DEFAULT_LIFETIME_SLOTS),
+            ),
         };
-        let encoded = authorization::expiry(reg, slot).ok_or_else(|| {
+        let lifetime = authorization::lifetime(reg, slot).ok_or_else(|| {
             format!(
                 "an authorization cannot expire at slot {slot}: at most {} slots after slot {}, \
-                 which the registry was created in",
+                 which the registry was created or last updated in",
                 u32::MAX,
-                u64::from_le_bytes(reg.created_slot)
+                u64::from_le_bytes(reg.updated_slot)
             )
         })?;
         veprintln!("authorization expires after slot {slot} (current slot {now})");
-        Ok(Expiry { slot, encoded })
+        Ok(Expiry { slot, lifetime })
     }
 
     /// The authorization, good until `expiry`, of the instruction whose
@@ -164,7 +178,7 @@ impl AuthorizationArgs {
             None => self.sign(s, &c, expiry.slot, message)?,
         };
         let (authorization, proof) = c
-            .authorization(&signature, expiry.encoded)
+            .authorization(&signature, expiry.lifetime)
             .map_err(|e| e.to_string())?;
         Ok(Authorized {
             authorization,
@@ -223,6 +237,21 @@ mod tests {
             assert!(ok(cmd, &["--registered-keys", "0x0101,0x0201"]), "{cmd}");
             assert!(ok(cmd, &["--authorization-signature", "f"]), "{cmd}");
             assert!(ok(cmd, &["--authorization-expiry", "9"]), "{cmd}");
+            assert!(ok(cmd, &["--authorization-lifetime", "300"]), "{cmd}");
+            assert!(!ok(cmd, &["--authorization-lifetime", "0"]), "{cmd}");
+            // A lifetime counts from the current slot, an expiry names a slot.
+            assert!(
+                !ok(
+                    cmd,
+                    &[
+                        "--authorization-lifetime",
+                        "300",
+                        "--authorization-expiry",
+                        "9"
+                    ]
+                ),
+                "{cmd}"
+            );
             // One key per scheme.
             assert!(!ok(cmd, &["--registered-keys", "0x0101,0x0101"]), "{cmd}");
             // One root has one key set.

@@ -82,7 +82,7 @@ fn update_and_close_print_the_message_for_the_key_holder() {
     );
     assert_eq!(
         authorization_message(&text(&out)),
-        update_message(&program_id, &reg, &EXPIRY, &f.new_root()).concat()
+        update_message(&program_id, &reg, &LIFETIME, &f.new_root()).concat()
     );
 
     let destination = Address::new_unique();
@@ -90,7 +90,7 @@ fn update_and_close_print_the_message_for_the_key_holder() {
     assert!(!out.status.success());
     assert_eq!(
         authorization_message(&text(&out)),
-        close_message(&program_id, &reg, &EXPIRY, &destination.to_bytes()).concat()
+        close_message(&program_id, &reg, &LIFETIME, &destination.to_bytes()).concat()
     );
     assert!(f.rpc.node.0.lock().unwrap().is_empty());
 }
@@ -155,15 +155,16 @@ fn update_and_close_with_the_holders_signature_then_signer() {
         } else {
             &CloseData::from_bytes(data).unwrap().authorization
         };
-        assert_eq!(authorization.expiry, EXPIRY);
+        assert_eq!(authorization.lifetime, LIFETIME);
         assert_authorizes(authorization, key_set, &reg, &authorization_message);
     }
     assert_eq!(f.rpc.node.0.lock().unwrap().len(), 2);
 }
 
 /// The authorization names the slot it expires after: 150 slots after the
-/// current one, or `--authorization-expiry`, which every run of the command
-/// must then be given.
+/// current one, `--authorization-lifetime` slots after it, or
+/// `--authorization-expiry`, which every later run of the command must then
+/// be given.
 #[test]
 fn the_authorization_expires_after_the_given_slot() {
     let f = Fixture::new("expiry");
@@ -175,21 +176,23 @@ fn the_authorization_expires_after_the_given_slot() {
     let out = text(&close(&f, &[]));
     assert_eq!(
         authorization_message(&out),
-        close_message(&program_id, &reg, &EXPIRY, &wallet).concat()
+        close_message(&program_id, &reg, &LIFETIME, &wallet).concat()
     );
 
     let later = SLOT + 9_000;
     let expiry = later.to_string();
-    let out = text(&close(&f, &["--authorization-expiry", &expiry]));
-    let message = authorization_message(&out);
-    assert_eq!(
-        message,
-        close_message(&program_id, &reg, &expiry_at(later), &wallet).concat()
-    );
-    assert!(
-        out.contains(&format!("--authorization-expiry {later}")),
-        "{out}"
-    );
+    let message = close_message(&program_id, &reg, &lifetime_at(later), &wallet).concat();
+    for flags in [
+        ["--authorization-expiry", &expiry],
+        ["--authorization-lifetime", "9000"],
+    ] {
+        let out = text(&close(&f, &flags));
+        assert_eq!(authorization_message(&out), message, "{flags:?}");
+        assert!(
+            out.contains(&format!("--authorization-expiry {later}")),
+            "{out}"
+        );
+    }
     let signature = f.holder_signs(&message, "auth.sig").display().to_string();
     let with_signature = ["--authorization-signature", &signature];
     let printed = text(&close(
@@ -290,7 +293,7 @@ fn a_seed_wallet_authorizes_with_a_derived_key() {
         // empty subtrees.
         assert_eq!(key_set[..7], [3, 1, 1, 1, 2, 1, 3]);
         assert_eq!(key_set.len(), 7 + 2 * 32);
-        let message = update_message(&program_id, &reg, &EXPIRY, &data.new_root).concat();
+        let message = update_message(&program_id, &reg, &LIFETIME, &data.new_root).concat();
         assert_authorizes(&data.authorization, key_set, &reg, &message);
     }
 
@@ -309,7 +312,8 @@ fn a_seed_wallet_authorizes_with_a_derived_key() {
     assert!(out.status.success(), "{}", text(&out));
     let sent = f.rpc.node.0.lock().unwrap();
     let (data, key_set) = instruction_data(&sent[1], 2).split_at(core::mem::size_of::<CloseData>());
-    let message = close_message(&program_id, &reg, &EXPIRY, &f.wallet.pubkey().to_bytes()).concat();
+    let message =
+        close_message(&program_id, &reg, &LIFETIME, &f.wallet.pubkey().to_bytes()).concat();
     assert_authorizes(
         &CloseData::from_bytes(data).unwrap().authorization,
         key_set,
@@ -319,13 +323,19 @@ fn a_seed_wallet_authorizes_with_a_derived_key() {
 }
 
 /// An `update` to the registered root sends nothing, so it needs no
-/// authorization, and writes the key file of the root.
+/// authorization, and writes the key file of the root, but not with
+/// `--sign-only`, which writes nothing.
 #[test]
 fn an_update_to_the_registered_root_sends_nothing() {
     let f = Fixture::new("unchanged");
     f.holder_files();
     let reg = registered_with(&f, f.new_root());
     let key_file = f.path("keys.json").display().to_string();
+    let out = update(&f, &["--key-file", &key_file, "--sign-only"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("root unchanged"), "{}", text(&out));
+    assert!(!f.path("keys.json").exists());
+
     let out = update(&f, &["--key-file", &key_file]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("root unchanged"), "{}", text(&out));

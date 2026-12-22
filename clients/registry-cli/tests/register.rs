@@ -95,6 +95,12 @@ fn signer_refuses_a_signature_of_another_key() {
     );
     assert!(!out.status.success());
     assert!(text(&out).contains("invalid signature"), "{}", text(&out));
+    // `Create` carries no authorization, so no expiry to repeat.
+    assert!(
+        !text(&out).contains("--authorization-expiry"),
+        "{}",
+        text(&out)
+    );
     // Without a signature at all, the hint is another one.
     let out = register(&f, &key_file, &["--blockhash", &blockhash]);
     assert!(text(&out).contains("missing signature"), "{}", text(&out));

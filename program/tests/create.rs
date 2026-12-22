@@ -32,8 +32,7 @@ fn create_update_close() {
         bump: env.bump,
         wallet: env.wallet.to_bytes(),
         root: env.root,
-        created_slot: FIRST_SLOT.to_le_bytes(),
-        sequence: [0; 8],
+        updated_slot: FIRST_SLOT.to_le_bytes(),
     };
     assert_eq!(Registry::from_bytes(&acct.data).unwrap(), &created);
 
@@ -46,10 +45,12 @@ fn create_update_close() {
         Registry::from_bytes(&updated.data).unwrap(),
         &Registry {
             root: next_root,
-            sequence: 1u64.to_le_bytes(),
+            updated_slot: env.slot().to_le_bytes(),
             ..created
         }
     );
+    // `Update` and `Close` refuse a registry updated in the current slot.
+    env.mollusk.warp_to_slot(env.slot().saturating_add(1));
     let dest = Address::new_unique();
     let close = env.close_ix(env.wallet, dest, &updated);
     assert_eq!(
@@ -319,8 +320,7 @@ fn close_and_create_again_in_one_transaction() {
             bump: env.bump,
             wallet: env.wallet.to_bytes(),
             root: h(9),
-            created_slot: (FIRST_SLOT + 1).to_le_bytes(),
-            sequence: [0; 8],
+            updated_slot: (FIRST_SLOT + 1).to_le_bytes(),
         }
     );
     assert_eq!(r.get_account(&env.wallet).unwrap().lamports, SOL);

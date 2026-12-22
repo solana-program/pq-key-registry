@@ -115,7 +115,8 @@ fn register(args: SendArgs) -> Result<(), String> {
             encode_base64(reg.root.as_ref())
         ));
     }
-    s.client.check_can_authorize(&s.wallet, &args.keys.keys)?;
+    s.client
+        .check_authorization_fits(&s.wallet, &args.keys.keys)?;
     let c = args
         .keys
         .checked_commitment(&s.wallet, s.seed.as_ref(), verbose::is_verbose())?;
@@ -137,7 +138,8 @@ fn update(
         .client
         .fetch(&s.wallet)?
         .ok_or("not registered; use `register`")?;
-    s.client.check_can_authorize(&s.wallet, &args.keys.keys)?;
+    s.client
+        .check_authorization_fits(&s.wallet, &args.keys.keys)?;
     let c = args
         .keys
         .checked_commitment(&s.wallet, s.seed.as_ref(), verbose::is_verbose())?;
@@ -149,10 +151,18 @@ fn update(
         // Nothing to authorize: an `Update` to the same root would only cost
         // its fee and publish the authorizing public key.
         println!("root unchanged: nothing sent");
+        if args.signer.sign_only() {
+            // As in `finish`: otherwise the run without `--sign-only` would
+            // fail, as it never overwrites what this one wrote.
+            return Ok(());
+        }
         return args.keys.write_outputs(&c, s.seed.as_ref());
     }
+    s.client
+        .wait_past_slot(u64::from_le_bytes(current.updated_slot))?;
     let expiry = authorization.expiry(&s, &current)?;
-    let message = update_message(&s.client.program_id(), &current, &expiry.encoded, &root).concat();
+    let message =
+        update_message(&s.client.program_id(), &current, &expiry.lifetime, &root).concat();
     let authorized = authorization.authorize(&s, &current, &expiry, &message)?;
     let sent = s.client.update(&s.auth(), root, authorized)?;
     finish(&args.keys, sent, "updated", &c, s.seed.as_ref())
@@ -171,12 +181,14 @@ fn run(cli: Cli) -> Result<(), String> {
         } => {
             let s = Session::open(&net, &wallet, &signer)?;
             let current = s.client.fetch(&s.wallet)?.ok_or("not registered")?;
+            s.client
+                .wait_past_slot(u64::from_le_bytes(current.updated_slot))?;
             let destination = destination.unwrap_or(s.wallet);
             let expiry = authorization.expiry(&s, &current)?;
             let message = close_message(
                 &s.client.program_id(),
                 &current,
-                &expiry.encoded,
+                &expiry.lifetime,
                 &destination.to_bytes(),
             )
             .concat();

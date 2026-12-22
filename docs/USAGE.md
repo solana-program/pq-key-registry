@@ -202,13 +202,21 @@ solana-pq-key-registry close "${WALLET_ARGS[@]}" "${NET[@]}" \
     --authorization-expiry <SLOT>
 ```
 
-The authorization is good for about a minute: it expires 150 slots after
-the current one. If signing takes longer, pass a later slot with
-`--authorization-expiry SLOT` (`solana slot` prints the current one). The
-authorization message names the slot, so every run of one command must be
-given the same one; the command prints it. Do not set it later than the
-signing needs: an authorization in a transaction that did not land can be
-used until then by whoever can sign as the wallet.
+The authorization is good for about 30 seconds: it expires 150 slots after
+the current one. If signing takes longer, give it more slots with
+`--authorization-lifetime SLOTS`. The authorization message names the slot
+it expires after, so every later run of one command must be given that
+slot with `--authorization-expiry SLOT`; the command prints it. Do not make
+it last longer than the signing needs: an authorization in a transaction
+that did not land can be used until then by whoever can sign as the wallet.
+
+**Check the new root before you register or update it: a mistake cannot be
+undone.** The program never sees the key set that a new root commits to,
+only the root. A root without an ML-DSA-44 key, or whose ML-DSA-44 key
+nobody can sign with, is registered all the same, and then can never be
+updated or closed. This tool builds only key sets with ML-DSA-44 and
+self-checks every key before `register` and `update`; check a root made by
+other tools the same way.
 
 `update` and `close` send v1 transactions, which hold 4,096 bytes, and with
 the default key set they take about 4,050. So the wallet pays their fees

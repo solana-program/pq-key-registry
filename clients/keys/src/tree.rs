@@ -101,12 +101,12 @@ impl Commitment {
 
     /// The authorization of `Update` or `Close` by the ML-DSA-44 key, whose
     /// signature of the instruction's message is `signature`, with the
-    /// [`Authorization::expiry`] `expiry` that the message names, and the
+    /// [`Authorization::lifetime`] `lifetime` that the message names, and the
     /// proof of the key's leaf. The signature is not checked here.
     pub fn authorization(
         &self,
         signature: &[u8],
-        expiry: [u8; 4],
+        lifetime: [u8; 4],
     ) -> Result<(Authorization, MerkleProof), Error> {
         let bad = |what: &str| Error::Backend(format!("{} key: {what}", SCHEME.name()));
         let key = self.authorizing_key();
@@ -118,7 +118,7 @@ impl Commitment {
             signature: signature
                 .try_into()
                 .map_err(|_| bad("wrong signature length"))?,
-            expiry,
+            lifetime,
         };
         Ok((authorization, self.tree.proof(key.leaf_index)))
     }
@@ -265,7 +265,7 @@ mod tests {
         assert_eq!(c.authorizing_key().scheme, SCHEME);
         let signature = [7; SCHEME.max_signature_len()];
         let (a, proof) = c.authorization(&signature, [9; 4]).unwrap();
-        assert_eq!(a.expiry, [9; 4]);
+        assert_eq!(a.lifetime, [9; 4]);
         assert_eq!(a.public_key[..], c.keys[0].public_key);
         assert_eq!(a.signature, signature);
         let registry = solana_pq_key_registry_interface::state::Registry {
@@ -273,8 +273,7 @@ mod tests {
             bump: 0,
             wallet: wallet.address(),
             root: c.root(),
-            created_slot: [0; 8],
-            sequence: [0; 8],
+            updated_slot: [0; 8],
         };
         assert_eq!(proof, c.tree.proof(0));
         // Three keys: the siblings of leaf 0 are leaf 1 and the node above

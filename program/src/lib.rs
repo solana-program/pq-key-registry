@@ -11,6 +11,7 @@
 //! registered root.
 
 use {
+    core::mem::MaybeUninit,
     pinocchio::{
         cpi::{Seed, Signer},
         error::ProgramError,
@@ -183,9 +184,21 @@ fn check_key(
 }
 
 /// The length of the longest authorization message: the tag's length byte,
-/// the tag, four 32-byte, two 8-byte and one 4-byte fields.
-const MESSAGE_MAX_LEN: usize = 1 + UPDATE_TAG.len() + 4 * 32 + 2 * 8 + 4;
+/// the tag, four 32-byte, one 8-byte and one 4-byte fields.
+const MESSAGE_MAX_LEN: usize = 1 + UPDATE_TAG.len() + 4 * 32 + 8 + 4;
 const _: () = assert!(CLOSE_TAG.len() <= UPDATE_TAG.len());
+
+/// Checks that `reg` was not created or last updated in the slot `slot`. So
+/// `Update` moves `updated_slot` forward and the registry never returns to a
+/// state it has been in, and a registry created again after `Close` has a
+/// later `updated_slot` than any state of the closed one: no signature for
+/// one state is good for another.
+fn check_not_updated_this_slot(reg: &Registry, slot: u64) -> ProgramResult {
+    if slot <= u64::from_le_bytes(reg.updated_slot) {
+        return Err(err(RegistryError::UpdatedThisSlot));
+    }
+    Ok(())
+}
 
 /// Checks that `authorization` has not expired for `reg` in the slot `slot`.
 fn check_expiry(reg: &Registry, authorization: &Authorization, slot: u64) -> ProgramResult {
@@ -199,21 +212,25 @@ fn check_expiry(reg: &Registry, authorization: &Authorization, slot: u64) -> Pro
 /// `ML-DSA.Verify(pk, M, sig, ctx = "")` with `M` the concatenation of the
 /// parts of `message`.
 fn check_signature(authorization: &Authorization, message: &Message) -> Result<(), ProgramError> {
-    let mut buffer = [0u8; MESSAGE_MAX_LEN];
+    // Uninitialized: zeroing it would cost compute units, and only the bytes
+    // written below are read.
+    let mut buffer = [MaybeUninit::<u8>::uninit(); MESSAGE_MAX_LEN];
     let mut rest = &mut buffer[..];
     for part in message {
         let (to, after) = rest
             .split_at_mut_checked(part.len())
             .ok_or(err(RegistryError::InvalidSignature))?;
-        to.copy_from_slice(part);
+        to.write_copy_of_slice(part);
         rest = after;
     }
     let len = MESSAGE_MAX_LEN.saturating_sub(rest.len());
+    // SAFETY: the loop wrote `buffer[..len]`.
+    let message = unsafe { core::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), len) };
     let key = VerifyingKey::<false>::ref_from_bytes(&authorization.public_key)
         .map_err(|_| err(RegistryError::InvalidSignature))?;
     let signature = Signature::ref_from_bytes(&authorization.signature)
         .map_err(|_| err(RegistryError::InvalidSignature))?;
-    key.verify(&buffer[..len], signature)
+    key.verify(message, signature)
         .map_err(|_| err(RegistryError::InvalidSignature))
 }
 
@@ -285,8 +302,7 @@ fn process_create(
     reg.bump = bump;
     reg.wallet = wallet.address().to_bytes();
     reg.root = *root;
-    reg.created_slot = Clock::get()?.slot.to_le_bytes();
-    reg.sequence = [0; 8];
+    reg.updated_slot = Clock::get()?.slot.to_le_bytes();
     Ok(())
 }
 
@@ -308,18 +324,23 @@ fn process_update(
     if *new_root == ZERO_ROOT {
         return Err(err(RegistryError::ZeroRoot));
     }
-    check_expiry(reg, authorization, Clock::get()?.slot)?;
+    let slot = Clock::get()?.slot;
+    check_not_updated_this_slot(reg, slot)?;
+    check_expiry(reg, authorization, slot)?;
     check_key(reg, authorization, key_set_and_proof)?;
     check_signature(
         authorization,
-        &update_message(program_id.as_array(), reg, &authorization.expiry, new_root),
+        &update_message(
+            program_id.as_array(),
+            reg,
+            &authorization.lifetime,
+            new_root,
+        ),
     )?;
-    // The next state differs from every earlier one, so the signature is
-    // good for this `Update` only.
-    reg.sequence = u64::from_le_bytes(reg.sequence)
-        .checked_add(1)
-        .ok_or(ProgramError::ArithmeticOverflow)?
-        .to_le_bytes();
+    // A later slot than any earlier state's, so the signature is good for
+    // this `Update` only. The expiry of the next authorization counts from
+    // this slot.
+    reg.updated_slot = slot.to_le_bytes();
     reg.root = *new_root;
     Ok(())
 }
@@ -335,16 +356,20 @@ fn process_close(
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     check_registry_account(program_id, wallet, registry)?;
+    // Before the signature, whose verification takes nearly all the compute
+    // units, so that a wrong destination fails cheaply.
+    if !destination.is_writable() {
+        return Err(ProgramError::InvalidArgument);
+    }
+    if destination.address() == registry.address() {
+        return Err(err(RegistryError::InvalidDestination));
+    }
     {
         let registry_address = *registry.address();
         let mut registry_data = registry.try_borrow_mut()?;
         let reg = load(&registry_address, &mut registry_data, program_id, wallet)?;
-        // A registry created again is then created in a later slot, so no
-        // signature for this one is good for it.
         let slot = Clock::get()?.slot;
-        if slot <= u64::from_le_bytes(reg.created_slot) {
-            return Err(err(RegistryError::CreatedThisSlot));
-        }
+        check_not_updated_this_slot(reg, slot)?;
         check_expiry(reg, authorization, slot)?;
         check_key(reg, authorization, key_set_and_proof)?;
         check_signature(
@@ -352,16 +377,10 @@ fn process_close(
             &close_message(
                 program_id.as_array(),
                 reg,
-                &authorization.expiry,
+                &authorization.lifetime,
                 destination.address().as_array(),
             ),
         )?;
-    }
-    if !destination.is_writable() {
-        return Err(ProgramError::InvalidArgument);
-    }
-    if destination.address() == registry.address() {
-        return Err(err(RegistryError::InvalidDestination));
     }
     let lamports = registry.lamports();
     let total = destination

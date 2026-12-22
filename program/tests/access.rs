@@ -95,6 +95,8 @@ fn instructions_must_be_top_level() {
         &registered,
     );
     assert_eq!(r, ProgramResult::Success);
+    // `Update` and `Close` refuse a registry updated in the current slot.
+    env.mollusk.warp_to_slot(env.slot().saturating_add(1));
     let r = env.close(&env.close_ix(env.wallet, dest, &updated), &updated, dest);
     assert_eq!(r, ProgramResult::Success);
 }
@@ -242,7 +244,7 @@ fn update_and_close_need_a_key_of_the_root() {
         &env.program_id,
         &env.wallet,
         h(8),
-        stranger.authorize(&update_message(&program_id, &reg, &EXPIRY, &h(8))),
+        stranger.authorize(&update_message(&program_id, &reg, &LIFETIME, &h(8))),
         &key_set(),
         &stranger.proof,
     );
@@ -254,7 +256,12 @@ fn update_and_close_need_a_key_of_the_root() {
         &env.program_id,
         &env.wallet,
         &dest,
-        stranger.authorize(&close_message(&program_id, &reg, &EXPIRY, &dest.to_bytes())),
+        stranger.authorize(&close_message(
+            &program_id,
+            &reg,
+            &LIFETIME,
+            &dest.to_bytes(),
+        )),
         &key_set(),
         &stranger.proof,
     );
@@ -324,7 +331,7 @@ fn update_and_close_need_a_signature_of_what_they_do() {
 
     // A later expiry than the signed one.
     assert_eq!(
-        update_and_close_with(&env, &acct, |a, _| a.expiry[1] ^= 1),
+        update_and_close_with(&env, &acct, |a, _| a.lifetime[1] ^= 1),
         [
             custom(RegistryError::InvalidSignature),
             custom(RegistryError::InvalidSignature)
@@ -356,7 +363,7 @@ fn update_and_close_need_a_signature_of_what_they_do() {
     assert_eq!(
         update_with(
             env.owner
-                .authorize(&update_message(&[9; 32], &reg, &EXPIRY, &h(8)))
+                .authorize(&update_message(&[9; 32], &reg, &LIFETIME, &h(8)))
         ),
         custom(RegistryError::InvalidSignature)
     );
@@ -400,19 +407,21 @@ fn an_authorization_cannot_be_replayed() {
     let update = env.update_ix(env.wallet, env.root, &first);
     let close = env.close_ix(env.wallet, env.wallet, &first);
 
-    // The root is unchanged, so only the sequence number tells the states
-    // apart.
+    // The root is unchanged, so only the slot tells the states apart.
     let (r, second) = env.update(&update, &first);
     assert_eq!(r, ProgramResult::Success);
     let (before, after) = (registry_of(&first), registry_of(&second));
-    assert_eq!(after.sequence, 1u64.to_le_bytes());
+    assert_eq!(after.updated_slot, env.slot().to_le_bytes());
+    assert_ne!(after.updated_slot, before.updated_slot);
     assert_eq!(
         Registry {
-            sequence: before.sequence,
+            updated_slot: before.updated_slot,
             ..after.clone()
         },
         before
     );
+    // `Update` and `Close` refuse a registry updated in the current slot.
+    env.mollusk.warp_to_slot(env.slot().saturating_add(1));
     assert_eq!(
         env.update(&update, &second).0,
         custom(RegistryError::InvalidSignature)
@@ -425,10 +434,10 @@ fn an_authorization_cannot_be_replayed() {
     // Closed and created again with the same root, in a later slot.
     let again = env.registered(env.root);
     let (before, after) = (registry_of(&first), registry_of(&again));
-    assert_ne!(after.created_slot, before.created_slot);
+    assert_ne!(after.updated_slot, before.updated_slot);
     assert_eq!(
         Registry {
-            created_slot: before.created_slot,
+            updated_slot: before.updated_slot,
             ..after.clone()
         },
         before
@@ -462,22 +471,76 @@ fn an_authorization_expires_after_its_slot() {
     );
 }
 
-/// Otherwise a registry could be closed and created again in the slot it was
-/// created in, back in a state it has been in.
+/// `Update` moves the slot that expiries count from, so the registry can be
+/// authorized for as long as it is updated, not only for 2^32 − 1 slots after
+/// `Create`.
 #[test]
-fn close_refuses_a_registry_created_in_this_slot() {
-    let env = setup();
+fn an_expiry_counts_from_the_last_update() {
+    let mut env = setup();
+    let acct = env.registered(env.root);
+    let updated_in = FIRST_SLOT + 100;
+    env.mollusk.warp_to_slot(updated_in);
+    let update = env.update_ix(env.wallet, env.root, &acct);
+    let (r, updated) = env.update(&update, &acct);
+    assert_eq!(r, ProgramResult::Success);
+    assert_eq!(registry_of(&updated).updated_slot, updated_in.to_le_bytes());
+
+    let expiry_slot = updated_in + (EXPIRY_SLOT - FIRST_SLOT);
+    let ok = [ProgramResult::Success, ProgramResult::Success];
+    env.mollusk.warp_to_slot(expiry_slot);
+    assert_eq!(update_and_close_with(&env, &updated, |_, _| ()), ok);
+    env.mollusk.warp_to_slot(expiry_slot + 1);
+    assert_eq!(
+        update_and_close_with(&env, &updated, |_, _| ()),
+        [
+            custom(RegistryError::AuthorizationExpired),
+            custom(RegistryError::AuthorizationExpired)
+        ]
+    );
+}
+
+/// Otherwise a registry could be updated back to a root it had in the slot,
+/// or closed and created again in it, back in a state it has been in.
+#[test]
+fn update_and_close_refuse_a_registry_created_in_this_slot() {
+    let mut env = setup();
     let (r, acct) = env.create(env.funded(), env.root);
     assert_eq!(r, ProgramResult::Success);
-    assert_eq!(registry_of(&acct).created_slot, FIRST_SLOT.to_le_bytes());
-    let close = env.close_ix(env.wallet, env.wallet, &acct);
+    assert_eq!(registry_of(&acct).updated_slot, FIRST_SLOT.to_le_bytes());
     assert_eq!(
-        env.close(&close, &acct, env.wallet),
-        custom(RegistryError::CreatedThisSlot)
+        update_and_close_with(&env, &acct, |_, _| ()),
+        [
+            custom(RegistryError::UpdatedThisSlot),
+            custom(RegistryError::UpdatedThisSlot)
+        ]
     );
-    // `Update` has no such limit.
-    let update = env.update_ix(env.wallet, h(8), &acct);
-    assert_eq!(env.update(&update, &acct).0, ProgramResult::Success);
+    env.mollusk.warp_to_slot(env.slot() + 1);
+    assert_eq!(
+        update_and_close_with(&env, &acct, |_, _| ()),
+        [ProgramResult::Success, ProgramResult::Success]
+    );
+}
+
+/// Nor in the slot it was updated in.
+#[test]
+fn update_and_close_refuse_a_registry_updated_in_this_slot() {
+    let mut env = setup();
+    let acct = env.registered(env.root);
+    let update = env.update_ix(env.wallet, env.root, &acct);
+    let (r, updated) = env.update(&update, &acct);
+    assert_eq!(r, ProgramResult::Success);
+    assert_eq!(
+        update_and_close_with(&env, &updated, |_, _| ()),
+        [
+            custom(RegistryError::UpdatedThisSlot),
+            custom(RegistryError::UpdatedThisSlot)
+        ]
+    );
+    env.mollusk.warp_to_slot(env.slot() + 1);
+    assert_eq!(
+        update_and_close_with(&env, &updated, |_, _| ()),
+        [ProgramResult::Success, ProgramResult::Success]
+    );
 }
 
 #[test]

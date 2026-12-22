@@ -37,7 +37,7 @@ fn advances(tx: &VersionedTransaction, nonce: &Address, authority: &Address) -> 
 /// `--authorization-signature` of `update` to the new key, signed
 /// once by the key's holder, so every run builds the same transaction.
 fn update_authorization(f: &Fixture, reg: &Registry) -> String {
-    let message = update_message(&f.program_id.to_bytes(), reg, &EXPIRY, &f.new_root()).concat();
+    let message = update_message(&f.program_id.to_bytes(), reg, &LIFETIME, &f.new_root()).concat();
     let file = f.holder_signs(&message, "update.sig");
     file.display().to_string()
 }
@@ -45,7 +45,7 @@ fn update_authorization(f: &Fixture, reg: &Registry) -> String {
 /// `--authorization-signature` of `close` to the wallet, signed once by the
 /// key's holder.
 fn close_authorization(f: &Fixture, reg: &Registry) -> String {
-    let message = close_message(&f.program_id.to_bytes(), reg, &EXPIRY, &reg.wallet).concat();
+    let message = close_message(&f.program_id.to_bytes(), reg, &LIFETIME, &reg.wallet).concat();
     let file = f.holder_signs(&message, "close.sig");
     file.display().to_string()
 }
@@ -317,6 +317,8 @@ fn an_advanced_nonce_without_blockhash_is_named_in_the_error() {
     let printed = text(&out);
     assert!(!out.status.success(), "{printed}");
     assert!(printed.contains("invalid signature"), "{printed}");
+    // The authorization's expiry is in the message too.
+    assert!(printed.contains("`--authorization-expiry`"), "{printed}");
     assert!(
         printed.contains(&format!("nonce account {nonce} was advanced since")),
         "{printed}"

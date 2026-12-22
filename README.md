@@ -38,8 +38,8 @@ root, and the on-chain registry.
    authorized by its ed25519 signature. It can replace the root or close
    the account at any time, with a signature by the ML-DSA-44 key of the
    registered root on top, which the program verifies. The account costs a
-   refundable deposit, the rent-exempt minimum for 82 bytes (540,750
-   lamports, about 0.00054 SOL, on 2026-12-11).
+   refundable deposit, the rent-exempt minimum for 74 bytes (520,150
+   lamports, about 0.00052 SOL, on 2026-12-11).
 3. **Q-day (not this repository).** The cluster halts and restores registry
    state from a snapshot. A forged ed25519 signature alone cannot replace or
    delete a root, so a wallet that registered before the attack keeps its

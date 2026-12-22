@@ -2,7 +2,7 @@
 //! the registry instructions.
 
 use {
-    crate::authorize::Authorized,
+    crate::{authorize::Authorized, verbose::veprintln},
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
     clap::Args,
     solana_address::Address,
@@ -29,7 +29,11 @@ use {
     solana_system_interface::{instruction::advance_nonce_account, program as system_program},
     solana_transaction::versioned::VersionedTransaction,
     solana_transaction_error::TransactionError,
-    std::path::PathBuf,
+    std::{
+        path::PathBuf,
+        thread::sleep,
+        time::{Duration, Instant},
+    },
     wincode::ZeroCopy,
 };
 
@@ -103,6 +107,11 @@ fn parse_signer_signature(s: &str) -> Result<(Address, Signature), String> {
 }
 
 impl SignerArgs {
+    /// Whether `--sign-only` was given: nothing is sent or written.
+    pub fn sign_only(&self) -> bool {
+        self.offline.sign_only
+    }
+
     /// The fee payer: `--fee-payer`, else `None` (the wallet pays).
     pub fn fee_payer(&self) -> Result<Option<Keypair>, String> {
         self.fee_payer.as_deref().map(read_keypair).transpose()
@@ -245,6 +254,12 @@ const AUTHORIZED_COMPUTE_UNIT_LIMIT: u32 = 1_400_000;
 /// A v1 transaction that names no limit may load nothing.
 const LOADED_ACCOUNTS_DATA_SIZE_LIMIT: u32 = 64 * 1024 * 1024;
 
+/// How long `update` and `close` wait for the cluster to leave the slot the
+/// registry was created or last updated in, and how often they ask for the
+/// slot meanwhile.
+const SLOT_WAIT: Duration = Duration::from_secs(30);
+const SLOT_POLL: Duration = Duration::from_millis(200);
+
 /// An RPC connection to the registry program.
 pub struct Client {
     rpc: RpcClient,
@@ -346,17 +361,9 @@ impl Client {
         parse_nonce_account(address, &account.data)
     }
 
-    /// Builds the v1 transaction of `ixs`, with `compute_unit_limit`, and
-    /// signs it with the keypairs `auth` holds and the `--signer` signatures,
-    /// which must be valid. With `--sign-only` it returns the message and the
-    /// signatures instead of sending; otherwise every signature must be
-    /// there. With `--nonce` the transaction advances the nonce account first
-    /// and its blockhash is the durable nonce. `authorization_expiry` is the
-    /// slot the authorization of an `Update` or a `Close` expires after.
-    ///
-    /// A v1 transaction (SIMD-0385) holds 4,096 bytes, which `Update` and
-    /// `Close` need: a legacy one holds 1,232. It carries its compute budget
-    /// in the message, not in Compute Budget instructions.
+    /// Builds, signs and sends the v1 transaction of `ixs`, or with
+    /// `--sign-only` returns its message and signatures. `Update` and `Close`
+    /// need v1 (SIMD-0385): they do not fit a legacy transaction.
     fn send(
         &self,
         ixs: &[Instruction],
@@ -400,26 +407,12 @@ impl Client {
                 )
             }
         };
-        let mut seen = Vec::new();
-        held.retain(|k| {
-            let key = k.pubkey();
-            let new = !seen.contains(&key);
-            seen.push(key);
-            new
-        });
         let mut tx = transaction(&payer, &ixs, blockhash, compute_unit_limit)?;
+        tx.try_partial_sign(&held, blockhash)
+            .map_err(|e| format!("signing: {e}"))?;
         let data = tx.message.serialize();
         let required = tx.signatures.len();
         let signer_keys = &tx.message.static_account_keys()[..required];
-        for keypair in held {
-            let at = signer_keys
-                .iter()
-                .position(|k| *k == keypair.pubkey())
-                .ok_or_else(|| {
-                    format!("{} is not a signer of this transaction", keypair.pubkey())
-                })?;
-            tx.signatures[at] = keypair.sign_message(&data);
-        }
         for (key, sig) in &auth.offline.signers {
             let at = signer_keys
                 .iter()
@@ -461,10 +454,16 @@ impl Client {
                         ),
                         _ => String::new(),
                     };
+                    // The authorization is in the message, so its expiry
+                    // must be the one the `--sign-only` run printed.
+                    let printed = match authorization_expiry {
+                        Some(_) => "`--blockhash` and `--authorization-expiry`",
+                        None => "`--blockhash`",
+                    };
                     format!(
                         "invalid signature of {key}: it must sign the message of the \
                          `--sign-only` run, so repeat that command with the same flags and \
-                         with its `--blockhash`. (The registry must also be unchanged \
+                         with its {printed}. (The registry must also be unchanged \
                          since.){advanced}"
                     )
                 });
@@ -554,16 +553,18 @@ impl Client {
         self.send_authorized(ix, auth, authorized.expiry_slot)
     }
 
-    /// Fails if a root of `key_set` could not authorize an `Update` or a
-    /// `Close` of `wallet`'s registry, and so could never be replaced or
-    /// closed: if even the smallest transaction of the `Update`, which the
-    /// wallet alone signs and pays for, would not fit. A `Close` to the
-    /// wallet is smaller.
-    pub fn check_can_authorize(&self, wallet: &Address, key_set: &KeySet) -> Result<(), String> {
+    /// Fails if the smallest `Update` authorized by a root of `key_set` would
+    /// not fit in a transaction: such a root could never be replaced or
+    /// closed.
+    pub fn check_authorization_fits(
+        &self,
+        wallet: &Address,
+        key_set: &KeySet,
+    ) -> Result<(), String> {
         let authorization = Authorization {
             public_key: [0; PUBLIC_KEY_LEN],
             signature: [0; SIGNATURE_LEN],
-            expiry: [0; 4],
+            lifetime: [0; 4],
         };
         let ix = instruction::update(
             &self.program_id,
@@ -600,15 +601,71 @@ impl Client {
         self.rpc.get_slot().map_err(describe)
     }
 
+    /// Waits until the cluster is past `slot`, the slot the registry was
+    /// created or last updated in: `Update` and `Close` refuse a registry in
+    /// that slot.
+    /// The slot is the confirmed one, so a transaction sent after lands in a
+    /// later slot.
+    pub fn wait_past_slot(&self, slot: u64) -> Result<(), String> {
+        wait_past_slot(slot, || self.slot(), SLOT_WAIT, SLOT_POLL)
+    }
+
     /// The program ID, as the authorization messages name it.
     pub fn program_id(&self) -> [u8; 32] {
         self.program_id.to_bytes()
     }
 }
 
+/// Asks `current` for the slot every `poll` until it is past `slot`, for at
+/// most `timeout`.
+fn wait_past_slot(
+    slot: u64,
+    mut current: impl FnMut() -> Result<u64, String>,
+    timeout: Duration,
+    poll: Duration,
+) -> Result<(), String> {
+    let start = Instant::now();
+    loop {
+        let now = current()?;
+        if now > slot {
+            return Ok(());
+        }
+        if start.elapsed() >= timeout {
+            return Err(format!(
+                "the registry was created or updated in slot {slot}, and the cluster is still \
+                 at slot {now}: `Update` and `Close` must run in a later slot, so try again"
+            ));
+        }
+        veprintln!("waiting for the slot after {slot} (current slot {now})");
+        sleep(poll);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_and_close_wait_for_a_later_slot() {
+        let mut slots = [5, 5, 6].into_iter();
+        let mut asked = 0;
+        let current = || {
+            asked += 1;
+            Ok(slots.next().unwrap())
+        };
+        assert_eq!(
+            wait_past_slot(5, current, SLOT_WAIT, Duration::ZERO),
+            Ok(())
+        );
+        assert_eq!(asked, 3);
+
+        let err = wait_past_slot(5, || Ok(5), Duration::ZERO, Duration::ZERO).unwrap_err();
+        assert!(err.contains("still at slot 5"), "{err}");
+        assert_eq!(
+            wait_past_slot(5, || Err("down".into()), SLOT_WAIT, Duration::ZERO),
+            Err("down".into())
+        );
+    }
 
     /// A nonce account is read only in the current, initialized layout.
     #[test]
@@ -693,12 +750,12 @@ mod tests {
         let fits = |schemes: usize| {
             let key_set = KeySet::new(SchemeId::ALL[..schemes].iter().copied()).unwrap();
             client
-                .check_can_authorize(&Address::new_unique(), &key_set)
+                .check_authorization_fits(&Address::new_unique(), &key_set)
                 .map_err(|e| assert!(e.contains("over the 4096"), "{e}"))
                 .is_ok()
         };
         assert!(client
-            .check_can_authorize(&Address::new_unique(), &KeySet::default())
+            .check_authorization_fits(&Address::new_unique(), &KeySet::default())
             .is_ok());
         // 7 keys: three siblings of leaf 0, and not a byte to spare.
         assert!(fits(1));

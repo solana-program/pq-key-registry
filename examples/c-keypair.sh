@@ -6,7 +6,13 @@
 #   examples/c-keypair.sh
 #
 # Everything derives from the wallet, so the wallet backup is the only
-# backup. `register` self-checks the keys, creates the registry PDA
+# backup. It walks the registry account through its lifecycle:
+#
+#   (no account) ──register──▶ Registered(root v1) ──update──▶ Registered(root v2)
+#        ▲                                                            │
+#        └──────────────────────────close─────────────────────────────┘
+#
+# `register` self-checks the keys, creates the registry PDA
 # [b"registry", wallet] and stores the root, taking a refundable deposit.
 # `status` reads the PDA, so anyone can check it with the key file, which
 # holds public keys only.

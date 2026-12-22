@@ -9,22 +9,24 @@
 //! signature of:
 //!
 //! ```text
-//! update  = tag(UPDATE_TAG) || program_id || wallet || created_slot:u64le || sequence:u64le || expiry:u32le || root || new_root
-//! close   = tag(CLOSE_TAG)  || program_id || wallet || created_slot:u64le || sequence:u64le || expiry:u32le || root || destination
+//! update  = tag(UPDATE_TAG) || program_id || wallet || updated_slot:u64le || lifetime:u32le || root || new_root
+//! close   = tag(CLOSE_TAG)  || program_id || wallet || updated_slot:u64le || lifetime:u32le || root || destination
 //! ```
 //!
 //! signed as in FIPS 204 `ML-DSA.Sign` with an empty context. `tag(t)` is
-//! `len(t):u8 || t` ([`crate::tag_len`]). `created_slot`, `sequence` and
-//! `root` are the registry's when the instruction runs. The message names
-//! everything the instruction does, so a signature cannot be used for another
-//! root, destination, wallet or program. `Update` increments `sequence`, and
-//! `Close` refuses a registry created in the current slot, so a registry
-//! created again has a later `created_slot`: a signature is good once. It is
-//! good through the slot `created_slot + expiry` only, so one that was
-//! published in a transaction that did not land cannot be used long after,
-//! when the registry is still in the same state. `expiry` counts from
-//! `created_slot` to take four bytes, not a slot's eight: the transaction has
-//! few to spare.
+//! `len(t):u8 || t` ([`crate::tag_len`]). `updated_slot` and `root` are the
+//! registry's when the instruction runs. The message names everything the
+//! instruction does, so a signature cannot be used for another root,
+//! destination, wallet or program. `Update` and `Close` refuse a registry
+//! created or updated in the current slot, so `Update` moves `updated_slot`
+//! forward, and a registry created again has a later `updated_slot` than any
+//! state of the closed one: a signature is good once. It is good through the slot
+//! `updated_slot + lifetime` only, so one that was published in a transaction
+//! that did not land cannot be used long after, when the registry is still in
+//! the same state. `lifetime` counts from `updated_slot` to take four bytes, not
+//! a slot's eight: the transaction has few to spare. `Update` sets
+//! `updated_slot` to the current slot, so an authorization can expire up to
+//! `u32::MAX` slots after the last `Update`, not only after `Create`.
 
 #[cfg(feature = "wincode")]
 use wincode::{SchemaRead, SchemaWrite};
@@ -64,16 +66,16 @@ pub struct Authorization {
     pub public_key: [u8; PUBLIC_KEY_LEN],
     /// The key's signature of [`update_message`] or [`close_message`].
     pub signature: [u8; SIGNATURE_LEN],
-    /// The last slot the instruction may run in, as slots after the
-    /// registry's `created_slot`, little-endian: see [`expiry`].
-    pub expiry: [u8; 4],
+    /// How many slots after the registry's `updated_slot` the authorization
+    /// is good for, little-endian: see [`lifetime`].
+    pub lifetime: [u8; 4],
 }
 
 impl Authorization {
     /// The last slot the authorization can be used in, for `registry`.
     pub fn expiry_slot(&self, registry: &Registry) -> u64 {
-        u64::from_le_bytes(registry.created_slot)
-            .saturating_add(u64::from(u32::from_le_bytes(self.expiry)))
+        u64::from_le_bytes(registry.updated_slot)
+            .saturating_add(u64::from(u32::from_le_bytes(self.lifetime)))
     }
 
     /// Whether the authorization can no longer be used for `registry` in
@@ -105,23 +107,23 @@ impl Authorization {
     }
 }
 
-/// The [`Authorization::expiry`] of an authorization for `registry` that
+/// The [`Authorization::lifetime`] of an authorization for `registry` that
 /// expires after `expiry_slot`: `None` if that is before the registry was
-/// created, or more than `u32::MAX` slots after.
-pub fn expiry(registry: &Registry, expiry_slot: u64) -> Option<[u8; 4]> {
-    let after = expiry_slot.checked_sub(u64::from_le_bytes(registry.created_slot))?;
+/// created or last updated, or more than `u32::MAX` slots after.
+pub fn lifetime(registry: &Registry, expiry_slot: u64) -> Option<[u8; 4]> {
+    let after = expiry_slot.checked_sub(u64::from_le_bytes(registry.updated_slot))?;
     Some(u32::try_from(after).ok()?.to_le_bytes())
 }
 
 /// The parts of a message, to be concatenated.
-pub type Message<'a> = [&'a [u8]; 9];
+pub type Message<'a> = [&'a [u8]; 8];
 
 fn message<'a>(
     tag: &'static [u8],
     tag_len: &'static [u8; 1],
     program_id: &'a [u8; 32],
     registry: &'a Registry,
-    expiry: &'a [u8; 4],
+    lifetime: &'a [u8; 4],
     argument: &'a [u8; 32],
 ) -> Message<'a> {
     [
@@ -129,20 +131,19 @@ fn message<'a>(
         tag,
         program_id,
         &registry.wallet,
-        &registry.created_slot,
-        &registry.sequence,
-        expiry,
+        &registry.updated_slot,
+        lifetime,
         registry.root.as_ref(),
         argument,
     ]
 }
 
 /// The message that authorizes an `Update` of `registry` to `new_root`, with
-/// the [`Authorization::expiry`] `expiry`.
+/// the [`Authorization::lifetime`] `lifetime`.
 pub fn update_message<'a>(
     program_id: &'a [u8; 32],
     registry: &'a Registry,
-    expiry: &'a [u8; 4],
+    lifetime: &'a [u8; 4],
     new_root: &'a Hash,
 ) -> Message<'a> {
     const TAG_LEN: &[u8; 1] = &tag_len(UPDATE_TAG);
@@ -151,17 +152,17 @@ pub fn update_message<'a>(
         TAG_LEN,
         program_id,
         registry,
-        expiry,
+        lifetime,
         new_root.as_bytes(),
     )
 }
 
 /// The message that authorizes a `Close` of `registry` that sends its
-/// lamports to `destination`, with the [`Authorization::expiry`] `expiry`.
+/// lamports to `destination`, with the [`Authorization::lifetime`] `lifetime`.
 pub fn close_message<'a>(
     program_id: &'a [u8; 32],
     registry: &'a Registry,
-    expiry: &'a [u8; 4],
+    lifetime: &'a [u8; 4],
     destination: &'a [u8; 32],
 ) -> Message<'a> {
     const TAG_LEN: &[u8; 1] = &tag_len(CLOSE_TAG);
@@ -170,7 +171,7 @@ pub fn close_message<'a>(
         TAG_LEN,
         program_id,
         registry,
-        expiry,
+        lifetime,
         destination,
     )
 }
@@ -185,8 +186,7 @@ mod tests {
             bump: 255,
             wallet: [2; 32],
             root: Hash::new_from_array([3; 32]),
-            created_slot: 4u64.to_le_bytes(),
-            sequence: 5u64.to_le_bytes(),
+            updated_slot: 4u64.to_le_bytes(),
         }
     }
 
@@ -194,20 +194,20 @@ mod tests {
     fn messages_are_fixed_and_distinct() {
         let reg = registry();
         let argument = Hash::new_from_array([6; 32]);
-        let expiry = 7u32.to_le_bytes();
-        let update = update_message(&[1; 32], &reg, &expiry, &argument).concat();
+        let lifetime = 7u32.to_le_bytes();
+        let update = update_message(&[1; 32], &reg, &lifetime, &argument).concat();
         let mut expected = alloc::vec![32];
         expected.extend_from_slice(b"solana-pq-key-registry/v1/update");
         expected.extend_from_slice(&[1; 32]);
         expected.extend_from_slice(&[2; 32]);
-        expected.extend_from_slice(&[4, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0]);
+        expected.extend_from_slice(&[4, 0, 0, 0, 0, 0, 0, 0]);
         expected.extend_from_slice(&[7, 0, 0, 0]);
         expected.extend_from_slice(&[3; 32]);
         expected.extend_from_slice(&[6; 32]);
         assert_eq!(update, expected);
 
         // The same argument as a destination is another message.
-        let close = close_message(&[1; 32], &reg, &expiry, argument.as_bytes()).concat();
+        let close = close_message(&[1; 32], &reg, &lifetime, argument.as_bytes()).concat();
         assert_eq!(close[0], 31);
         assert_eq!(&close[1..32], b"solana-pq-key-registry/v1/close");
         assert_eq!(close[32..], update[33..]);
@@ -223,23 +223,23 @@ mod tests {
     fn an_authorization_is_good_through_its_expiry_slot() {
         // Created in slot 4.
         let mut reg = registry();
-        let authorization = |expiry| Authorization {
+        let authorization = |lifetime| Authorization {
             public_key: [0; PUBLIC_KEY_LEN],
             signature: [0; SIGNATURE_LEN],
-            expiry,
+            lifetime,
         };
-        let a = authorization(expiry(&reg, 7).unwrap());
-        assert_eq!(a.expiry, 3u32.to_le_bytes());
+        let a = authorization(lifetime(&reg, 7).unwrap());
+        assert_eq!(a.lifetime, 3u32.to_le_bytes());
         assert_eq!(a.expiry_slot(&reg), 7);
         assert!(!a.is_expired(&reg, 7));
         assert!(a.is_expired(&reg, 8));
 
         // Before the registry was created, or too long after.
-        assert_eq!(expiry(&reg, 3), None);
+        assert_eq!(lifetime(&reg, 3), None);
         let last = 4 + u64::from(u32::MAX);
-        assert_eq!(expiry(&reg, last), Some([0xff; 4]));
-        assert_eq!(expiry(&reg, last + 1), None);
-        reg.created_slot = u64::MAX.to_le_bytes();
+        assert_eq!(lifetime(&reg, last), Some([0xff; 4]));
+        assert_eq!(lifetime(&reg, last + 1), None);
+        reg.updated_slot = u64::MAX.to_le_bytes();
         assert_eq!(authorization([1, 0, 0, 0]).expiry_slot(&reg), u64::MAX);
     }
 }

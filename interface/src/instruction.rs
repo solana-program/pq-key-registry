@@ -230,7 +230,7 @@ mod tests {
         Authorization {
             public_key: [4; PUBLIC_KEY_LEN],
             signature: [6; SIGNATURE_LEN],
-            expiry: [5; 4],
+            lifetime: [5; 4],
         }
     }
 
@@ -264,7 +264,7 @@ mod tests {
             core::mem::size_of::<UpdateData>() as u64
         );
         let data = wincode::serialize(&update).unwrap();
-        // new_root, public_key, signature, expiry.
+        // new_root, public_key, signature, lifetime.
         assert_eq!((data[0], data[32], data[1344], data[3764]), (8, 4, 6, 5));
         assert_eq!(data.len(), 3768);
         assert_eq!(&update, UpdateData::from_bytes(&data).unwrap());

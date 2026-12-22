@@ -197,7 +197,9 @@ mod tests {
         assert!(!verify(&wallet, &set, SchemeId::FnDsaR3_512, &other_pk));
         assert!(!verify(&wallet, &set, SchemeId::MlDsa44, &pk));
         assert!(!verify(&wallet, &set, SchemeId::FnDsaR3_1024, &pk));
-        let other = [2, 1, 1, 2, 2];
+        // FN-DSA-R3-512 stays at leaf 1, so only the root's commitment to
+        // the key set rejects this.
+        let other = [3, 1, 1, 1, 2, 1, 3];
         let other = EncodedKeySet::parse(&other).unwrap();
         assert!(!verify(&wallet, &other, SchemeId::FnDsaR3_512, &pk));
     }
