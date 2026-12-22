@@ -332,10 +332,10 @@ Signing:
           Build and sign the transaction with the keypairs held here, print the blockhash, the message and the signatures, and do not send it. Nothing else is written
 
       --blockhash <BLOCKHASH>
-          Blockhash of the transaction. Default: the latest one, or with `--nonce` the nonce account's durable nonce. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
+          Blockhash of the transaction. Default: the latest one. Required with `--nonce`: the durable nonce the account holds (`solana nonce ADDRESS`). In the second run pass the one `--sign-only` printed, so that the same transaction is rebuilt
 
       --nonce <ADDRESS>
-          Durable nonce account to use instead of a recent blockhash, as with the Solana CLI: the transaction advances it in its first instruction and stays valid until the account is advanced, not for about 150 slots. Create one with `solana create-nonce-account`
+          Durable nonce account to use instead of a recent blockhash, as with the Solana CLI: the transaction advances it in its first instruction and stays valid until the account is advanced, not for about 150 slots. Create one with `solana create-nonce-account`. Requires `--blockhash`
 
       --nonce-authority <KEYPAIR|ADDRESS>
           Authority of the `--nonce` account: a keypair file, or its address if it signs elsewhere (then pass its `--signer`). Default: the fee payer
@@ -417,10 +417,10 @@ Signing:
           Build and sign the transaction with the keypairs held here, print the blockhash, the message and the signatures, and do not send it. Nothing else is written
 
       --blockhash <BLOCKHASH>
-          Blockhash of the transaction. Default: the latest one, or with `--nonce` the nonce account's durable nonce. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
+          Blockhash of the transaction. Default: the latest one. Required with `--nonce`: the durable nonce the account holds (`solana nonce ADDRESS`). In the second run pass the one `--sign-only` printed, so that the same transaction is rebuilt
 
       --nonce <ADDRESS>
-          Durable nonce account to use instead of a recent blockhash, as with the Solana CLI: the transaction advances it in its first instruction and stays valid until the account is advanced, not for about 150 slots. Create one with `solana create-nonce-account`
+          Durable nonce account to use instead of a recent blockhash, as with the Solana CLI: the transaction advances it in its first instruction and stays valid until the account is advanced, not for about 150 slots. Create one with `solana create-nonce-account`. Requires `--blockhash`
 
       --nonce-authority <KEYPAIR|ADDRESS>
           Authority of the `--nonce` account: a keypair file, or its address if it signs elsewhere (then pass its `--signer`). Default: the fee payer
@@ -478,9 +478,9 @@ Signing:
       --sign-only
           Build and sign the transaction with the keypairs held here, print the blockhash, the message and the signatures, and do not send it. Nothing else is written
       --blockhash <BLOCKHASH>
-          Blockhash of the transaction. Default: the latest one, or with `--nonce` the nonce account's durable nonce. Pass the one `--sign-only` printed, so that the same transaction is rebuilt
+          Blockhash of the transaction. Default: the latest one. Required with `--nonce`: the durable nonce the account holds (`solana nonce ADDRESS`). In the second run pass the one `--sign-only` printed, so that the same transaction is rebuilt
       --nonce <ADDRESS>
-          Durable nonce account to use instead of a recent blockhash, as with the Solana CLI: the transaction advances it in its first instruction and stays valid until the account is advanced, not for about 150 slots. Create one with `solana create-nonce-account`
+          Durable nonce account to use instead of a recent blockhash, as with the Solana CLI: the transaction advances it in its first instruction and stays valid until the account is advanced, not for about 150 slots. Create one with `solana create-nonce-account`. Requires `--blockhash`
       --nonce-authority <KEYPAIR|ADDRESS>
           Authority of the `--nonce` account: a keypair file, or its address if it signs elsewhere (then pass its `--signer`). Default: the fee payer
       --signer <ADDRESS=SIGNATURE>

@@ -280,8 +280,8 @@ mod tests {
         ]));
     }
 
-    /// `--sign-only` and `--signer` exclude each other, and
-    /// `--nonce-authority` needs `--nonce`.
+    /// `--sign-only` and `--signer` exclude each other, `--nonce` needs
+    /// `--blockhash`, and `--nonce-authority` needs `--nonce`.
     #[test]
     fn sign_only_excludes_signer() {
         let a = "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk";
@@ -293,7 +293,15 @@ mod tests {
         assert!(ok(&["--sign-only"]));
         assert!(ok(&["--signer", &signer]));
         assert!(!ok(&["--sign-only", "--signer", &signer]));
-        assert!(ok(&["--nonce", a, "--nonce-authority", a]));
+        assert!(ok(&[
+            "--nonce",
+            a,
+            "--blockhash",
+            a,
+            "--nonce-authority",
+            a
+        ]));
+        assert!(!ok(&["--nonce", a]));
         assert!(!ok(&["--nonce-authority", a]));
     }
 }
