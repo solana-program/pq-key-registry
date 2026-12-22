@@ -329,11 +329,11 @@ account holds, and it stays valid until the account is advanced.
 ```sh
 # Once: a nonce account, with the fee payer (here payer.json) as its authority.
 solana-keygen new -o nonce.json
-solana create-nonce-account nonce.json 0.01 --keypair payer.json
+solana create-nonce-account nonce.json 0.01 --keypair payer.json -u devnet
 NONCE_ACCOUNT="$(solana-keygen pubkey nonce.json)"
 
 # First run: as above, with --nonce and the durable nonce the account holds.
-NONCE_HASH="$(solana nonce "$NONCE_ACCOUNT")"
+NONCE_HASH="$(solana nonce "$NONCE_ACCOUNT" -u devnet)"
 solana-pq-key-registry register "${WALLET_ARGS[@]}" "${NET[@]}" --fee-payer payer.json \
     --nonce "$NONCE_ACCOUNT" --blockhash "$NONCE_HASH" --sign-only
 # The wallet signs the printed message whenever it can; then:
