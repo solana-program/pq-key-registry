@@ -1,181 +1,158 @@
-//! Shared by the offline signing tests: a mock JSON-RPC node, a fixture with a
-//! wallet whose seed the tool cannot read, and the commands under test.
+//! Shared by the CLI tests: a local `solana-test-validator` with the registry
+//! program, a fixture with a wallet whose seed the tool cannot read, its nonce
+//! accounts, and the commands under test.
+//!
+//! The validator loads `solana_pq_key_registry_program.so` from `SBF_OUT_DIR`
+//! (`target/deploy`, set in `.cargo/config.toml`). Build it first: `make
+//! build-sbf-program`. `solana-test-validator` must be on `PATH`.
 
 #![allow(dead_code)]
 
 use {
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
-    serde_json::{json, Value},
     solana_address::Address,
+    solana_commitment_config::CommitmentConfig,
+    solana_hash::Hash,
+    solana_instruction::Instruction,
     solana_keypair::{write_keypair_file, Keypair},
+    solana_nonce::{state::State, versions::Versions},
     solana_pq_key_registry_interface::{
-        authorization::SCHEME,
-        state::{Registry, ACCOUNT_LEN},
+        authorization::SCHEME, find_registry_address, state::Registry,
     },
     solana_pq_key_registry_keys::{
         backend::{KeyPair, RustCryptoBackend, SignatureBackend},
-        keyfile::KeyFile,
         keyset::KeySet,
         tree::{checked_commitment_with, Commitment, ImportedKey, SELF_CHECK_MESSAGE},
     },
+    solana_rpc_client::rpc_client::RpcClient,
+    solana_rpc_client_api::client_error::Error as ClientError,
+    solana_signature::Signature,
     solana_signer::Signer,
-    solana_transaction::versioned::VersionedTransaction,
+    solana_system_interface::instruction::{advance_nonce_account, create_nonce_account, transfer},
+    solana_transaction::Transaction,
     std::{
         fs,
-        io::{Read, Write},
-        net::{TcpListener, TcpStream},
+        net::TcpListener,
         path::{Path, PathBuf},
-        process::{Command, Output},
-        sync::{Arc, Mutex},
+        process::{Child, Command, Output, Stdio},
         thread,
+        time::{Duration, Instant},
     },
+    tempfile::TempDir,
+    wincode::ZeroCopy,
 };
 
-/// A JSON-RPC node that answers what the CLI asks of an empty cluster and
-/// records the transactions it is sent.
-pub struct MockRpc {
+#[cfg(target_os = "linux")]
+use std::os::unix::process::CommandExt;
+
+/// How long the validator may take to make its first block.
+const STARTUP: Duration = Duration::from_secs(30);
+
+/// A `solana-test-validator` on ports of its own, killed on drop.
+pub struct TestValidator {
+    child: Child,
     pub url: String,
-    pub node: Arc<Shared>,
+    /// Deleted after the validator is killed: fields drop after `drop` runs.
+    ledger: TempDir,
 }
 
-/// The sent transactions; the registry's owner and data, served for any
-/// other address; other accounts by address, with their owner and data; and
-/// whether `sendTransaction` fails, as when the node rejects a transaction.
-pub type Shared = (
-    Mutex<Vec<VersionedTransaction>>,
-    Mutex<Option<(Address, Vec<u8>)>>,
-    Mutex<Vec<(Address, Address, Vec<u8>)>>,
-    Mutex<bool>,
-);
-
-/// The slot the node is at.
-pub const SLOT: u64 = 100;
-/// The slot the registry of [`registered_with`] was created or last updated in.
-pub const UPDATED_SLOT: u64 = 3;
-/// The lifetime of an authorization for that registry that expires after
-/// `slot`.
-pub const fn lifetime_at(slot: u64) -> [u8; 4] {
-    (slot.saturating_sub(UPDATED_SLOT) as u32).to_le_bytes()
-}
-/// The lifetime of an authorization made at [`SLOT`] with the default validity.
-pub const LIFETIME: [u8; 4] = lifetime_at(SLOT + 150);
-
-pub fn respond(method: &str, params: &Value, node: &Shared) -> Result<Value, String> {
-    let (sent, registry, accounts, refuse_sends) = node;
-    let ctx = |value: Value| json!({ "context": { "slot": 1 }, "value": value });
-    let asked = params[0].as_str().unwrap_or("");
-    let other = accounts
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|(address, ..)| address.to_string() == asked)
-        .map(|(_, owner, data)| (*owner, data.clone()));
-    Ok(match method {
-        "getAccountInfo" => ctx(match other.or_else(|| registry.lock().unwrap().clone()) {
-            None => Value::Null,
-            Some((owner, data)) => json!({
-                "lamports": 1_684_320, "owner": owner.to_string(),
-                "data": [BASE64.encode(&data), "base64"],
-                "executable": false, "rentEpoch": 0, "space": data.len(),
-            }),
-        }),
-        "getBalance" => ctx(json!(0)),
-        "getMinimumBalanceForRentExemption" => json!(1_684_320),
-        "getLatestBlockhash" => ctx(json!({
-            "blockhash": Address::new_from_array([7; 32]).to_string(),
-            "lastValidBlockHeight": 1000,
-        })),
-        "getBlockHeight" => json!(10),
-        "getSlot" => json!(SLOT),
-        "isBlockhashValid" => ctx(json!(true)),
-        "sendTransaction" if *refuse_sends.lock().unwrap() => {
-            return Err("mock RPC: transaction refused".into())
-        }
-        "sendTransaction" => {
-            let b64 = params[0].as_str().ok_or("no transaction")?;
-            let bytes = BASE64.decode(b64).map_err(|e| e.to_string())?;
-            let tx: VersionedTransaction =
-                wincode::deserialize(&bytes).map_err(|e| e.to_string())?;
-            let sig = tx.signatures[0].to_string();
-            sent.lock().unwrap().push(tx);
-            json!(sig)
-        }
-        "getSignatureStatuses" => ctx(json!([{
-            "slot": 1, "confirmations": null, "err": null,
-            "status": { "Ok": null }, "confirmationStatus": "finalized",
-        }])),
-        other => return Err(format!("mock RPC: unexpected method {other}")),
-    })
-}
-
-pub fn serve(mut stream: TcpStream, node: &Shared) {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    let (header_end, len) = loop {
-        let n = stream.read(&mut chunk).unwrap_or(0);
-        if n == 0 {
-            return;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        if let Some(at) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            let head = String::from_utf8_lossy(&buf[..at]).to_lowercase();
-            let len = head
-                .lines()
-                .find_map(|l| l.strip_prefix("content-length:"))
-                .and_then(|v| v.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            break (at.saturating_add(4), len);
-        }
-    };
-    let body_end = header_end.saturating_add(len);
-    while buf.len() < body_end {
-        let n = stream.read(&mut chunk).unwrap_or(0);
-        if n == 0 {
-            return;
-        }
-        buf.extend_from_slice(&chunk[..n]);
+/// Free ports for the validator's RPC and its faucet. The validator also
+/// serves WebSocket on the port after the RPC port, so that one is free too,
+/// and the faucet port is neither. All three are held until they are all
+/// found, so the second search cannot return a port of the first.
+fn free_ports() -> (u16, u16) {
+    let bind = |port: u16| TcpListener::bind(("127.0.0.1", port));
+    loop {
+        let rpc = bind(0).unwrap();
+        let rpc_port = rpc.local_addr().unwrap().port();
+        let Some(_websocket) = rpc_port.checked_add(1).and_then(|port| bind(port).ok()) else {
+            continue;
+        };
+        let faucet = bind(0).unwrap();
+        return (rpc_port, faucet.local_addr().unwrap().port());
     }
-    let req: Value = serde_json::from_slice(&buf[header_end..body_end]).unwrap();
-    let reply = |r: &Value| match respond(r["method"].as_str().unwrap_or(""), &r["params"], node) {
-        Ok(result) => json!({ "jsonrpc": "2.0", "id": r["id"], "result": result }),
-        Err(message) => {
-            json!({ "jsonrpc": "2.0", "id": r["id"], "error": { "code": -32601, "message": message } })
-        }
-    };
-    let body = match req.as_array() {
-        Some(batch) => Value::Array(batch.iter().map(reply).collect()),
-        None => reply(&req),
-    }
-    .to_string();
-    let _ = write!(
-        stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
 }
 
-impl MockRpc {
-    pub fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let node: Arc<Shared> = Arc::default();
-        let shared = node.clone();
-        thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let shared = shared.clone();
-                thread::spawn(move || serve(stream, &shared));
+impl TestValidator {
+    /// Starts a validator with the registry program at `program_id` and with
+    /// `mint` funded, and waits until it makes blocks.
+    pub fn start(program_id: &Address, mint: &Address) -> Self {
+        let out_dir = std::env::var_os("SBF_OUT_DIR").expect("SBF_OUT_DIR is not set");
+        let program = Path::new(&out_dir).join("solana_pq_key_registry_program.so");
+        assert!(
+            program.exists(),
+            "{} not found: build it with `make build-sbf-program`",
+            program.display()
+        );
+        let ledger = TempDir::new().unwrap();
+        let (rpc_port, faucet_port) = free_ports();
+        let mut command = Command::new("solana-test-validator");
+        command
+            .arg("--ledger")
+            .arg(ledger.path())
+            .args(["--rpc-port", &rpc_port.to_string()])
+            .args(["--faucet-port", &faucet_port.to_string()])
+            .args(["--mint", &mint.to_string()])
+            .args(["--bpf-program", &program_id.to_string()])
+            .arg(&program)
+            .args(["--reset", "--quiet"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // Kill the validator if the test process dies without running `drop`.
+        #[cfg(target_os = "linux")]
+        // SAFETY: `prctl` is async-signal-safe, as `pre_exec` requires.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let child = command
+            .spawn()
+            .expect("cannot run `solana-test-validator`: is the Solana CLI on PATH?");
+        let mut validator = Self {
+            child,
+            url: format!("http://127.0.0.1:{rpc_port}"),
+            ledger,
+        };
+        // Built before waiting, so that a panic here still kills it.
+        validator.wait_until_ready();
+        validator
+    }
+
+    fn wait_until_ready(&mut self) {
+        let rpc = RpcClient::new_with_commitment(self.url.clone(), CommitmentConfig::confirmed());
+        let start = Instant::now();
+        while !rpc.get_slot().is_ok_and(|slot| slot > 0) {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                panic!("solana-test-validator exited ({status}) before it was ready");
             }
-        });
-        Self { url, node }
+            assert!(
+                start.elapsed() < STARTUP,
+                "solana-test-validator was not ready within {STARTUP:?}"
+            );
+            thread::sleep(Duration::from_millis(250));
+        }
+    }
+}
+
+impl Drop for TestValidator {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
 pub struct Fixture {
     pub dir: PathBuf,
-    pub rpc: MockRpc,
     pub program_id: Address,
     /// Stands in for a hardware wallet: the CLI is given its address only.
+    /// Funded at genesis, it pays the fees and the deposit.
     pub wallet: Keypair,
+    pub rpc: RpcClient,
+    pub validator: TestValidator,
 }
 
 impl Fixture {
@@ -183,16 +160,27 @@ impl Fixture {
         let dir = std::env::temp_dir().join(format!("pq-reg-e2e-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
+        let program_id = Address::new_unique();
+        let wallet = Keypair::new();
+        let validator = TestValidator::start(&program_id, &wallet.pubkey());
+        let rpc =
+            RpcClient::new_with_commitment(validator.url.clone(), CommitmentConfig::confirmed());
         Self {
             dir,
-            rpc: MockRpc::start(),
-            program_id: Address::new_unique(),
-            wallet: Keypair::new(),
+            program_id,
+            wallet,
+            rpc,
+            validator,
         }
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
+    }
+
+    /// Where `register` writes the key file, which `update` and `close` read.
+    pub fn key_file(&self) -> PathBuf {
+        self.path("keys.json")
     }
 
     /// The imported ML-DSA-44 key, which only its holder can sign with.
@@ -253,8 +241,13 @@ impl Fixture {
     }
 
     /// The root `update` moves the wallet to: of the new key alone.
-    pub fn new_root(&self) -> solana_hash::Hash {
-        self.commitment_to(self.new_key()).root()
+    pub fn new_root(&self) -> Hash {
+        self.new_commitment().root()
+    }
+
+    /// The keys `update` commits: the new key alone.
+    pub fn new_commitment(&self) -> Commitment {
+        self.commitment_to(self.new_key())
     }
 
     /// The commitment of the wallet to the imported key `key` alone.
@@ -280,12 +273,92 @@ impl Fixture {
             .args(args)
             .args([
                 "-u",
-                &self.rpc.url,
+                &self.validator.url,
                 "--program-id",
                 &self.program_id.to_string(),
             ])
             .output()
             .unwrap()
+    }
+
+    /// The wallet's registry on chain and its balance, or `None` if there is
+    /// no registry.
+    pub fn registry(&self) -> Option<(Registry, u64)> {
+        let (address, _) = find_registry_address(&self.program_id, &self.wallet.pubkey());
+        let account = self
+            .rpc
+            .get_account_with_commitment(&address, self.rpc.commitment())
+            .unwrap()
+            .value?;
+        assert_eq!(account.owner, self.program_id);
+        let registry = Registry::from_bytes(&account.data).unwrap().clone();
+        Some((registry, account.lamports))
+    }
+
+    /// Sends `instructions` in a transaction that the wallet pays for and
+    /// signs, with `signers`.
+    fn send(
+        &self,
+        instructions: &[Instruction],
+        signers: &[&Keypair],
+    ) -> Result<Signature, ClientError> {
+        let mut all = vec![&self.wallet];
+        all.extend_from_slice(signers);
+        let tx = Transaction::new_signed_with_payer(
+            instructions,
+            Some(&self.wallet.pubkey()),
+            &all,
+            self.rpc.get_latest_blockhash()?,
+        );
+        self.rpc.send_and_confirm_transaction(&tx)
+    }
+
+    /// Sends all the wallet has elsewhere, so that it can pay for nothing.
+    pub fn empty_wallet(&self) {
+        let wallet = self.wallet.pubkey();
+        // The fee of a transaction with one signature.
+        let balance = self.rpc.get_balance(&wallet).unwrap();
+        let left = balance.checked_sub(5_000).unwrap();
+        self.send(&[transfer(&wallet, &Address::new_unique(), left)], &[])
+            .unwrap();
+        assert_eq!(self.rpc.get_balance(&wallet).unwrap(), 0);
+    }
+
+    /// Creates a nonce account of `authority`, paid for by the wallet, and
+    /// returns its address.
+    pub fn nonce_account(&self, authority: &Address) -> Address {
+        let nonce = Keypair::new();
+        let rent = self
+            .rpc
+            .get_minimum_balance_for_rent_exemption(State::size())
+            .unwrap();
+        let create = create_nonce_account(&self.wallet.pubkey(), &nonce.pubkey(), authority, rent);
+        self.send(&create, &[&nonce]).unwrap();
+        nonce.pubkey()
+    }
+
+    /// The durable nonce that the nonce account `address` holds.
+    pub fn durable_nonce(&self, address: &Address) -> Hash {
+        let data = self.rpc.get_account_data(address).unwrap();
+        let versions: Versions = wincode::deserialize(&data).unwrap();
+        let State::Initialized(nonce) = versions.state() else {
+            panic!("nonce account {address} is not initialized");
+        };
+        nonce.blockhash()
+    }
+
+    /// Advances the nonce account `address`, whose authority is the wallet.
+    pub fn advance_nonce(&self, address: &Address) {
+        let before = self.durable_nonce(address);
+        let advance = advance_nonce_account(address, &self.wallet.pubkey());
+        // A nonce account is not advanced twice under one blockhash, so this
+        // fails until the validator makes a block after the last advance.
+        let start = Instant::now();
+        while self.send(std::slice::from_ref(&advance), &[]).is_err() {
+            assert!(start.elapsed() < STARTUP, "nonce account was not advanced");
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert_ne!(self.durable_nonce(address), before);
     }
 }
 
@@ -313,109 +386,117 @@ pub fn field(output: &str, label: &str) -> String {
         .to_string()
 }
 
-/// `register` of the wallet with `extra` arguments, such as `--sign-only`.
-pub fn register(f: &Fixture, key_file: &Path, extra: &[&str]) -> Output {
+/// `command` of the wallet with `extra` arguments. `register` takes the
+/// imported key and writes the key file; `update` takes the new key; `update`
+/// and `close` read the key file.
+fn wallet_command(f: &Fixture, command: &str, extra: &[&str]) -> Output {
     let address = f.wallet.pubkey().to_string();
-    let import = format!(
-        "0x0101:{}:{}",
-        f.path("key.pk").display(),
-        f.path("key.sig").display()
-    );
-    let mut args = vec![
-        "register",
-        "--wallet-address",
-        &address,
-        "--keys",
-        "0x0101",
-        "--import-key",
-        &import,
-        "--key-file",
-        key_file.to_str().unwrap(),
-    ];
+    let key_file = f.key_file().display().to_string();
+    let import = |key: &str| {
+        format!(
+            "0x0101:{}:{}",
+            f.path(&format!("{key}.pk")).display(),
+            f.path(&format!("{key}.sig")).display()
+        )
+    };
+    let (key, new) = (import("key"), import("new"));
+    let mut args = vec![command, "--wallet-address", &address];
+    match command {
+        "register" => args.extend_from_slice(&["--keys", "0x0101", "--import-key", &key]),
+        "update" => args.extend_from_slice(&["--keys", "0x0101", "--import-key", &new]),
+        _ => {}
+    }
+    args.extend_from_slice(&[
+        if command == "register" {
+            "--key-file"
+        } else {
+            "--registered-key-file"
+        },
+        &key_file,
+    ]);
     args.extend_from_slice(extra);
     f.cli(&args)
 }
 
-/// Makes the node hold a registry with `root` for the wallet, and returns
-/// it.
-pub fn registered_with(f: &Fixture, root: solana_hash::Hash) -> Registry {
-    let reg = Registry {
-        account_version: 1,
-        bump: 0,
-        wallet: f.wallet.pubkey().to_bytes(),
-        root,
-        updated_slot: UPDATED_SLOT.to_le_bytes(),
-    };
-    let mut data = Vec::with_capacity(ACCOUNT_LEN);
-    wincode::serialize_into(&mut data, &reg).unwrap();
-    *f.rpc.node.1.lock().unwrap() = Some((f.program_id, data));
-    reg
-}
-
-/// Makes the node hold the registry `register` creates, writes its key file
-/// (`registered.json`), and returns the registry.
-pub fn registered(f: &Fixture) -> Registry {
-    let c = f.commitment();
-    fs::write(
-        f.path("registered.json"),
-        KeyFile::from_commitment(&c).to_json(),
-    )
-    .unwrap();
-    registered_with(f, c.root())
-}
-
-/// Makes `address` an initialized nonce account of `authority` that holds
-/// the durable nonce `durable`.
-pub fn nonce_account(f: &Fixture, address: Address, authority: Address, durable: [u8; 32]) {
-    let mut data = vec![0u8; 80];
-    data[0] = 1;
-    data[4] = 1;
-    data[8..40].copy_from_slice(&authority.to_bytes());
-    data[40..72].copy_from_slice(&durable);
-    data[72..80].copy_from_slice(&5000u64.to_le_bytes());
-    let system = Address::new_from_array([0; 32]);
-    let mut accounts = f.rpc.node.2.lock().unwrap();
-    accounts.retain(|(a, ..)| *a != address);
-    accounts.push((address, system, data));
+/// `register` of the wallet with `extra` arguments, such as `--sign-only`.
+pub fn register(f: &Fixture, extra: &[&str]) -> Output {
+    wallet_command(f, "register", extra)
 }
 
 /// `update` of the wallet to the new key, with `extra` arguments.
 pub fn update(f: &Fixture, extra: &[&str]) -> Output {
-    let address = f.wallet.pubkey().to_string();
-    let import = format!(
-        "0x0101:{}:{}",
-        f.path("new.pk").display(),
-        f.path("new.sig").display()
-    );
-    let registered = f.path("registered.json").display().to_string();
-    let mut args = vec![
-        "update",
-        "--wallet-address",
-        &address,
-        "--keys",
-        "0x0101",
-        "--import-key",
-        &import,
-        "--registered-key-file",
-        &registered,
-    ];
-    args.extend_from_slice(extra);
-    f.cli(&args)
+    wallet_command(f, "update", extra)
 }
 
 /// `close` of the wallet, with `extra` arguments.
 pub fn close(f: &Fixture, extra: &[&str]) -> Output {
-    let address = f.wallet.pubkey().to_string();
-    let registered = f.path("registered.json").display().to_string();
-    let mut args = vec![
-        "close",
-        "--wallet-address",
-        &address,
-        "--registered-key-file",
-        &registered,
-    ];
-    args.extend_from_slice(extra);
-    f.cli(&args)
+    wallet_command(f, "close", extra)
+}
+
+/// `register`, `update` or `close`.
+pub type WalletCommand = fn(&Fixture, &[&str]) -> Output;
+
+/// A transaction that `--sign-only` built and did not send: what the first
+/// run printed, and the second run, which sends it.
+pub struct Unsent<'a> {
+    f: &'a Fixture,
+    command: WalletCommand,
+    flags: Vec<String>,
+    /// All that the first run printed.
+    pub printed: String,
+    /// The message that the missing signers sign.
+    pub message: Vec<u8>,
+    pub blockhash: String,
+}
+
+/// Runs `command` with `--sign-only` and `flags`, which must succeed.
+pub fn sign_only<'a>(f: &'a Fixture, command: WalletCommand, flags: &[&str]) -> Unsent<'a> {
+    let out = command(f, &[&["--sign-only"], flags].concat());
+    let printed = text(&out);
+    assert!(out.status.success(), "{printed}");
+    Unsent {
+        f,
+        command,
+        flags: flags.iter().map(|flag| flag.to_string()).collect(),
+        message: BASE64
+            .decode(field(&printed, "message to sign (base64):"))
+            .unwrap(),
+        blockhash: field(&printed, "blockhash:"),
+        printed,
+    }
+}
+
+impl Unsent<'_> {
+    /// The signature of `keypair` on the message, made elsewhere, as a
+    /// hardware wallet makes it.
+    pub fn signature(&self, keypair: &Keypair) -> String {
+        keypair.sign_message(&self.message).to_string()
+    }
+
+    /// The `--signer` value with the signature of `keypair`.
+    pub fn signer(&self, keypair: &Keypair) -> String {
+        format!("{}={}", keypair.pubkey(), self.signature(keypair))
+    }
+
+    /// The second run: the same flags, with the printed blockhash and
+    /// the signatures of `signers`.
+    pub fn send(&self, signers: &[&Keypair]) -> Output {
+        let signers: Vec<String> = signers.iter().map(|keypair| self.signer(keypair)).collect();
+        let mut args: Vec<&str> = self.flags.iter().map(String::as_str).collect();
+        args.extend_from_slice(&["--blockhash", &self.blockhash]);
+        for signer in &signers {
+            args.extend_from_slice(&["--signer", signer]);
+        }
+        (self.command)(self.f, &args)
+    }
+}
+
+/// Registers the wallet in two steps, as `register.rs` does, and returns its
+/// registry.
+pub fn registered(f: &Fixture) -> Registry {
+    let out = sign_only(f, register, &[]).send(&[&f.wallet]);
+    assert!(out.status.success(), "{}", text(&out));
+    f.registry().expect("no registry on chain").0
 }
 
 /// The authorization message a command printed for the key's holder: the
@@ -426,4 +507,40 @@ pub fn authorization_message(output: &str) -> Vec<u8> {
         .find(|l| l.ends_with("authorization message (base64):"))
         .unwrap_or_else(|| panic!("no authorization message in:\n{output}"));
     BASE64.decode(lines.next().unwrap().trim()).unwrap()
+}
+
+/// The `--authorization-expiry` a command printed with the authorization
+/// message: the last slot the authorization is good in.
+pub fn authorization_expiry(output: &str) -> u64 {
+    let (_, rest) = output
+        .split_once("--authorization-expiry ")
+        .unwrap_or_else(|| panic!("no authorization expiry in:\n{output}"));
+    let digits = rest.split(|c: char| !c.is_ascii_digit()).next().unwrap();
+    digits.parse().unwrap()
+}
+
+/// `flags`, and those that authorize `command` with them: the key's holder
+/// signs the message that the command prints, and the expiry slot in it is
+/// repeated. The lifetime leaves time for slow test runs.
+pub fn authorized(f: &Fixture, command: WalletCommand, flags: &[&str]) -> Vec<String> {
+    let printed = text(&command(
+        f,
+        &[&["--authorization-lifetime", "1000"], flags].concat(),
+    ));
+    let signature = f.holder_signs(&authorization_message(&printed), "auth.sig");
+    let mut all: Vec<String> = flags.iter().map(|flag| flag.to_string()).collect();
+    all.extend([
+        "--authorization-signature".to_string(),
+        signature.display().to_string(),
+        "--authorization-expiry".to_string(),
+        authorization_expiry(&printed).to_string(),
+    ]);
+    all
+}
+
+/// `flags` as arguments of a command, followed by `extra`.
+pub fn with<'a>(flags: &'a [String], extra: &[&'a str]) -> Vec<&'a str> {
+    let mut all: Vec<&str> = flags.iter().map(String::as_str).collect();
+    all.extend_from_slice(extra);
+    all
 }
