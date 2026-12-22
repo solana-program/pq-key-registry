@@ -151,6 +151,11 @@ fn update(
         // Nothing to authorize: an `Update` to the same root would only cost
         // its fee and publish the authorizing public key.
         println!("root unchanged: nothing sent");
+        if args.signer.sign_only() {
+            // As in `finish`: otherwise the run without `--sign-only` would
+            // fail, as it never overwrites what this one wrote.
+            return Ok(());
+        }
         return args.keys.write_outputs(&c, s.seed.as_ref());
     }
     s.client

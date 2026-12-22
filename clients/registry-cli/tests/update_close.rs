@@ -323,13 +323,19 @@ fn a_seed_wallet_authorizes_with_a_derived_key() {
 }
 
 /// An `update` to the registered root sends nothing, so it needs no
-/// authorization, and writes the key file of the root.
+/// authorization, and writes the key file of the root, but not with
+/// `--sign-only`, which writes nothing.
 #[test]
 fn an_update_to_the_registered_root_sends_nothing() {
     let f = Fixture::new("unchanged");
     f.holder_files();
     let reg = registered_with(&f, f.new_root());
     let key_file = f.path("keys.json").display().to_string();
+    let out = update(&f, &["--key-file", &key_file, "--sign-only"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("root unchanged"), "{}", text(&out));
+    assert!(!f.path("keys.json").exists());
+
     let out = update(&f, &["--key-file", &key_file]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("root unchanged"), "{}", text(&out));

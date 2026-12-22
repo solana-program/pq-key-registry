@@ -107,6 +107,11 @@ fn parse_signer_signature(s: &str) -> Result<(Address, Signature), String> {
 }
 
 impl SignerArgs {
+    /// Whether `--sign-only` was given: nothing is sent or written.
+    pub fn sign_only(&self) -> bool {
+        self.offline.sign_only
+    }
+
     /// The fee payer: `--fee-payer`, else `None` (the wallet pays).
     pub fn fee_payer(&self) -> Result<Option<Keypair>, String> {
         self.fee_payer.as_deref().map(read_keypair).transpose()
