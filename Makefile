@@ -83,6 +83,7 @@ check-cli-docs:
 	scripts/gen-cli-docs.sh
 	git diff --exit-code docs/CLI.md
 
-# Fails if the locked dependency tree of solana-pq-keys holds a network crate.
+# Fails if the locked dependency tree of solana-pq-keys is not the reviewed one
+# of scripts/offline-deps.txt, which holds no network crate.
 check-offline-deps:
 	scripts/check-offline-deps.sh

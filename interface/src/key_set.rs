@@ -72,7 +72,6 @@ impl<'a> EncodedKeySet<'a> {
             return Err(KeySetError::BadLength);
         }
         let mut prev = 0u16;
-        // `chunks`, not `as_chunks`: the SBF toolchain's rustc may predate it.
         // The length check above makes every chunk a full entry.
         for e in entries.chunks(ENTRY_LEN) {
             let id = entry(e);

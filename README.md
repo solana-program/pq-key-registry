@@ -96,8 +96,8 @@ that were reviewed and tested. Without it, cargo picks the newest compatible
 release of every dependency.
 
 `solana-pq-keys` derives, checks and stores keys. It is a small binary whose
-dependency tree has no RPC or network crate (CI checks this with
-`scripts/check-offline-deps.sh`), so it can run next to secrets and never reach
+dependency tree has no RPC or network crate (CI fails when the tree is not the
+reviewed list of `scripts/offline-deps.txt`), so it can run next to secrets and never reach
 the internet. `solana-pq-key-registry` registers and looks up roots
 on chain; it derives and self-checks the keys itself, so it takes the same
 wallet and key options.

@@ -64,7 +64,7 @@ jobs:
         run: make check-cli-docs
 
   offline_deps:
-    name: solana-pq-keys has no network crate
+    name: solana-pq-keys has only reviewed dependencies
     runs-on: ubuntu-latest
     steps:
       - name: Git Checkout
