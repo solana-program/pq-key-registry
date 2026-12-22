@@ -170,10 +170,9 @@ solana-pq-key-registry register "${WALLET_ARGS[@]}" "${NET[@]}" "${KEY_ARGS[@]}"
     --blockhash <BLOCKHASH> --signer "$WALLET"=<SIGNATURE>
 ```
 
-If the wallet cannot sign within 30 seconds, add `--nonce <NONCE_ACCOUNT>` to
-both runs: the transaction then uses a durable nonce and has no deadline, see
-[Durable nonce](#durable-nonce). The printed blockhash is then the durable
-nonce; keep passing it with `--blockhash`.
+If the wallet cannot sign within 30 seconds, add `--nonce <NONCE_ACCOUNT>` and
+its durable nonce as `--blockhash` to both runs: the transaction then uses a
+durable nonce and has no deadline, see [Durable nonce](#durable-nonce).
 
 ### After registering
 
@@ -333,22 +332,20 @@ solana-keygen new -o nonce.json
 solana create-nonce-account nonce.json 0.01 --keypair payer.json
 NONCE_ACCOUNT="$(solana-keygen pubkey nonce.json)"
 
-# First run: as above, with --nonce. The printed blockhash is the durable nonce.
+# First run: as above, with --nonce and the durable nonce the account holds.
+NONCE_HASH="$(solana nonce "$NONCE_ACCOUNT")"
 solana-pq-key-registry register "${WALLET_ARGS[@]}" "${NET[@]}" --fee-payer payer.json \
-    --nonce "$NONCE_ACCOUNT" --sign-only
+    --nonce "$NONCE_ACCOUNT" --blockhash "$NONCE_HASH" --sign-only
 # The wallet signs the printed message whenever it can; then:
 solana-pq-key-registry register "${WALLET_ARGS[@]}" "${NET[@]}" --fee-payer payer.json \
-    --nonce "$NONCE_ACCOUNT" --blockhash <BLOCKHASH> --signer "$WALLET"=<SIGNATURE>
+    --nonce "$NONCE_ACCOUNT" --blockhash "$NONCE_HASH" --signer "$WALLET"=<SIGNATURE>
 ```
 
 - The nonce authority signs too. It is the fee payer by default (the wallet
   if there is no `--fee-payer`); otherwise pass `--nonce-authority` with its
   keypair file, or with its address and later its `--signer`.
-- Pass the printed `--blockhash` in the second run, as above. The CLI then
-  refuses the run if the nonce account was advanced since, so the signed
-  transaction runs at most once. Without `--blockhash` the CLI takes the
-  nonce the account holds now, and an advanced account shows only as an
-  invalid signature.
+- `--nonce` requires `--blockhash`, as in the Solana CLI, and a `--blockhash`
+  that is not the nonce the account holds is refused.
 - To cancel a signed transaction, advance the nonce account:
   `solana new-nonce <NONCE_ACCOUNT>`. Every transaction that uses the
   account advances it, so use one account per pending transaction.

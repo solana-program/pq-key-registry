@@ -76,16 +76,18 @@ pub struct OfflineArgs {
     /// else is written.
     #[arg(long, conflicts_with = "signers")]
     sign_only: bool,
-    /// Blockhash of the transaction. Default: the latest one, or with
-    /// `--nonce` the nonce account's durable nonce. Pass the one
-    /// `--sign-only` printed, so that the same transaction is rebuilt.
+    /// Blockhash of the transaction. Default: the latest one. Required with
+    /// `--nonce`: the durable nonce the account holds (`solana nonce
+    /// ADDRESS`). In the second run pass the one `--sign-only` printed, so
+    /// that the same transaction is rebuilt.
     #[arg(long)]
     blockhash: Option<Hash>,
     /// Durable nonce account to use instead of a recent blockhash, as with
     /// the Solana CLI: the transaction advances it in its first instruction
     /// and stays valid until the account is advanced, not for about 150
-    /// slots. Create one with `solana create-nonce-account`.
-    #[arg(long, value_name = "ADDRESS")]
+    /// slots. Create one with `solana create-nonce-account`. Requires
+    /// `--blockhash`.
+    #[arg(long, value_name = "ADDRESS", requires = "blockhash")]
     nonce: Option<Address>,
     /// Authority of the `--nonce` account: a keypair file, or its address if
     /// it signs elsewhere (then pass its `--signer`). Default: the fee payer.
@@ -383,18 +385,18 @@ impl Client {
             ),
             Some(nonce) => {
                 let authority = auth.nonce_authority.map_or(payer, |(a, _)| a);
-                let (on_chain, durable) = self.durable_nonce(&nonce)?;
-                if on_chain != authority {
+                let (expected_authority, expected_hash) = self.durable_nonce(&nonce)?;
+                if expected_authority != authority {
                     return Err(format!(
-                        "the authority of nonce account {nonce} is {on_chain}, not \
+                        "the authority of nonce account {nonce} is {expected_authority}, not \
                          {authority}: pass it with --nonce-authority"
                     ));
                 }
-                if let Some(h) = auth.offline.blockhash.filter(|h| *h != durable) {
+                if auth.offline.blockhash != Some(expected_hash) {
                     return Err(format!(
-                        "nonce account {nonce} holds {durable}, not --blockhash {h}: it was \
-                         advanced since the message was signed, so that signature can never \
-                         land. Sign again with --sign-only"
+                        "nonce account {nonce} holds {expected_hash}, not the given \
+                         --blockhash; if it was advanced after signing, sign again with \
+                         --sign-only"
                     ));
                 }
                 held.extend(auth.nonce_authority.and_then(|(_, k)| k));
@@ -403,7 +405,7 @@ impl Client {
                     std::iter::once(advance)
                         .chain(ixs.iter().cloned())
                         .collect(),
-                    durable,
+                    expected_hash,
                 )
             }
         };
@@ -446,14 +448,6 @@ impl Client {
                          `--sign-only`, and pass `--signer {key}=SIGNATURE`"
                     )
                 } else {
-                    let advanced = match auth.offline.nonce {
-                        Some(nonce) if auth.offline.blockhash.is_none() => format!(
-                            " Or nonce account {nonce} was advanced since, and the signed \
-                             message can never land: pass the printed `--blockhash` to \
-                             check, or sign again with `--sign-only`."
-                        ),
-                        _ => String::new(),
-                    };
                     // The authorization is in the message, so its expiry
                     // must be the one the `--sign-only` run printed.
                     let printed = match authorization_expiry {
@@ -464,7 +458,7 @@ impl Client {
                         "invalid signature of {key}: it must sign the message of the \
                          `--sign-only` run, so repeat that command with the same flags and \
                          with its {printed}. (The registry must also be unchanged \
-                         since.){advanced}"
+                         since.)"
                     )
                 });
             }
