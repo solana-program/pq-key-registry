@@ -60,8 +60,12 @@ pub fn process_instruction(
         wincode::deserialize(&[*discriminant]).map_err(|_| ProgramError::InvalidInstructionData)?;
     match instruction_discriminant {
         RegistryInstruction::Create => {
+            // `from_bytes` accepts bytes after the data, so check for them.
+            let (data, []) = split_fixed::<CreateData>(rest)? else {
+                return Err(ProgramError::InvalidInstructionData);
+            };
             let CreateData { root } =
-                CreateData::from_bytes(rest).map_err(|_| ProgramError::InvalidInstructionData)?;
+                CreateData::from_bytes(data).map_err(|_| ProgramError::InvalidInstructionData)?;
             process_create(program_id, accounts, root)
         }
         RegistryInstruction::Update => {
@@ -87,8 +91,8 @@ pub fn process_instruction(
     }
 }
 
-/// Splits instruction data into the fixed-length `T` and what follows it, the
-/// key set and the compact proof.
+/// Splits instruction data into the fixed-length `T` and what follows it: the
+/// key set and the compact proof for `Update` and `Close`, nothing for `Create`.
 fn split_fixed<T>(data: &[u8]) -> Result<(&[u8], &[u8]), ProgramError> {
     data.split_at_checked(core::mem::size_of::<T>())
         .ok_or(ProgramError::InvalidInstructionData)

@@ -87,13 +87,18 @@ commands of [docs/USAGE.md](docs/USAGE.md) by hand.
 Two binaries, like `solana-keygen` and `solana`:
 
 ```sh
-cargo install --path clients/keys-cli   # `solana-pq-keys`: offline, no network code
-cargo install --path clients/registry-cli          # `solana-pq-key-registry`: talks to the cluster
+cargo install --locked --path clients/keys-cli       # `solana-pq-keys`: offline, no network code
+cargo install --locked --path clients/registry-cli   # `solana-pq-key-registry`: talks to the cluster
 ```
 
+Keep `--locked`: it builds the dependency versions of `Cargo.lock`, the ones
+that were reviewed and tested. Without it, cargo picks the newest compatible
+release of every dependency.
+
 `solana-pq-keys` derives, checks and stores keys. It is a small binary whose
-dependency tree has no RPC or network crate, so it can run next to secrets and
-never reach the internet. `solana-pq-key-registry` registers and looks up roots
+dependency tree has no RPC or network crate (CI fails when the tree is not the
+reviewed list of `scripts/offline-deps.txt`), so it can run next to secrets and never reach
+the internet. `solana-pq-key-registry` registers and looks up roots
 on chain; it derives and self-checks the keys itself, so it takes the same
 wallet and key options.
 

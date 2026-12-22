@@ -614,6 +614,17 @@ fn update_and_close_need_the_signature_and_accounts() {
             );
         }
     }
+    // A byte after the compact proof: the proof is then not exactly the
+    // siblings that the key set calls for.
+    for (ix, accounts) in [
+        (&update, &update_accounts[..]),
+        (&close, &close_accounts[..]),
+    ] {
+        let mut ix = ix.clone();
+        ix.data.push(0);
+        let r = env.mollusk.process_instruction(&ix, accounts);
+        assert_eq!(r.program_result, custom(RegistryError::KeyNotInRoot));
+    }
     let mut ix = update;
     ix.data[0] = 3;
     let r = env.mollusk.process_instruction(&ix, &update_accounts);

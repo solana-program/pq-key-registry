@@ -62,3 +62,16 @@ jobs:
 
       - name: Check docs/CLI.md
         run: make check-cli-docs
+
+  offline_deps:
+    name: solana-pq-keys has only reviewed dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - name: Git Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Environment
+        uses: solana-program/actions/setup-ubuntu@main
+
+      - name: Check the dependency tree
+        run: make check-offline-deps
