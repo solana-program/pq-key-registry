@@ -214,8 +214,9 @@ pub fn checked_commitment_with(
 #[cfg(test)]
 mod tests {
     use {
-        super::*, crate::test_util::MockBackend,
-        solana_pq_key_registry_interface::merkle::verify_key,
+        super::*,
+        crate::test_util::MockBackend,
+        solana_pq_key_registry_interface::merkle::{compact_proof, verify_key, verify_key_compact},
     };
 
     #[test]
@@ -235,6 +236,17 @@ mod tests {
             &c.tree.proof(idx)
         ));
         assert_eq!(c.keys[idx].leaf_index, idx);
+        let compact: Vec<u8> = compact_proof(idx, set.len(), &c.tree.proof(idx))
+            .flat_map(|s| s.as_bytes().iter().copied())
+            .collect();
+        assert!(verify_key_compact(
+            &root,
+            &wallet.address(),
+            &set.encoded(),
+            SchemeId::FnDsaR3_512,
+            &public_key_hash(&c.keys[idx].public_key),
+            &compact
+        ));
         // Leaves past the key set stay empty.
         assert_eq!(c.tree.leaf(set.len()), EMPTY_LEAF);
 
