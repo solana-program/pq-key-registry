@@ -246,6 +246,7 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Root(args) => {
             let (address, seed) = args.wallet.identity()?;
+            args.wallet.warn_if_mnemonic_is_short();
             let c = args.checked_commitment(&address, seed.as_ref(), verbose)?;
             println!("{}", encode_base64(c.root().as_ref()));
             args.write_outputs(&c, seed.as_ref())

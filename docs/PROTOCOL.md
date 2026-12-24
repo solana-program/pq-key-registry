@@ -145,6 +145,12 @@ HKDF uses SHA-256.
   along any derivation path or was generated at random, so this covers
   keypair files with no mnemonic too. Whatever backs up the wallet (its
   mnemonic or keypair file) also backs up its PQ keys.
+- The PQ keys are as hard to guess as `wallet_seed`. A seed generated at
+  random has 256 bits of entropy, 128 bits against a quantum search (Grover).
+  One derived from a BIP39 mnemonic has the mnemonic's entropy at most: 128
+  bits for 12 words, so about 64 against Grover, and 256 bits for 24 words.
+  A wallet that wants 128 bits against a quantum attacker needs a 24-word
+  mnemonic or a random seed.
 - Each wallet address has its own seed, so it has its own tree. Revealing
   keys for one address reveals nothing that links it to another, including
   other addresses from the same mnemonic.

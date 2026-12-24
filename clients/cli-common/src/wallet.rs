@@ -8,7 +8,10 @@ use {
     solana_keypair::{seed_derivable::keypair_from_seed_and_derivation_path, Keypair},
     solana_pq_key_registry_keys::derive::WalletSeed,
     solana_signer::Signer,
-    std::path::{Path, PathBuf},
+    std::{
+        cell::Cell,
+        path::{Path, PathBuf},
+    },
     zeroize::Zeroizing,
 };
 
@@ -34,10 +37,12 @@ pub struct WalletArgs {
     /// hardware wallet. Needs `--import-key` for every key.
     #[arg(long, value_parser = parse_wallet_address)]
     pub wallet_address: Option<Address>,
-    /// The wallet's BIP39 mnemonic (English): `ASK` asks for it on the
-    /// terminal, anything else is a file that holds the words (only you can
-    /// read it). The wallet is derived at Solana path
-    /// `m/44'/501'/<account-index>'/0'`.
+    /// The wallet's BIP39 mnemonic (English, 12 to 24 words): `ASK` asks for
+    /// it on the terminal, anything else is a file that holds the words (only
+    /// you can read it). The wallet is derived at Solana path
+    /// `m/44'/501'/<account-index>'/0'`. Only 24 words carry 256 bits of
+    /// entropy, which is 128 bits against a quantum search (Grover); fewer
+    /// words work, and `root` and `register` warn about them.
     #[arg(long, value_name = "ASK|FILE")]
     pub mnemonic: Option<PassphraseArg>,
     /// BIP39 passphrase ("25th word"), if the wallet uses one: `ASK` or the
@@ -47,6 +52,20 @@ pub struct WalletArgs {
     /// Account index of the derivation path, with `--mnemonic`.
     #[arg(long, default_value_t = 0, conflicts_with_all = ["keypair", "wallet_address"])]
     pub account_index: u32,
+    /// The words of the mnemonic that [`Self::keypair`] read, once it has.
+    #[arg(skip)]
+    pub mnemonic_words: Cell<Option<usize>>,
+}
+
+/// The words of a BIP39 mnemonic of 256 bits of entropy, the longest BIP39
+/// defines. Grover's search halves the bits, so this is the only length that
+/// keeps 128 bits against a quantum attacker: 12 words keep 64.
+const FULL_STRENGTH_WORDS: usize = 24;
+
+/// The entropy of a BIP39 mnemonic of `words` words, in bits: every word is
+/// 11 bits, and one bit in 33 checks the rest.
+fn entropy_bits(words: usize) -> usize {
+    words.saturating_mul(32) / 3
 }
 
 /// Reads a Solana keypair file (`solana-keygen` JSON).
@@ -89,6 +108,7 @@ impl WalletArgs {
         });
         let m = bip39::Mnemonic::parse_in(bip39::Language::English, &*words)
             .map_err(|e| format!("invalid mnemonic: {e}"))?;
+        self.mnemonic_words.set(Some(m.word_count()));
         let passphrase = match &self.bip39_passphrase {
             Some(arg) => read_line_secret(arg, "BIP39 passphrase: ", false)?,
             None => Zeroizing::new(String::new()),
@@ -96,6 +116,24 @@ impl WalletArgs {
         let seed = Zeroizing::new(m.to_seed(&*passphrase));
         let path = DerivationPath::new_bip44(Some(self.account_index), Some(0));
         keypair_from_seed_and_derivation_path(&seed[..], Some(path)).map_err(|e| e.to_string())
+    }
+
+    /// Warns on the terminal if the mnemonic that [`Self::keypair`] read is
+    /// short of full strength. For the commands that commit a wallet to its
+    /// PQ keys, which is when a stronger wallet can still be chosen.
+    pub fn warn_if_mnemonic_is_short(&self) {
+        let Some(words) = self.mnemonic_words.get() else {
+            return;
+        };
+        if words < FULL_STRENGTH_WORDS {
+            let bits = entropy_bits(words);
+            eprintln!(
+                "warning: a {words}-word mnemonic has {bits} bits of entropy, about {} bits \
+                 against a quantum search (Grover). The PQ keys derived from it are no \
+                 stronger: a {FULL_STRENGTH_WORDS}-word mnemonic gives 128.",
+                bits / 2,
+            );
+        }
     }
 
     /// The wallet address and its keypair, or `None` for a wallet given by
@@ -154,6 +192,7 @@ mod tests {
             bip39_passphrase: None,
             account_index: 0,
             wallet_address: None,
+            mnemonic_words: Cell::new(None),
         }
         .keypair()
         .unwrap();
@@ -172,6 +211,45 @@ mod tests {
         let _ = std::fs::remove_file(file);
     }
 
+    /// Every BIP39 length is accepted. The addresses are those of the same
+    /// words at `m/44'/501'/0'/0'`, checked against a separate implementation
+    /// of BIP39 and SLIP-0010.
+    #[test]
+    fn mnemonic_of_every_bip39_length() {
+        let address = |words: usize, last: &str| {
+            let text = format!("{}{last}\n", "abandon ".repeat(words.saturating_sub(1)));
+            let file = private_file(&format!("len-{words}"), &text, 0o600);
+            let keypair = WalletArgs {
+                keypair: None,
+                mnemonic: Some(PassphraseArg::File(file.clone())),
+                bip39_passphrase: None,
+                account_index: 0,
+                wallet_address: None,
+                mnemonic_words: Cell::new(None),
+            }
+            .keypair();
+            let _ = std::fs::remove_file(file);
+            keypair.map(|k| k.pubkey().to_string())
+        };
+        // The last word carries the checksum, so it differs by length.
+        for (words, last) in [(15, "address"), (18, "agent"), (21, "admit")] {
+            address(words, last).unwrap();
+        }
+        assert_eq!(
+            address(12, "about").unwrap(),
+            "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk"
+        );
+        assert_eq!(
+            address(24, "art").unwrap(),
+            "3Cy3YNTFywCmxoxt8n7UH6hg6dLo5uACowX3CFceaSnx"
+        );
+        // The checksum is checked: the 12-word ending is wrong for 24 words.
+        assert!(address(24, "about")
+            .unwrap_err()
+            .contains("invalid mnemonic"));
+        assert_eq!([12, 24].map(entropy_bits), [128, 256]);
+    }
+
     /// A mnemonic file others can read is refused, and a BIP39 passphrase
     /// file changes the wallet.
     #[cfg(unix)]
@@ -185,6 +263,7 @@ mod tests {
             bip39_passphrase: p.map(PassphraseArg::File),
             account_index: 0,
             wallet_address: None,
+            mnemonic_words: Cell::new(None),
         };
         let open = private_file("open", words, 0o644);
         assert!(args(open.clone(), None)

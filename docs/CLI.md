@@ -77,7 +77,7 @@ Wallet:
           The address of a wallet whose seed this tool cannot read, such as a hardware wallet. Needs `--import-key` for every key
 
       --mnemonic <ASK|FILE>
-          The wallet's BIP39 mnemonic (English): `ASK` asks for it on the terminal, anything else is a file that holds the words (only you can read it). The wallet is derived at Solana path `m/44'/501'/<account-index>'/0'`
+          The wallet's BIP39 mnemonic (English, 12 to 24 words): `ASK` asks for it on the terminal, anything else is a file that holds the words (only you can read it). The wallet is derived at Solana path `m/44'/501'/<account-index>'/0'`. Only 24 words carry 256 bits of entropy, which is 128 bits against a quantum search (Grover); fewer words work, and `root` and `register` warn about them
 
       --bip39-passphrase <ASK|FILE>
           BIP39 passphrase ("25th word"), if the wallet uses one: `ASK` or the file whose first line it is. Without it, the passphrase is empty
@@ -134,7 +134,7 @@ Wallet:
           The address of a wallet whose seed this tool cannot read, such as a hardware wallet. Needs `--import-key` for every key
 
       --mnemonic <ASK|FILE>
-          The wallet's BIP39 mnemonic (English): `ASK` asks for it on the terminal, anything else is a file that holds the words (only you can read it). The wallet is derived at Solana path `m/44'/501'/<account-index>'/0'`
+          The wallet's BIP39 mnemonic (English, 12 to 24 words): `ASK` asks for it on the terminal, anything else is a file that holds the words (only you can read it). The wallet is derived at Solana path `m/44'/501'/<account-index>'/0'`. Only 24 words carry 256 bits of entropy, which is 128 bits against a quantum search (Grover); fewer words work, and `root` and `register` warn about them
 
       --bip39-passphrase <ASK|FILE>
           BIP39 passphrase ("25th word"), if the wallet uses one: `ASK` or the file whose first line it is. Without it, the passphrase is empty
@@ -281,7 +281,7 @@ Wallet:
           The address of a wallet whose seed this tool cannot read, such as a hardware wallet. Needs `--import-key` for every key
 
       --mnemonic <ASK|FILE>
-          The wallet's BIP39 mnemonic (English): `ASK` asks for it on the terminal, anything else is a file that holds the words (only you can read it). The wallet is derived at Solana path `m/44'/501'/<account-index>'/0'`
+          The wallet's BIP39 mnemonic (English, 12 to 24 words): `ASK` asks for it on the terminal, anything else is a file that holds the words (only you can read it). The wallet is derived at Solana path `m/44'/501'/<account-index>'/0'`. Only 24 words carry 256 bits of entropy, which is 128 bits against a quantum search (Grover); fewer words work, and `root` and `register` warn about them
 
       --bip39-passphrase <ASK|FILE>
           BIP39 passphrase ("25th word"), if the wallet uses one: `ASK` or the file whose first line it is. Without it, the passphrase is empty
@@ -366,7 +366,7 @@ Wallet:
           The address of a wallet whose seed this tool cannot read, such as a hardware wallet. Needs `--import-key` for every key
 
       --mnemonic <ASK|FILE>
-          The wallet's BIP39 mnemonic (English): `ASK` asks for it on the terminal, anything else is a file that holds the words (only you can read it). The wallet is derived at Solana path `m/44'/501'/<account-index>'/0'`
+          The wallet's BIP39 mnemonic (English, 12 to 24 words): `ASK` asks for it on the terminal, anything else is a file that holds the words (only you can read it). The wallet is derived at Solana path `m/44'/501'/<account-index>'/0'`. Only 24 words carry 256 bits of entropy, which is 128 bits against a quantum search (Grover); fewer words work, and `root` and `register` warn about them
 
       --bip39-passphrase <ASK|FILE>
           BIP39 passphrase ("25th word"), if the wallet uses one: `ASK` or the file whose first line it is. Without it, the passphrase is empty
@@ -466,7 +466,7 @@ Wallet:
       --wallet-address <WALLET_ADDRESS>
           The address of a wallet whose seed this tool cannot read, such as a hardware wallet. Needs `--import-key` for every key
       --mnemonic <ASK|FILE>
-          The wallet's BIP39 mnemonic (English): `ASK` asks for it on the terminal, anything else is a file that holds the words (only you can read it). The wallet is derived at Solana path `m/44'/501'/<account-index>'/0'`
+          The wallet's BIP39 mnemonic (English, 12 to 24 words): `ASK` asks for it on the terminal, anything else is a file that holds the words (only you can read it). The wallet is derived at Solana path `m/44'/501'/<account-index>'/0'`. Only 24 words carry 256 bits of entropy, which is 128 bits against a quantum search (Grover); fewer words work, and `root` and `register` warn about them
       --bip39-passphrase <ASK|FILE>
           BIP39 passphrase ("25th word"), if the wallet uses one: `ASK` or the file whose first line it is. Without it, the passphrase is empty
       --account-index <ACCOUNT_INDEX>
