@@ -16,14 +16,17 @@
 # `update` is shown in c-keypair.sh; see docs/USAGE.md, "After registering".
 #
 # DEMO ONLY: the mnemonic below is a public BIP39 test vector: never use it
-# for a real wallet. The CLI reads it from a file that only you can read (or
-# asks for it with `--mnemonic ASK`), never from an argument.
+# for a real wallet. It has 24 words, the length that keeps 128 bits against
+# a quantum search; `root` and `register` warn about a shorter one. The CLI
+# reads it from a file that only you can read (or asks for it with
+# `--mnemonic ASK`), never from an argument.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 step "Write the mnemonic to a file only you can read"
 printf '$ echo "<mnemonic>" > wallet.mnemonic\n'
-echo "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about" > wallet.mnemonic
+echo "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon \
+abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art" > wallet.mnemonic
 chmod 600 wallet.mnemonic
 
 step "Fund a fee payer, so that the wallet needs no SOL"
