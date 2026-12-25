@@ -115,6 +115,7 @@ fn register(args: SendArgs) -> Result<(), String> {
             encode_base64(reg.root.as_ref())
         ));
     }
+    args.keys.wallet.warn_if_mnemonic_is_short();
     s.client
         .check_authorization_fits(&s.wallet, &args.keys.keys)?;
     let c = args

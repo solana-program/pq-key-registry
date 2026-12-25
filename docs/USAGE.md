@@ -133,6 +133,15 @@ WALLET_ARGS=(--mnemonic ASK)      # or --mnemonic ./wallet.mnemonic, without pro
 KEY_ARGS=()
 ```
 
+Any BIP39 length works, 12 to 24 words, but the length sets the strength of
+the PQ keys, which derive from the mnemonic alone. A 12-word mnemonic has 128
+bits of entropy, about 64 bits against a quantum search (Grover). Only 24 words
+(256 bits) keep 128, and `root` and `register` warn about fewer. A wallet's
+mnemonic cannot be lengthened: a 24-word mnemonic is a new wallet with a new
+address, to create in a wallet app. A keypair file's seed is as strong as the
+mnemonic it came from: `solana-keygen new` uses 12 words unless given
+`--word-count 24`.
+
 If the wallet has a BIP39 passphrase (the "25th word"), add
 `--bip39-passphrase ASK|FILE` (the first line of the file) to `WALLET_ARGS`. Add
 `--account-index N` for another account of the same mnemonic.
